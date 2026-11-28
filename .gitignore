@@ -35,3 +35,6 @@ venv/
 
 # the skill's pointer to this folder, written by scripts/setup_isaac_local.sh (a local path)
 .claude/skills/isaac-historical-import/checkout-path.txt
+# the vendored portal validator's own venv (scripts/install_portal_validator.sh), kept apart from .venv
+.venv-portal/
+.venv-portal

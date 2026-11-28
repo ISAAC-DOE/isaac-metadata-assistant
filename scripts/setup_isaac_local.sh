@@ -30,8 +30,9 @@
 #      python3.11/python3) and the `isaac` command              -> scripts/install_local_cli.sh,
 #      with the small PDF-reading extra (pypdf, for the quote check) -> pip install -e ".[reading]"
 #   2. the processing extra (numpy, xraylarch)                 -> pip install -e ".[processing]"
-#   3. the offline portal validator's packages (it ships in vendor/isaac-portal-validator/, pinned;
-#      nothing is cloned)                                         -> scripts/install_portal_validator.sh
+#   3. the offline portal validator's own Python 3.11 environment, <checkout>/.venv-portal, with its
+#      pinned packages (the validator ships in vendor/isaac-portal-validator/; nothing is cloned; never
+#      in .venv, which ISAAC's own validation uses) -> scripts/install_portal_validator.sh
 #   4. optionally, the skill, COPIED (not linked) into the skills folder, with a small
 #      checkout-path.txt so the skill can find this installation. Every run that changes anything also
 #      writes .claude/skills/isaac-historical-import/checkout-path.txt (this folder's path; gitignored),
@@ -70,7 +71,7 @@ while [[ $# -gt 0 ]]; do
     --check) CHECK_ONLY=1 ;;
     --update) UPDATE=1 ;;
     --offline) OFFLINE=1 ;;
-    -h|--help) sed -n '2,45p' "${BASH_SOURCE[0]}"; exit 0 ;;
+    -h|--help) sed -n '2,46p' "${BASH_SOURCE[0]}"; exit 0 ;;
     *) echo "unknown option: $1 (try --help)" >&2; exit 2 ;;
   esac
   shift
@@ -130,7 +131,7 @@ py() { ( cd / && if [[ -n "$PYPATH" ]]; then PYTHONPATH="$PYPATH" "$PYBIN" "$@";
 have_cli()        { py -c 'import isaac_api.local_import.cli, isaac_records.cli' >/dev/null 2>&1; }
 have_processing() { py -c 'import numpy, larch' >/dev/null 2>&1; }
 have_reading()    { py -c 'import pypdf' >/dev/null 2>&1; }
-# the offline portal check, as `isaac bundle validate` itself finds it (env vars, the cache, then the copy
+# the offline portal check, as `isaac bundle validate` itself finds it (env vars, else the copy
 # vendored in this repository): one line "ok <source> <commit> <python>" or "no <reason>"
 portal_state()    {
   py -c '
@@ -440,10 +441,8 @@ if [[ $CHECK_ONLY -eq 0 && $WITH_PROCESSING -eq 1 && $WITH_CLI -eq 1 && -x "$VEN
 fi
 
 if [[ $CHECK_ONLY -eq 0 && $WITH_PORTAL -eq 1 ]]; then
-  echo "== 3/4 Offline portal validator (shipped in vendor/, pinned upstream commit; its packages go into .venv)"
-  if [[ "$(portal_state)" == "ok vendored "* ]]; then echo "Already installed: $(portal_state | cut -d' ' -f2-)."
-  elif [[ ! -x "$VENV/bin/python" ]]; then
-    echo "warning: no $VENV yet (step 1 did not finish), so the portal validator's packages were not installed." >&2
+  echo "== 3/4 Offline portal validator (shipped in vendor/, pinned upstream commit; its own environment, .venv-portal)"
+  if [[ "$(portal_state)" == "ok vendored "*"/.venv-portal/bin/python" ]]; then echo "Already installed: $(portal_state | cut -d' ' -f2-)."
   else
     bash "$CHECKOUT/scripts/install_portal_validator.sh" \
       || { echo "warning: the portal validator did not install; records cannot become 'exportable' without it." >&2; }

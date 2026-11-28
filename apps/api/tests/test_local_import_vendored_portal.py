@@ -275,7 +275,7 @@ def test_an_older_cache_installs_source_is_never_run_only_its_venv_may_be(no_env
     monkeypatch.setattr(P, "CACHE_ROOT", cache)
     monkeypatch.setattr(P, "vendored_interpreters", lambda: [])
     where = P.locate()
-    assert where["available"] is False and "packages" in where["reason"]  # not the cache's source
+    assert where["available"] is False and ".venv-portal" in where["reason"]  # not the cache's source
     venv = _venv_with_validator_modules()
     if venv is None:
         pytest.skip("no Python environment with the validator's packages")
@@ -297,14 +297,16 @@ def test_a_worktree_finds_its_main_checkout_from_gits_own_files(tmp_path):
     assert P.main_checkout(tmp_path / "nowhere") is None
 
 
-def test_the_interpreter_order_is_this_checkout_then_the_main_checkout_then_the_cache(monkeypatch, tmp_path):
+def test_the_interpreter_order_is_the_portal_venv_then_the_main_checkouts_then_the_cache(monkeypatch, tmp_path):
     monkeypatch.setattr(P, "CHECKOUT_ROOT", tmp_path / "wt")
     monkeypatch.setattr(P, "main_checkout", lambda root: tmp_path / "main")
     (tmp_path / "cache" / f"{P.PINNED_COMMIT}").mkdir(parents=True)
     (tmp_path / "cache" / "0000000").mkdir()
     monkeypatch.setattr(P, "CACHE_ROOT", tmp_path / "cache")
-    assert P.vendored_interpreters() == [tmp_path / "wt" / ".venv", tmp_path / "main" / ".venv",
+    assert P.vendored_interpreters() == [tmp_path / "wt" / ".venv-portal", tmp_path / "main" / ".venv-portal",
                                          tmp_path / "cache" / P.PINNED_COMMIT / "venv"]
+    # never the repository's own .venv: the truth plane's environment stays without the validator's packages
+    assert not any(v.name == ".venv" for v in P.vendored_interpreters())
 
 
 # --- the verdict -------------------------------------------------------------------------------------------------
@@ -478,3 +480,32 @@ def test_a_refused_setup_writes_nothing(tmp_path):
     assert "Nothing was changed" in done.stderr
     assert not (co / ".claude" / "skills" / "isaac-historical-import" / "checkout-path.txt").exists()
     assert not (co / ".venv").exists()
+
+
+REQUIREMENTS = REPO_ROOT / "vendor" / "isaac-portal-validator" / "requirements.txt"
+
+
+def test_the_validators_packages_are_pinned_in_their_own_requirements_file_not_in_pyproject():
+    pins = {}
+    for line in REQUIREMENTS.read_text().splitlines():
+        line = line.split("#", 1)[0].strip()
+        if line:
+            name, _, version = line.partition("==")
+            assert re.fullmatch(r"[0-9][0-9A-Za-z.]*", version), f"not an exact pin: {line}"
+            pins[name.lower()] = version
+    assert {"jsonschema", "rfc3339-validator", "pyyaml", "gitpython", "requests"} <= set(pins)
+    text = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8").lower()
+    assert "rfc3339" not in text and "gitpython" not in text and "portal =" not in text
+
+
+@needs_git
+def test_the_portal_venv_is_gitignored():
+    for path in (".venv-portal", ".venv-portal/bin/python"):
+        done = subprocess.run(["git", "-C", str(REPO_ROOT), "check-ignore", "-q", "--no-index", path], capture_output=True)
+        assert done.returncode == 0, path
+
+
+def test_the_install_script_never_installs_into_the_repositorys_venv():
+    text = (REPO_ROOT / "scripts" / "install_portal_validator.sh").read_text(encoding="utf-8")
+    assert '"$VENV/bin/python" -m pip install' not in text and "[portal]" not in text
+    assert ".venv-portal" in text and "--no-deps -r" in text and "requirements.txt" in text

@@ -19,10 +19,14 @@ Location, in order:
    must hold EXACTLY those files (``__pycache__`` and Finder's ``.DS_Store`` aside) and each
    file's sha256 must equal :data:`VENDORED_SHA256`, or it is unavailable: an extra module there
    (``portal/validation/__init__.py``, ``portal/jsonschema.py``) would be imported ahead of the
-   real one. Its interpreter is this checkout's ``.venv`` (or, in a git worktree without one, the
-   main checkout's ``.venv``) when the validator's packages (:data:`VALIDATOR_MODULES`) are
-   installed there, else the venv of an older ``~/.cache/isaac/portal-validator/<commit>/``
-   install.
+   real one. Its interpreter is the validator's OWN venv, ``<checkout>/.venv-portal`` (made by
+   ``scripts/install_portal_validator.sh`` from ``vendor/isaac-portal-validator/requirements.txt``;
+   in a git worktree without one, the main checkout's), when the validator's packages
+   (:data:`VALIDATOR_MODULES`) are installed there, else the venv of an older
+   ``~/.cache/isaac/portal-validator/<commit>/`` install. NEVER the repository's ``.venv``: those
+   packages there (``rfc3339-validator`` above all) would change how ISAAC's own truth-plane
+   schema validation treats ``format: date-time``
+   (``tests/test_truthpath_characterization.py``, "Cause 2").
 
 THE OLDER CACHE INSTALL'S SOURCE (``~/.cache/isaac/portal-validator/<commit>/src``, a full
 upstream checkout) IS NO LONGER RUN (28 Nov 2026). Its ``portal/`` folder holds some twenty
@@ -67,7 +71,7 @@ VENDORED_SHA256 = {
     "data/record_contract.json": "eff30021b0a5c821fcfda924a2a41b6b7ed7f4993b8f45c89b7edf17713d427b",
 }
 #: the import names validation.py + ontology.py need at import time (pip: jsonschema,
-#: rfc3339-validator, PyYAML, GitPython, requests = the `portal` extra in pyproject.toml)
+#: rfc3339-validator, PyYAML, GitPython, requests, pinned in vendor/isaac-portal-validator/requirements.txt)
 VALIDATOR_MODULES = ("jsonschema", "rfc3339_validator", "yaml", "git", "requests")
 
 def git_head(repo: Path) -> str | None:
@@ -175,13 +179,18 @@ def has_validator_modules(venv: Path) -> bool:
     return False
 
 
+#: the vendored validator's own venv, beside (never inside) the repository's .venv
+PORTAL_VENV_NAME = ".venv-portal"
+
+
 def vendored_interpreters() -> list[Path]:
-    """The venvs that may run the vendored validator, in order: this checkout's ``.venv``, the main
-    checkout's ``.venv`` (a git worktree), then an older cache install's venvs (packages only)."""
-    venvs = [CHECKOUT_ROOT / ".venv"]
+    """The venvs that may run the vendored validator, in order: this checkout's ``.venv-portal``, the
+    main checkout's ``.venv-portal`` (a git worktree), then an older cache install's venvs (packages
+    only). Never a ``.venv``: the truth plane's environment stays without the validator's packages."""
+    venvs = [CHECKOUT_ROOT / PORTAL_VENV_NAME]
     main = main_checkout(CHECKOUT_ROOT)
     if main is not None:
-        venvs.append(main / ".venv")
+        venvs.append(main / PORTAL_VENV_NAME)
     if CACHE_ROOT.is_dir():
         venvs += [child / "venv" for child in sorted(CACHE_ROOT.iterdir()) if child.name.startswith(PINNED_COMMIT)]
     return venvs
@@ -206,8 +215,8 @@ def _vendored() -> dict:
             }
     return {
         "available": False,
-        "reason": ("the vendored portal validator is here, but no Python environment has its packages "
-                   f"({', '.join(VALIDATOR_MODULES)}). Run: scripts/setup_isaac_local.sh"),
+        "reason": (f"the vendored portal validator is here, but its own Python environment ({PORTAL_VENV_NAME}) "
+                   "is not set up. Run: scripts/setup_isaac_local.sh"),
     }
 
 

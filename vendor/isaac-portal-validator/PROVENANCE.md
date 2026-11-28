@@ -49,7 +49,7 @@ Measured by reading every import and file read in `validation.py` and `ontology.
   `ontology._use_database()` is `False` there too (measured) and the vocabulary comes from the same file.
 - `ontology.py` imports `yaml`, `git` (GitPython) and `requests` at module load. They are used only by the wiki
   sync and term-proposal functions, which `validate_record_full` never calls, but the imports must succeed, so
-  the packages are installed (the `portal` extra in `pyproject.toml`). No network call is made.
+  the packages are installed. No network call is made.
 - `data/record_contract.json` and `data/manifests/` are read only by `portal/api.py` and `portal/discovery.py`
   (the web portal), never by `validation.py` or `ontology.py`. The contract is shipped anyway because the skill
   quotes it; the manifests (the contract's earlier versions) are not.
@@ -59,6 +59,17 @@ Measured by reading every import and file read in `validation.py` and `ontology.
 Verified: `validate_record_full` run from this copy and from the full checkout, each in an isolated
 interpreter (`python -I`, environment reduced to `PATH`/`HOME`), on 17 synthetic records (14 that pass, 3 that
 are rejected) printed byte-identical output.
+
+## Its own Python environment
+
+The validator's packages (jsonschema, rfc3339-validator, PyYAML, GitPython, requests, and their dependencies)
+are pinned in `vendor/isaac-portal-validator/requirements.txt` and installed by
+`scripts/install_portal_validator.sh` into a separate Python 3.11 venv, `<checkout>/.venv-portal` (gitignored),
+with `pip install --no-deps -r`. They are **never** installed into the repository's `.venv` nor declared in
+`pyproject.toml`: `rfc3339-validator` in ISAAC's own environment would arm jsonschema's `date-time` format check
+for the truth plane's schema validation (`tests/test_truthpath_characterization.py`, "Cause 2";
+`apps/api/tests/test_format_shadow.py`). `portal.py` runs the validator with `.venv-portal`'s Python (in a git
+worktree without one, the main checkout's), else an older cache install's venv; never `.venv`.
 
 ## Licence
 
@@ -73,7 +84,7 @@ repository (`ISAAC-DOE`). The project owner (Krish) decided on 28 Nov 2026 to sh
 3. Copy the files into `vendor/isaac-portal-validator/<new-short-sha>/`, remove the old folder, and update this
    file (commit, date, file table with new sha256 values).
 4. Update `PINNED_COMMIT`, `VENDORED_COMMIT` and `VENDORED_SHA256` in `apps/api/isaac_api/local_import/portal.py`
-   and `PIN` in `scripts/install_portal_validator.sh` (it expects at least 5 table rows), and the `portal` extra in `pyproject.toml` if the
-   imports changed.
+   and `PIN` in `scripts/install_portal_validator.sh` (it expects at least 5 table rows), and the pins in
+   `requirements.txt` if the imports changed (re-run the byte-for-byte comparison after any pin change).
 5. Compare the new schema with `schema/isaac_record_v1.json` (see `schema/PROVENANCE.md`), and run the portal
    tests (`apps/api/tests/test_local_import_vendored_portal.py`).
