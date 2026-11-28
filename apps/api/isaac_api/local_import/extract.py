@@ -499,16 +499,95 @@ class _ImageSink:
 # --- text extraction helpers ----------------------------------------------------------------
 
 
-def _w_paragraph_text(p: ET.Element) -> str:
+#: 5d (finding 6): a Word run's highlighting and font colour, kept in the text as markers so a colour key ("Scientist
+#: A - Blue", green highlights meaning acid) can be read from the extractor's text: ``«highlight:green»…«/highlight»``,
+#: ``«shading:#C6EFCE»…«/shading»`` and ``«colour:#0070C0 blue»…«/colour»``. Quotes are written WITHOUT them: the quote
+#: check compares the text with every marker taken out (:func:`strip_marks`).
+MARK_OPEN, MARK_CLOSE = "\u00ab", "\u00bb"
+_MARK_RE = re.compile("\u00ab/?(?:highlight|shading|colour)(?::[^\u00bb]{0,40})?\u00bb")
+#: Word's standard colours, named only on an exact match (anything else is given as its hex value alone).
+_COLOUR_NAMES = {
+    "0000FF": "blue", "0070C0": "blue", "00B0F0": "light blue", "002060": "dark blue", "FF0000": "red",
+    "C00000": "dark red", "00B050": "green", "92D050": "light green", "00FF00": "bright green", "FFFF00": "yellow",
+    "FFC000": "orange", "7030A0": "purple", "FF00FF": "pink", "00FFFF": "turquoise", "808080": "grey",
+}
+#: Colours that say nothing: the default text colour and "no fill".
+_PLAIN_COLOURS = {"", "AUTO", "000000", "NONE"}
+_PLAIN_FILLS = {"", "AUTO", "FFFFFF", "NONE"}
+
+
+def strip_marks(text: str) -> str:
+    """``text`` with every highlight / shading / colour marker of :func:`_w_paragraph_text` taken out."""
+    return _MARK_RE.sub("", str(text))
+
+
+def _run_marks(run: ET.Element) -> tuple[tuple[str, str], ...]:
+    """The markers a ``w:r``'s own properties give, outermost first: ``(("highlight", "green"), ("colour", "#0070C0
+    blue"))``. A run style's colour is not resolved (only what the run itself states)."""
+    rpr = run.find(_q("w", "rPr"))
+    if rpr is None:
+        return ()
+    marks: list[tuple[str, str]] = []
+    hl = rpr.find(_q("w", "highlight"))
+    if hl is not None and (v := (hl.get(_q("w", "val")) or "").strip()) and v.upper() not in _PLAIN_COLOURS:
+        marks.append(("highlight", v[:30]))
+    shd = rpr.find(_q("w", "shd"))
+    if shd is not None and (v := (shd.get(_q("w", "fill")) or "").strip()) and v.upper() not in _PLAIN_FILLS:
+        marks.append(("shading", "#" + v.upper()[:12]))
+    col = rpr.find(_q("w", "color"))
+    if col is not None and (v := (col.get(_q("w", "val")) or "").strip()) and v.upper() not in _PLAIN_COLOURS:
+        name = _COLOUR_NAMES.get(v.upper())
+        marks.append(("colour", "#" + v.upper()[:12] + (f" {name}" if name else "")))
+    return tuple(marks)
+
+
+def _w_paragraph_text(p: ET.Element, *, marks: bool = True) -> str:
+    """A Word paragraph's text in reading order. With ``marks`` each run's highlighting / shading / colour is kept as
+    ``«kind:value»…«/kind»`` around its text, adjacent runs that share them merged into one span (a blank run between
+    two takes the marks of the one before). A run nested in another (a text box) is its own run."""
+    segments: list[list] = []  # [marks, text]
+
+    def add(state: tuple, text: str) -> None:
+        if not text:
+            return
+        if not text.strip():
+            state = segments[-1][0] if segments else ()
+        if segments and segments[-1][0] == state:
+            segments[-1][1] += text
+        else:
+            segments.append([state, text])
+
+    def walk(el: ET.Element, state: tuple) -> None:
+        for child in el:
+            tag = child.tag
+            if tag == _q("w", "r"):
+                walk(child, _run_marks(child) if marks else ())
+            elif tag == _q("w", "t"):
+                add(state, child.text or "")
+            elif tag == _q("w", "tab"):
+                add(state, "\t")
+            elif tag in (_q("w", "br"), _q("w", "cr")):
+                add(state, "\n")
+            elif tag == _q("w", "rPr"):
+                continue
+            else:
+                walk(child, state)
+
+    walk(p, ())
     out: list[str] = []
-    for el in p.iter():
-        if el.tag == _q("w", "t"):
-            out.append(el.text or "")
-        elif el.tag == _q("w", "tab"):
-            out.append("\t")
-        elif el.tag in (_q("w", "br"), _q("w", "cr")):
-            out.append("\n")
+    for state, text in segments:
+        if not state:
+            out.append(text)
+            continue
+        out.append("".join(f"{MARK_OPEN}{k}:{v}{MARK_CLOSE}" for k, v in state) + text
+                   + "".join(f"{MARK_OPEN}/{k}{MARK_CLOSE}" for k, _ in reversed(state)))
     return "".join(out)
+
+
+def _w_part_text(root: ET.Element) -> str:
+    """A header or footer part's text: its paragraphs (and the paragraphs of its tables) in order, one per line."""
+    lines = [_w_paragraph_text(p) for p in root.iter(_q("w", "p"))]
+    return "\n".join(t for t in lines if strip_marks(t).strip())
 
 
 def _a_paragraph_text(p: ET.Element) -> str:
@@ -624,7 +703,7 @@ def _extract_docx(path: Path, manifest: dict, out_dir: Path, limits: Limits) -> 
                 location = {"block_index": len(blocks), "paragraph_index": para_index, "table_index": None}
                 imgs = images_in(child, location)
                 text = _w_paragraph_text(child)
-                if not text.strip() and not imgs:
+                if not strip_marks(text).strip() and not imgs:
                     continue
                 if not budget.take_block():
                     continue
@@ -669,8 +748,36 @@ def _extract_docx(path: Path, manifest: dict, out_dir: Path, limits: Limits) -> 
         for member in sorted(zs.members):
             if member.startswith("word/media/"):
                 sink.add(zs, member)
+        # 5d (finding 6): headers and footers are read, each its own block after the body (so a paragraph's number
+        # never moves), shown first and last in the text file; a part whose text repeats an earlier one is said so.
+        seen: dict[str, str] = {}
+        parts_read = {"header": 0, "footer": 0}
+        part_re = re.compile(r"word/(header|footer)(\d*)\.xml$")
+        for name in sorted(zs.members, key=lambda n: (0 if "/header" in n else 1, _part_number(n), n)):
+            pm = part_re.match(name)
+            if not pm:
+                continue
+            proot = zs.xml(name)
+            if proot is None:
+                trunc["parts_not_read"] = trunc.get("parts_not_read", 0) + 1
+                continue
+            text = _w_part_text(proot)
+            if not strip_marks(text).strip():
+                continue
+            kind, number = pm.group(1), int(pm.group(2) or 1)
+            parts_read[kind] += 1
+            if not budget.take_block():
+                continue
+            block = {"type": kind, "part": name.split("/")[-1], "part_index": number,
+                     "text": budget.take_text(text, limits.max_paragraph_chars, "paragraph_chars_not_returned")}
+            key = strip_marks(text).strip()
+            if key in seen:
+                block["same_as"] = seen[key]
+            else:
+                seen[key] = f"{kind} {number}"
+            blocks.append(block)
         for name in sorted(zs.members):
-            if re.match(r"word/(header|footer|footnotes|endnotes|comments)\d*\.xml$", name):
+            if re.match(r"word/(footnotes|endnotes|comments)\d*\.xml$", name):
                 trunc["parts_not_read"] = trunc.get("parts_not_read", 0) + 1
         manifest["blocks"] = blocks
         manifest["images"] = sink.images
@@ -682,11 +789,22 @@ def _extract_docx(path: Path, manifest: dict, out_dir: Path, limits: Limits) -> 
             "tables": table_index + 1,
             "blocks_returned": len(blocks),
             "images": len(sink.images),
+            "headers": parts_read["header"],
+            "footers": parts_read["footer"],
         }
         if trunc.get("parts_not_read"):
-            manifest["notes"].append("headers, footers, footnotes, endnotes and comments are not read; their count is in truncation.parts_not_read")
+            manifest["notes"].append("footnotes, endnotes and comments (and any header or footer that could not be read) are not read; their count is in truncation.parts_not_read")
+        if any(_MARK_RE.search(b.get("text") or "") or any(_MARK_RE.search(c) for row in b.get("rows") or () for c in row)
+               for b in blocks):
+            manifest["notes"].append("highlighting, shading and font colour are kept in the text as «highlight:…»…«/highlight», "
+                                     "«shading:…»…«/shading» and «colour:…»…«/colour» markers; write a quote without them")
     finally:
         zs.close()
+
+
+def _part_number(name: str) -> int:
+    m = re.search(r"(\d+)\.xml$", name)
+    return int(m.group(1)) if m else 1
 
 
 def _place_image(sink: _ImageSink, zs: _SafeZip, rels: dict[str, dict], rid: str, location: dict, alt: dict) -> dict | None:
@@ -800,8 +918,14 @@ def _extract_pptx(path: Path, manifest: dict, out_dir: Path, limits: Limits) -> 
 def _write_text(out_dir: Path, manifest: dict, blocks: list[dict], kind: str) -> str | None:
     """A reading-order Markdown rendering of the returned blocks, for the Read tool."""
     lines: list[str] = []
-    for b in blocks:
-        if b["type"] == "paragraph":
+    # a header first, a footer last, whatever their place in ``blocks`` (they are kept after the body there)
+    order = {"header": 0, "footer": 2}
+    for b in sorted(blocks, key=lambda x: order.get(x["type"], 1)):
+        if b["type"] in ("header", "footer"):
+            said = f" (the same text as {b['same_as']})" if b.get("same_as") else ""
+            lines.append(f"[{b['type']} {b['part_index']}]{said}")
+            lines.append(b.get("text") or "")
+        elif b["type"] == "paragraph":
             if b.get("text"):
                 lines.append(b["text"])
             for img in b.get("images", []):

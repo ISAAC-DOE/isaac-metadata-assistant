@@ -1222,9 +1222,11 @@ def consolidate(bundle: Mapping, *, compositions_out: dict | None = None, includ
             text += S.beamline_hints_sentence(bundle) if path == "system.facility.beamline" else ""  # r5d H2
         ai = ai_hints([t["id"] for t in q["targets"]], scopes=q["per_scope_targets"])
         # the text THIS question's own targets hold comes first (a value-less question is answered from it)
-        hints = own_literals + ai + hints
+        against = ai_hints.contradicted([t["id"] for t in q["targets"]]) if hasattr(ai_hints, "contradicted") else []
+        hints = own_literals + ai + against + hints
         if ai and not never:
             text += _ai_sentence(ai)
+        text += _contradiction_sentence(against)  # slice 5d (finding 3)
         mine = {t["id"] for t in q["targets"]}
         shown_own = {h.get("candidate_id") for h in own_literals}
         # r6 I5: a sentence named in passing is quoted once: a related reading of that same sentence is not repeated
@@ -1420,16 +1422,35 @@ def consolidate(bundle: Mapping, *, compositions_out: dict | None = None, includ
         text = str(gq.get("text") or "Which filename token positions are run or acquisition counters?")
         # REAL NAMES, NOT A PATTERN: the file names this bundle holds, the asked token marked
         examples = _counter_examples(bundle, open_positions or asked_positions, ruled=ruled_at)
+        # slice 5d (finding 13): two names an answer naming the open positions would make one name (as grouping
+        # compares names); none: no answer can join or free a group, so the question has nothing to ask (informational)
+        from .grouping import counter_answer_acts, counter_answer_pair
+
+        pair = counter_answer_pair(bundle, open_positions, said_counter) if open_positions else None
+        # review I2: also not moot when grouping said an answer resolves merge candidates (another reading of the
+        # name keeps them apart though their name keys agree)
+        moot = bool(open_positions) and not counter_answer_acts(bundle, gq, open_positions, said_counter)
         if _COUNTER_PLACEHOLDER in text:
             # r5 B2: real names only; with none to show, the pattern goes (it marks the 2nd token, whatever is asked)
             text = text.replace(_COUNTER_PLACEHOLDER, "(e.g. " + "; ".join(
                 f"the {_ordinal(p)} token: " + (" vs ".join(ex["differ"]) if ex["differ"] else
-                                               f"{ex['one']} (no two names here differ only there)")
+                                               f"{ex['one']} (no two names differ in this token alone)")
                 + (f", while it is not a number in {ex['elsewhere']}" if ex["elsewhere"] else "")
                 for p, ex in examples.items()) + ")" if examples else
                 "(" + ", ".join(f"the {_ordinal(p)} token" for p in (open_positions or asked_positions)) + ")")
         example_names = {str(p): ex["differ"] + ([ex["one"]] if ex.get("one") else []) + ([ex["elsewhere"]] if ex["elsewhere"] else [])
                          for p, ex in examples.items()}
+        if pair and not any(ex["differ"] for p, ex in examples.items() if p in open_positions):
+            # no two names differ in ONE open token alone, but two differ only in the open tokens together: show them
+            text += (f" Together, these tokens are the only difference between {_marked_tokens(pair[0], open_positions)} "
+                     f"and {_marked_tokens(pair[1], open_positions)}: if they are "
+                     "counters, those runs are proposed as one group.")
+            example_names["together"] = [_marked_tokens(x, open_positions) for x in pair]
+        if moot:
+            text += (" Nothing to ask now: no two file names here differ only in these tokens (compared as grouping "
+                     "compares names), so no answer would join or free a group; it is listed for information only. A "
+                     "number read from one of these tokens by its position (an electrode number, say) is still not "
+                     "filled until the token is settled: its own question asks it.")
         if asked_positions and not open_positions:
             text += " Already answered: every position it asks about (" + ", ".join(map(_position_shown, asked_positions)) + ")."
         elif len(open_positions) < len(asked_positions):
@@ -1465,9 +1486,11 @@ def consolidate(bundle: Mapping, *, compositions_out: dict | None = None, includ
                            "locator": "file names in this bundle, the asked token in [brackets]" if example_names else "the grouping step"}],
                 "allowed_values": None,
                 "answered": answered_positions,
+                # slice 5d (finding 13): an open question no answer can act on is not asked
+                **({"informational": True, "nothing_to_regroup": True} if moot else {}),
                 # r2-a M3: while a position is open the answer decides which runs are repeats, and a regroup keeps
                 # decided groups: it is asked before any group is confirmed, so it sorts first (`order` below)
-                "order_critical": not (asked_positions and not open_positions),
+                "order_critical": not (asked_positions and not open_positions) and not moot,
                 **({"deferred": deferred} if (deferred := counter_deferral(bundle)) else {}),
                 "answer_command": (
                     'isaac bundle decide <bundle_dir> --target experiment --decision set_counter_positions '
@@ -2017,6 +2040,33 @@ def _states_a_potential(bundle: Mapping, group: Mapping, run_ids: Sequence[str])
     return [str(x.get("literal")) for x in _stated_potentials(bundle, set(run_ids)) if x.get("literal")]
 
 
+def _scale_suggestion_clause(hints: Sequence[Mapping]) -> str:
+    """Slice 5d (finding 11): what the scale question's text says about a suggestion, matching the hints it carries.
+    No hint: nothing in the files suggests one. An AI reading (a logbook line, say): it is named, with its file, as a
+    suggestion only, never as what the files state."""
+    ai = [h for h in hints if h.get("kind") == "ai_suggestion" and h.get("literal") not in (None, "")]
+    other = [h for h in hints if h.get("kind") != "ai_suggestion" and h.get("literal") not in (None, "")]
+    if not ai and not other:
+        return ", so nothing in the files suggests one"
+    parts = []
+    if ai:
+        values = list(dict.fromkeys(str(h["literal"]) for h in ai))
+        files = list(dict.fromkeys(str(h.get("source_path")) for h in ai if h.get("source_path")))
+        parts.append(f"an AI reading{'s' if len(ai) > 1 else ''} of "
+                     + (", ".join(files[:2]) if files else "the files")
+                     + f" suggest{'' if len(ai) > 1 else 's'} {' or '.join(values[:3])} (a suggestion to check, not "
+                     "file evidence)")
+    if other:
+        values = list(dict.fromkeys(str(h["literal"]) for h in other))
+        parts.append(f"a hint from the files suggests {' or '.join(values[:3])}")
+    stated = next((h for h in ai if h.get("strength") == "stated" and h.get("quote")), None)
+    # slice 5d (finding 10): a STATED reading is said as one (its quote), and why it is still asked: no reading fills
+    # the scale (bundle.reading_never_fills), so the scientist confirms it
+    tail = (f"; the reading quotes {str(stated['quote'])[:120]!r}, and no reading fills the scale: confirm it or "
+            "correct it" if stated else "")
+    return " in a name or header; " + " and ".join(parts) + tail
+
+
 def potential_scale_question_id() -> str:
     return _qid("experiment", "missing_value", SCALE_PATH, POTENTIAL_SCALE_PARTITION)
 
@@ -2029,7 +2079,8 @@ def _potential_scale_question(questions: Sequence[Mapping], bundle: Mapping, gro
     the same decision on the same targets, and each group's question then no longer asks the scale), of the groups
     whose names or files state a potential ONLY: a group that states none (open circuit, dry, a reference) is never
     reached (DEC-90). ``None`` with fewer than :data:`_SCALE_MIN_GROUPS` such groups. Nothing is suggested unless
-    the groups' own questions already carry a hint: no file states a scale here, and none is invented."""
+    the groups' own questions already carry a hint: no file states a scale here, and none is invented; the text says
+    which (:func:`_scale_suggestion_clause`, slice 5d finding 11)."""
     run_by_key = {r["run_key"]: r for r in bundle.get("runs") or ()}
     members = {g["group_id"]: [run_by_key[k]["run_id"] for k in g.get("member_run_keys") or ()
                                if k in run_by_key and run_by_key[k]["run_id"] not in context] for g in groups}
@@ -2086,8 +2137,8 @@ def _potential_scale_question(questions: Sequence[Mapping], bundle: Mapping, gro
         "beamtime_wide": True,
         "text": (f"All potential holds in this beamtime are quoted against which reference scale? The names or scan "
                  f"headers of {len(stated)} record groups state a potential (e.g. {'; '.join(examples)}), and none "
-                 "states the scale, so nothing is suggested and no record carries its potential until a scientist "
-                 f"says it. One answer here reaches those {len(stated)} groups only"
+                 f"states the scale{_scale_suggestion_clause(hints)}, and no record carries its potential until a "
+                 f"scientist says it. One answer here reaches those {len(stated)} groups only"
                  + (f": the other {not_reached} (no potential stated: open circuit, dry, a reference) are not reached"
                     if not_reached else "")
                  + ". If some groups were quoted against another scale, answer those with --only group:<group id>, "
@@ -2917,6 +2968,17 @@ def _marked_token(stem: str, position: int) -> str | None:
     return f"{stem[:a]}[{stem[a:b]}]{stem[b:]}"
 
 
+def _marked_tokens(stem: str, positions: Iterable[int]) -> str:
+    """``stem`` with each of its ``positions``-th tokens (1-based; :data:`LAST_POSITION` the last) in [brackets]."""
+    from .grouping import LAST_POSITION as LAST, _stem_tokens
+
+    n = len(_stem_tokens(stem))
+    out = str(stem)
+    for p in sorted({n if p == LAST else p for p in positions}):
+        out = _marked_token(out, p) or out
+    return out
+
+
 def _counter_examples(bundle: Mapping, positions: Sequence[int], ruled: Container[int] = ()) -> dict[int, dict]:
     """For each asked position: ``differ`` — two names of one merge candidate that differ ONLY there, in a number (what
     the question is asked for; r4-b M2: else two such names of the bundle, else none), the token marked — and ``elsewhere``, one name of the bundle where
@@ -3424,6 +3486,8 @@ def _sample_family_questions(questions: list[dict], bundle: Mapping,
         if ai:
             text += (" An AI reading of the files suggests " + " or ".join(_quoted(a) for a in ai[:3])
                      + " (not file evidence: it needs your confirmation; see the hints).")
+        # slice 5d (review I4, I5): the readings shown apart from the suggestions are said here too
+        text += _contradiction_sentence([h for h in hints if h.get("kind") in _APART_KINDS])
         fam: dict[str, Any] = {
             "question_id": qid,
             "tier": min(m["tier"] for m in members),
@@ -4237,13 +4301,50 @@ def _ai_hint_index(bundle: Mapping):
     """``ids -> suggestions.ai_hints(bundle, ids)``, with the AI interpretations indexed by target once:
     each call reads only the interpretations of ``ids`` (in their bundle order, so the output is
     identical), never the whole list again — per question that was quadratic in a large import."""
-    interps = list(bundle.get("ai_interpretations") or ())
     sources = list(bundle.get("sources") or ())  # r4-b L7: a hint names its file by the source's path
+    run_of = {**{c["candidate_id"]: c.get("run_id") for c in bundle.get("candidates") or ()},
+              **{m["value_id"]: m.get("run_id") for m in bundle.get("missing_values") or ()}}
+    path_of = {**{c["candidate_id"]: c.get("target_field_path") for c in bundle.get("candidates") or ()},
+               **{m["value_id"]: m.get("target_field_path") for m in bundle.get("missing_values") or ()}}
+    value_of = {c["candidate_id"]: c.get("value") for c in bundle.get("candidates") or ()}
+    filled_of = {**{c["candidate_id"]: (c.get("fill") or {}).get("value") for c in bundle.get("candidates") or () if c.get("fill")},
+                 **{m["value_id"]: (m.get("fill") or {}).get("value") for m in bundle.get("missing_values") or () if m.get("fill")}}
+    readings_of: dict[Any, list[Any]] = {}
+    for i in bundle.get("ai_interpretations") or ():
+        readings_of.setdefault((i.get("target") or {}).get("id"), []).append(i.get("proposed_value"))
+    labels_by_run: dict | None = None
+    interps: list = []
+    # slice 5d: readings shown APART from the suggestions, never as one: a locator contradiction (finding 3), a
+    # spot-check reading that differs from the files' value (finding 2, review I5: it stops the fill, so it is seen),
+    # and a reading that is only the sample's label, read from anywhere but the name (review I4: it still dissents)
+    apart: dict[Any, list[tuple[str, Mapping]]] = {}
+    from .records import same_value
+
+    for i in bundle.get("ai_interpretations") or ():
+        tid = (i.get("target") or {}).get("id")
+        if i.get("strength") == B.CONTRADICTS_LOCATOR:
+            apart.setdefault(tid, []).append(("locator_contradicted", i))
+            continue
+        path = path_of.get(tid)
+        if str(path or "").startswith("sample.material."):
+            if labels_by_run is None:
+                labels_by_run = B.sample_labels_by_run(bundle)
+            if B.bare_label_reading(path, i.get("proposed_value"), run_of.get(tid), labels_by_run):
+                # never a material suggestion; read from the name or the spot check it is no dissent either (silent)
+                if not B.label_reading_no_dissent(i, path, run_of.get(tid), labels_by_run):
+                    apart.setdefault(tid, []).append(("sample_label_reading", i))
+                continue
+        if B.spot_check_reading(i):
+            # a blind spot-check reading checks the parser; it is never a suggestion. One that differs from the value
+            # filled or read here, or that stands where nothing is, is shown apart (worded by that case)
+            held = filled_of.get(tid) if tid in filled_of else value_of.get(tid)
+            if held is None or not same_value(path, i.get("proposed_value"), held):
+                apart.setdefault(tid, []).append(("spot_check_reading", i))
+            continue
+        interps.append(i)
     at: dict[Any, list[int]] = {}
     for n, i in enumerate(interps):
         at.setdefault((i.get("target") or {}).get("id"), []).append(n)
-    run_of = {**{c["candidate_id"]: c.get("run_id") for c in bundle.get("candidates") or ()},
-              **{m["value_id"]: m.get("run_id") for m in bundle.get("missing_values") or ()}}
 
     def hints(ids: Sequence[str], scopes: Mapping[str, Sequence[str]] | None = None) -> list[dict]:
         wanted = set(ids)
@@ -4266,7 +4367,79 @@ def _ai_hint_index(bundle: Mapping):
                 h["read_for"] = f"read for {len(covered)} of {len(wanted)} targets"
         return out
 
+    path_by_source = {s["source_id"]: s.get("relative_path") for s in sources}
+    notes = {
+        "locator_contradicted": ("An AI reading of the files says the line the parser read this value from does not "
+                                 "state it ({why}). So the value is not filled from it: it is asked."),
+        "spot_check_reading": ("A spot-check reading (read blind, before the parser's value was shown) read {value!r} "
+                               "here; {case} It is a check, never a suggestion: confirm or correct the value."),
+        "sample_label_reading": ("An AI reading gives {value!r}, which is also this sample's label in its file names. A "
+                                 "label is not a material unless a file says so; {case}"),
+    }
+
+    def case_of(kind: str, tid: Any, i: Mapping) -> str:
+        """Review minor 4: the note says what actually happened to this target, not a fixed sentence."""
+        path, mine = path_of.get(tid), i.get("proposed_value")
+        if kind == "spot_check_reading":
+            if tid in filled_of:
+                return f"the value filled here is {filled_of[tid]!r}, which differs: check it."
+            if value_of.get(tid) is not None:
+                return f"the files' value is {value_of[tid]!r}, which differs, so it is not filled."
+            return "the files give no value here."
+        others = [v for v in readings_of.get(tid, ()) if v is not None and not same_value(path, v, mine)]
+        if value_of.get(tid) is not None and not same_value(path, value_of[tid], mine):
+            others.append(value_of[tid])
+        if others:
+            return f"it differs from {others[0]!r}, so no value is filled: confirm or correct it."
+        return "confirm or correct it."
+
+    def contradicted(ids: Sequence[str]) -> list[dict]:
+        """Slice 5d (findings 2, 3; review I4, I5): one hint per reading shown apart from the suggestions — a locator
+        contradiction, a spot-check reading that differs, a reading that is only the sample's label — each with what
+        it says and why the value is asked; never an ``ai_suggestion``."""
+        out, seen = [], set()
+        for tid in ids:
+            for kind, i in apart.get(tid, ()):
+                ref = (i.get("source_refs") or [{}])[0]
+                key = (kind, repr(i.get("proposed_value")), i.get("source_path"), i.get("excerpt_locator"), i.get("quote"))
+                if key in seen:
+                    continue
+                seen.add(key)
+                out.append({"kind": kind, "literal": i.get("proposed_value"),
+                            "locator": ref.get("locator") or i.get("excerpt_locator"), "source_id": ref.get("source_id"),
+                            "source_path": i.get("source_path") or path_by_source.get(ref.get("source_id")),
+                            "quote": i.get("quote"), "model_id": (i.get("model") or {}).get("model_id"),
+                            "note": notes[kind].format(why=str(i.get("rationale") or "").strip()[:300] or "no reason given",
+                                                       value=i.get("proposed_value"),
+                                                       case=case_of(kind, tid, i) if kind != "locator_contradicted" else "")})
+        return out
+
+    hints.contradicted = contradicted  # type: ignore[attr-defined]
     return hints
+
+
+#: Slice 5d: the hint kinds shown apart from the AI suggestions (:func:`_ai_hint_index`'s ``contradicted``).
+_APART_KINDS = frozenset({"locator_contradicted", "spot_check_reading", "sample_label_reading"})
+
+
+def _contradiction_sentence(hints: Sequence[Mapping]) -> str:
+    """Slice 5d (findings 2, 3; review I4, I5): the sentence a value question adds for the readings shown apart from
+    its suggestions (:func:`_ai_hint_index`'s ``contradicted``), one per kind."""
+    out = ""
+    h = next((x for x in hints if x.get("kind") == "locator_contradicted"), None)
+    if h is not None:
+        out += (f" An AI reading says {h.get('source_path') or 'the file'}"
+                f"{' @ ' + str(h['locator']) if h.get('locator') else ''} does not state {h.get('literal')!r}"
+                + (f" (it reads: {h['quote']!r})" if h.get("quote") else "")
+                + ", so that value is not filled from it; confirm or correct it.")
+    h = next((x for x in hints if x.get("kind") == "spot_check_reading"), None)
+    if h is not None:
+        out += f" A spot-check reading read {h.get('literal')!r} here (a check, not a suggestion; see the hints)."
+    h = next((x for x in hints if x.get("kind") == "sample_label_reading"), None)
+    if h is not None:
+        out += (f" An AI reading gives {h.get('literal')!r}, which is also the sample's label in its file names "
+                "(see the hints).")
+    return out
 
 
 class _ScopedHint(dict):
@@ -4328,10 +4501,14 @@ def _optional_field_hints(bundle: Mapping, fields: Mapping[str, Sequence[str]], 
 def _field_hints_text(field_hints: Mapping[str, Sequence[Mapping]]) -> str:
     """How many optional fields have an AI reading and how many a hint from the files — never one word for both:
     an AI reading is not file evidence."""
-    ai = sum(1 for hs in field_hints.values() if any(h.get("kind") == "ai_suggestion" for h in hs))
+    read = sorted(p for p, hs in field_hints.items() if any(h.get("kind") == "ai_suggestion" for h in hs))
     files = sum(1 for hs in field_hints.values() if any(h.get("kind") != "ai_suggestion" for h in hs))
-    parts = ([f"{ai} an AI reading of the files (not file evidence)"] if ai else []) + ([f"{files} a hint from the files"] if files else [])
-    return f" Of these, {' and '.join(parts)} (field_hints)."
+    # slice 5d (finding 10): name the fields a reading gives a value for, and say why a reading does not fill them
+    never = [p for p in read if B.reading_never_fills(p)]
+    parts = ([f"{len(read)} an AI reading of the files gives a value for (not file evidence: {', '.join(read)})"] if read else []) + (
+        [f"{files} a hint from the files"] if files else [])
+    return (f" Of these, {' and '.join(parts)} (field_hints)."
+            + (f" No reading fills {', '.join(never)} (the scientist's call): confirm the reading or correct it." if never else ""))
 
 
 def _absorber_hints(items: Sequence[tuple[Mapping, dict]]) -> list[dict]:

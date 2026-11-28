@@ -78,7 +78,7 @@ _LINE_RE = re.compile(
     r"(?<![A-Za-z])(?<!history )(?:lines?|rows?|ll?\.|l(?=\s*#?\s*(?:[4-9]|\d{2})))\s*[.:#]?\s*#?\s*(?P<first>\d+)"
     r"(?:\s*(?:-|–|—|\.\.|to)\s*(?P<last>\d+))?(?!\d)", re.I)
 #: A document locator the extractor's text can be held to: a paragraph, a table, a slide, a sheet's row.
-_DOC_RE = re.compile(r"(?<![A-Za-z])(?P<kind>paragraphs?|paras?\.?|¶|tables?|slides?|rows?)\s*[.:#]?\s*#?\s*(?P<n>\d+)\b", re.I)
+_DOC_RE = re.compile(r"(?<![A-Za-z])(?P<kind>paragraphs?|paras?\.?|¶|tables?|slides?|rows?|headers?|footers?)\s*[.:#]?\s*#?\s*(?P<n>\d+)\b", re.I)
 _SHEET_RE = re.compile(r"\bsheet\s*[:=]?\s*(?:\"(?P<q>[^\"]+)\"|'(?P<s>[^']+)'|(?P<w>[^\s,;]+))", re.I)
 #: A SPEC header named in a locator: ``#C``, ``#S 5``, ``header #O3``.
 _HEADER_RE = re.compile(r"#(?P<key>[A-Za-z]{1,3})\d*\b")
@@ -264,8 +264,13 @@ def document_units(path: Path, rel: str) -> tuple[list[dict] | None, str | None]
         if manifest.get("status") != X.STATUS_EXTRACTED:
             return None, f"the extractor did not read it ({manifest.get('status')}: {manifest.get('reason') or 'no text'})"
         shown = 0
+        # 5d (finding 6): the extractor keeps a run's highlighting / colour as «…» markers; a quote is checked on the
+        # text with them taken out, so a quote written without them (as the skill says) matches
+        manifest["blocks"] = [_unmarked(X, b) for b in manifest.get("blocks") or ()]
         for b in manifest.get("blocks") or ():
-            if b.get("type") == "paragraph":
+            if b.get("type") in ("header", "footer"):
+                units.append({"kind": b["type"], "n": int(b.get("part_index") or 1), "alt": [], "text": b.get("text") or ""})
+            elif b.get("type") == "paragraph":
                 if (b.get("text") or "").strip():
                     shown += 1
                     units.append({"kind": "paragraph", "n": int(b.get("paragraph_index") or 0) + 1, "alt": [shown],
@@ -307,6 +312,18 @@ def document_units(path: Path, rel: str) -> tuple[list[dict] | None, str | None]
     if not any(normalise(u["text"]) for u in units):
         return None, "the extractor returned no text for it"
     return units, None
+
+
+def _unmarked(X, block: Mapping) -> dict:
+    """A block of the extractor's manifest with its highlight / colour markers taken out of every text it holds."""
+    out = dict(block)
+    if isinstance(out.get("text"), str):
+        out["text"] = X.strip_marks(out["text"])
+    if isinstance(out.get("rows"), list):
+        out["rows"] = [[X.strip_marks(c) for c in row] for row in out["rows"]]
+    if isinstance(out.get("shapes"), list):
+        out["shapes"] = [_unmarked(X, sh) for sh in out["shapes"]]
+    return out
 
 
 def _text_of(path: Path, rel: str) -> _Text:
@@ -407,8 +424,12 @@ def line_locator(locator: str) -> tuple[int, int] | None:
 def _check_document(row: dict, units: list[dict], quote: str, locator: str) -> dict:
     """A ``.docx``/``.pptx``/``.xlsx`` quote: on the unit its locator names (a paragraph, table, slide or sheet row),
     else anywhere in the document, said as "found in document, locator not checked"."""
+    from . import extract as X
+
     def where(u: Mapping) -> str:
         return f"{u['kind']} {u['n']}" + (f" of sheet {u['sheet']!r}" if u.get("sheet") else "")
+
+    quote = normalise(X.strip_marks(quote))  # 5d: a quote copied with the extractor's colour markers still checks
 
     found = [u for u in units if quote in normalise(u["text"])]
     whole = quote in normalise(" ".join(u["text"] for u in units))

@@ -30,9 +30,10 @@ written without a scientist decision. No schema changes:
   is the electrochemical treatment the electrode had before this measurement, and the grouping already classes it
   as an electrochemical condition beside the potential, so it goes with the record's other electrochemical
   conditions. The proposal splits the file-name token into words (``after1500Cycling`` -> "after 1500
-  cycling") and, since C6 (22 Nov 2026), words the number as the cycling's upper potential limit in mV
-  ("after cycling up to 1500 mV") only where the token or the beamtime's files say so, as cycles where a note says
-  that many cycles, and leaves it as written where nothing says which (:func:`history_reading`). It is a proposal:
+  cycling") and words the number as the cycling's upper potential limit in mV ("after cycling up to 1500 mV")
+  ONLY where the token itself writes the unit (``after1500mVCycling``; slice 5d, 28 Nov 2026). Where another file
+  name or a logbook note writes the same number with mV or as cycles (C6, 22 Nov 2026), the wording stays the
+  token's own and the question shows that line, so the scientist says which (:func:`history_reading`). It is a proposal:
   the scientist confirms or rewords it (docs/bl15-2-domain-questions-2026-09-16.md).
 * ``links`` with rel ``follows``, basis ``same_sample_id`` — "after 1200" follows "before" and "after 1500"
   follows "after 1200", for one sample under otherwise equal conditions. The sample is the one the scientist
@@ -291,7 +292,10 @@ def history_words(literal: str) -> str | None:
 # So the number is worded as a potential limit WHERE THE FILES SAY SO: the token writes the unit, another cycling token
 # of the beamtime writes that number with mV, or a logbook note writes it with mV beside "cycling" or "CV". It is
 # worded as cycles where a note writes that number of cycles, and stays neutral where nothing says which (or both do).
-# Never a cycle count by default. Only the proposal's wording and its question's text change: the question id is the
+# Never a cycle count by default. Slice 5d (28 Nov 2026, finding 12) narrows the WORDING: a unit goes into the words
+# only where the token itself writes it; another file name or a logbook note that writes the number with a unit is
+# shown in the question's why (the token's own words proposed), so the scientist says which.
+# Only the proposal's wording and its question's text change: the question id is the
 # token's partition, as before, and nothing is recorded until the scientist confirms or corrects it.
 
 _UNIT_IN_TOKEN = re.compile(r"^(?P<n>\d+(?:[.p]\d+)?)\s*(?P<u>mv|v)$", re.IGNORECASE)
@@ -341,9 +345,10 @@ def cycling_number_index(bundle: Mapping) -> dict[str, dict[int, list[str]]]:
 
 
 def history_reading(literal: str, index: Mapping[str, Mapping[int, Sequence[str]]] | None = None) -> tuple[str, str] | None:
-    """``(wording, why)`` of a cycling token: the number as an upper potential limit in mV where the token or the
-    beamtime's files say so (:func:`cycling_number_index`), as cycles where a note says that many cycles, else the
-    token split into words (:func:`history_words`), with the reason in a sentence. ``None``: not a cycling token."""
+    """``(wording, why)`` of a cycling token: the number as an upper potential limit in mV where the token itself
+    writes the unit, else the token split into words (:func:`history_words`), with the reason in a sentence; where
+    another file name or a logbook note writes the number with a unit (:func:`cycling_number_index`) the why names it
+    and asks which (slice 5d, finding 12). ``None``: not a cycling token."""
     words = history_words(literal)
     if words is None:
         return None
@@ -361,14 +366,17 @@ def history_reading(literal: str, index: Mapping[str, Mapping[int, Sequence[str]
             f" ({what!r} names a stage, not a quantity)." if what else "."))
     n = int(what)
     mv_where, cycles_where = list(index["mV"].get(n) or ()), list(index["cycles"].get(n) or ())
+    # slice 5d (finding 12): the wording names a unit ONLY when the token itself writes it (above). Where another file
+    # name or a logbook note writes the same number with a unit, the proposal keeps the token's own words and the why
+    # shows that line, so the scientist says which: a unit the token does not carry is never put in its words
     if mv_where and not cycles_where:
-        return (f"{side} cycling up to {n} mV",
-                f"The number is read as the cycling's upper potential limit in mV, not a cycle count: "
-                + "; ".join(mv_where[:3]) + f" write{'s' if len(mv_where) == 1 else ''} {n} with mV.")
+        return words, (f"It only splits the file-name token into words: the token writes no unit. "
+                       + "; ".join(mv_where[:3]) + f" write{'s' if len(mv_where) == 1 else ''} {n} with mV, so {n} may "
+                       "be the cycling's upper potential limit in mV rather than a cycle count; say which.")
     if cycles_where and not mv_where:
-        return (f"{side} {n} cycles",
-                f"The number is read as a number of cycles: " + "; ".join(cycles_where[:3])
-                + f" write{'s' if len(cycles_where) == 1 else ''} {n} cycles.")
+        return words, (f"It only splits the file-name token into words: the token writes no unit. "
+                       + "; ".join(cycles_where[:3]) + f" write{'s' if len(cycles_where) == 1 else ''} {n} cycles, so "
+                       f"{n} may be a number of cycles; say which.")
     if mv_where and cycles_where:
         return words, (f"The files say both: {n} mV ({'; '.join(mv_where[:2])}) and {n} cycles "
                        f"({'; '.join(cycles_where[:2])}), so the number is left as written; say which.")
@@ -1319,6 +1327,16 @@ def proposals(bundle: Mapping, groups: Sequence[Mapping] | None = None) -> list[
             {"group_id": f.gid, "run_ids": list(f.runs), "value": wording, "fill": {},
              "said": said, "first_file": f.stems[0]})
     for canon, its in by_history.items():
+        # review minor (slice 5d, finding 12): ONE wording per question. When the scientist already worded this token
+        # for some of its groups (an earlier proposal, a regroup since), the groups proposed now read the same: their
+        # recorded words, never this build's newer wording beside them
+        answered = {json.dumps(v, sort_keys=True) for item in its if isinstance(v := ctx.group_answer(HISTORY_PATH, item["run_ids"]), str)}
+        if len(answered) == 1:
+            words = json.loads(next(iter(answered)))
+            for item in its:
+                if item["value"] != words:
+                    item["value"] = words
+                    item["said"]["wording_from_answer"] = True
         out.append({"label": "history", "partition": f"history={canon}", "items": its, "not_proposed": [],
                     "token": its[0]["said"]["token"], "number": its[0]["said"]["number"]})
     if held_h:

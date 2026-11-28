@@ -865,6 +865,48 @@ Extends `DEC-96`–`DEC-101`; every supersession they list stands. Contract: §9
 - **The truth plane is unchanged.** A carried value composes as `inferred` with a derivation entry naming its rule.
 - **Review fix round (28 Nov 2026, independent review I1, I2 and minors):** a PI match needs the same facility word in both folder names and no confirmed group or organization that disagrees (`answer_memory._same_pi`); a sibling is a SAMPLE group on both sides (never a reference, alignment or standard), a label family is never a generic stem (S, sample, spot, electrode, pellet, film, one letter) or a chemical formula (Co3O4), and an answer that is only the sample's label is never offered as the sibling's label; a label followed by a decimal (ZZ1.5) is another token; a guess carried within its sample stays a guess (`guessed`); and with the memory turned off a READ drops the kept earlier answers in memory and re-derives (`carry_over.drop_earlier_answers_when_off`, in `mutations.load` and `local_bundles.read_bundle`), so the review, the page and an export never fill from them.
 
+### DEC-103
+*(2026-11-28; slice 5d: the friction a fresh Claude session hit when it ran the skill on a real beamtime with only
+SKILL.md and the folder, written down by that session, and the independent review of the fix. The orchestrator's
+brief, from the project owner's standing direction to make the skill usable end to end.)*
+
+**Readings that check, readings that dissent, and rules that keep a guess inside its section; local bundle format
+1.25.0, fill rule set 6.** Extends `DEC-96`–`DEC-102`. Contract: §9 "What 1.25.0 added".
+
+- **A reading may say a parser's locator does not support its value** (strength `contradicts_locator`; `value` optional).
+  It names no value of its own, fills nothing, stops every fill of the value read at that file and line on the runs it
+  names, and is shown beside the question (and in its context, labelled as not supporting the value).
+- **A spot-check reading is a check, never a suggestion.** One that differs from the files' value still stops the fill,
+  and is now shown apart ("a spot-check reading read X here"), never as a suggestion.
+- **A sample's own label is never a material suggestion.** Read from the file name or by the spot check, it is no
+  dissent either (the honest reading of the name token). Read from anywhere else (a logbook writing `IrO2`, which is
+  also the label), it still dissents — a formula label can be the material — and is shown as "also the sample's label".
+- **A vocabulary mapping is not a disagreement.** `NoElectrolyte`, "no electrolyte", "without electrolyte" and "dry" are
+  the file's words for `ex_situ` (not "as is" / "as received": they say the sample's history, not where it was
+  measured); the spot check compares them as the term, a finding writes the term, `inferred`.
+- **Scoping rules narrowed (reading guidance):** an electrode named in a section applies to that section's runs only; a
+  general statement covers the runs no section contradicts, a section's own statement wins for its runs, and a
+  contradiction is a disagreement shown to the scientist, never silently scoped.
+- **A table that MAY BE derived from the folder names fills nothing.** A `.csv`/`.tsv` whose rows name run folders and
+  hold nothing the names do not (every other cell rebuilt from the name's tokens) is reported for the scientist to
+  confirm; its readings are suggestions until then. A hand-kept run sheet with a column of its own is not.
+- **What can now fill, or be taken, that could not before** (named because they move values, not only words):
+  - an inferred reading of the material is guessed where a label reading from the name or the spot check used to stop
+    it (fill rule set 6: a rule set 5 bundle is STALE where a value moves);
+  - a number written as text (`"13"` for a pH) is read as the number, so a stated reading of it now fills green;
+  - a counter question no answer can act on (no two names an answer would join, as grouping compares names) no longer
+    holds its groups, so they can be taken by rule (`isaac.group.proposed_clean.v1`);
+  - a motor or alignment scan inside a run file no longer counts toward `most_scans_dropped`, so a curve it alone made
+    warn can now be taken by rule (`isaac.processing.clean_curve.v1`).
+- **Smaller changes, no rule:** times are compared as times in `reveal`; `isaac bundle fields` lists the loadable fields;
+  `did_you_mean` reads `.` and `_` alike and stays in the field's block (or the block it misspells); the load says what
+  it filled right away; the counter question is asked first when open; a history label names a unit only where its token
+  writes one (narrowing the C6 wording), and one question proposes one wording per token; `review` with no built record
+  says why, exit 1; the `.docx` extractor keeps colours, highlighting, headers and footers, and a stored quote never
+  carries its markers.
+- **Not changed:** the potential scale is still never filled by a reading (it is asked, a stated reading named as such
+  beside it); the truth plane (`schema/`, `src/isaac_records`) is unedited; question ids are unchanged.
+
 ### What `DEC-76`…`DEC-84` do NOT change
 - **The website's truth plane.** `schema/` and the `src/isaac_records` validators and export are unedited. *(True for `DEC-76`…`DEC-84`; `DEC-95` later re-vendored `schema/` and edited the truth plane, disclosed there.)* The only change in `src/isaac_records/cli.py` is the additive `import` / `bundle` dispatch.
 - **One hosted read changes, and it is a bug fix.** When an archive has acquisition files with the

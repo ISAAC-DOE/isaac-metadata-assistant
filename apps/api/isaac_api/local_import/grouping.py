@@ -574,6 +574,49 @@ def last_token_positions(bundle: Mapping) -> list[int]:
     return sorted({len(head) + 1 for head, last in heads.items() if len(last) > 1})
 
 
+def counter_answer_pair(bundle: Mapping, open_positions: Iterable[int], counter_positions: Iterable[int] = ()) -> list[str] | None:
+    """Slice 5d (finding 13): two run names that a counter answer naming ``open_positions`` (beside the positions
+    already said to be counters, ``counter_positions``) would make ONE name as grouping compares names — the same
+    :func:`name_stem_key` with the open positions taken as counters, different keys without them (repeat and new-spot
+    tokens and known counters skipped exactly as grouping skips them; :data:`LAST_POSITION` exempted where grouping
+    exempts it). ``None`` when no two names are: no answer to the counter question can join or free a group by the
+    naming rule, so the question has nothing to ask. Pure and linear in the runs."""
+    opened = {int(p) for p in open_positions if isinstance(p, int) and not isinstance(p, bool)}
+    if not opened:
+        return None
+    counters = {int(p) for p in counter_positions if isinstance(p, int) and not isinstance(p, bool)}
+    runs = list(bundle.get("runs") or ())
+    exempt = (last_counter_exempt(r.get("stem") or "" for r in runs) if LAST_POSITION in (opened | counters)
+              else frozenset())
+    seen: dict[str, dict[str, str]] = {}
+    for run in runs:
+        stem = str(run.get("stem") or "")
+        known = _known_counters(run)
+        with_open = name_stem_key(stem, counter_positions=stem_counter_positions(stem, sorted(opened | counters), exempt),
+                                  known_counters=known)
+        without = name_stem_key(stem, counter_positions=stem_counter_positions(stem, sorted(counters), exempt),
+                                known_counters=known)
+        # every name counts, even one the open positions do not change: `01_ZZ1_400mV` masked IS `ZZ1_400mV`
+        by_without = seen.setdefault(with_open, {})
+        by_without.setdefault(without, stem)
+        if len(by_without) > 1:
+            return list(by_without.values())[:2]
+    return None
+
+
+def counter_answer_acts(bundle: Mapping, question: Mapping, open_positions: Iterable[int],
+                        counter_positions: Iterable[int] = ()) -> bool:
+    """Slice 5d (finding 13, review I2): whether an answer to the counter question ``question`` naming
+    ``open_positions`` could join or free a group: two names :func:`counter_answer_pair` finds, OR merge candidates the
+    grouping itself said such an answer resolves (``candidates_resolved_by_position``: groups kept apart by another
+    reading of the name, whose name keys are already equal). Only when neither holds is the question moot."""
+    opened = [p for p in open_positions if isinstance(p, int) and not isinstance(p, bool)]
+    resolved = question.get("candidates_resolved_by_position") if isinstance(question, Mapping) else None
+    if isinstance(resolved, Mapping) and any(int(resolved.get(str(p)) or 0) > 0 for p in opened):
+        return True
+    return counter_answer_pair(bundle, opened, counter_positions) is not None
+
+
 def _last_token_families(infos: Sequence[Mapping], gid_of_run: Mapping[str, str]) -> dict[tuple, dict[str, set]]:
     """Names that differ ONLY in their last token, a whole number, and sit in different proposed groups:
     ``{tokens before the last: {last token: group ids}}`` (two or more last tokens, two or more groups)."""

@@ -183,6 +183,26 @@ def _statement(result: Mapping, scans: Mapping) -> str:
             + f"; {scans['kept']} scan(s) kept, {len(scans['dropped'])} dropped.")
 
 
+def _quick_merge_line(result: Mapping) -> str | None:
+    """slice 5d (finding 15): how the curve compares with the scientists' own quick beamtime merge(s), in one line (a
+    ROUGH reference, never the answer key), or ``None`` when no quick merge is linked to it."""
+    from .processing.quick_merge import RESULT_KEY
+
+    qms = [q for q in result.get(RESULT_KEY) or () if isinstance(q, Mapping)]
+    if not qms:
+        return None
+    words = {"agree": "agrees with", "differs": "differs from", "not_comparable": "could not be compared with"}
+    parts = []
+    for q in qms[:5]:
+        name = Path(str(q.get("relative_path") or "your quick merge")).name
+        verdict = str(q.get("verdict") or "")
+        parts.append(f"{words.get(verdict, 'compared with')} {name}" + ("" if verdict in words else
+                                                                        f" ({verdict or 'no verdict'})"))
+    more = f", and {len(qms) - 5} more" if len(qms) > 5 else ""
+    return ("Your quick merge: this curve " + "; ".join(parts) + more
+            + ". A rough reference only, never the answer key.")
+
+
 def _curve_warnings(bundle: Mapping, gid: str) -> list[str]:
     """Why the group's latest undecided curve is put to the scientist (``[]`` when none waits)."""
     mine = [r for r in bundle.get("processing_results") or () if r.get("group_id") == gid
@@ -270,7 +290,7 @@ def page_data(bundle_dir: Path) -> dict:
             curve = {"colour": B.COLOUR_YELLOW if by_rule else B.COLOUR_GREEN, "label": "worked" if by_rule else "answer",
                      "source": RV.RULE_WORDS[B.CURVE_CLEAN_RULE_ID] if by_rule
                      else "you approved this curve", "plot": _plot_uri(bundle_dir, r), "scans": scans,
-                     "statement": _statement(r, scans)}
+                     "statement": _statement(r, scans), **({"quick_merge": qm} if (qm := _quick_merge_line(r)) else {})}
         warned = _curve_warnings(bundle, gid) if curve is None else []
         counts = B.count_colours([colours])
         records.append({"title": _record_title(bundle, gid, draft, labels.get(gid, "a record")), "measurements": runs,
@@ -414,7 +434,9 @@ def _record(rec: Mapping, open_: bool) -> str:
         plot = (f'<img src="{c["plot"]}" alt="The processed curve: each scan, the merged curve and the normalised result">'
                 if c.get("plot") else '<p class="muted">No plot file was made for this curve.</p>')
         body.append(f'<section class="curve"><h4>The processed curve {_marker(c["colour"], c["label"])}</h4>'
-                    f'<p>{_e(c["source"])}</p><p class="statement">{_e(c["statement"])}</p>{plot}'
+                    f'<p>{_e(c["source"])}</p><p class="statement">{_e(c["statement"])}</p>'
+                    + (f'<p class="quick-merge">{_e(c["quick_merge"])}</p>' if c.get("quick_merge") else "")
+                    + f'{plot}'
                     f'<p>{c["scans"]["kept"]} scan(s) kept' + (f', {len(c["scans"]["dropped"])} left out:</p><ul>{drops}</ul>'
                                                               if drops else ", none left out.</p>")
                     + "</section>")

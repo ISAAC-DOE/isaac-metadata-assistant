@@ -124,9 +124,9 @@ Read `reference/reading-unread-files.md`. `<isaac> bundle list <bundle> unread -
   - the potentials and their scale (RHE, Ag/AgCl, …) · notes on which scans to use;
   - the environment: only what the logbook STATES. Never infer operando or in situ yourself: the convention question settles it;
   - who produced the data (the PI's full name, the group).
-- Write every finding to ONE findings file. Strength `stated` only when the quote states the value word for word;
-  otherwise `inferred`: an inferred finding fills as a yellow guess, so this mark is what keeps green meaning certain.
-  Load it with `annotate --from-readings --root <folder>`: the preview first, then `--apply`. A quote not in its file is refused: fix it.
+- Write every finding to ONE findings file, naming only fields `<isaac> bundle fields <bundle>` lists. Strength `stated` only when the quote
+  states the value word for word; otherwise `inferred` (it fills as a yellow guess: this mark keeps green meaning certain); a parser value its own line does not state: `contradicts_locator`.
+  Load it with `annotate --from-readings --root <folder>`: the preview first, then `--apply` (its `after_loading` says what filled). A quote not in its file is refused: fix it.
 - Tell the scientist, field by field, what you found and where, what fit no field (with line numbers), and which files nobody could read.
 - **Step 6 does not start until this step is done.** End its message with how many scan notes you loaded, or that there are none.
 
@@ -138,7 +138,7 @@ Read `reference/grouping-and-processing.md` (every command of Steps 5 and 6 is t
 1. `<isaac> bundle group <bundle>` proposes groups.
 2. **The counter question comes first.** `<isaac> bundle questions <bundle> --scope experiment` shows `naming_counter_positions`
    when grouping asks it. Ask it before any group is confirmed: a regroup keeps decided groups. Record the answer, say what it
-   would join (`regroup_preview.statement`), then `<isaac> bundle group <bundle> --regroup`. No counter question: no regroup.
+   would join (`regroup_preview.statement`), then `<isaac> bundle group <bundle> --regroup`. No counter question, or one marked `informational` (no answer can join a group): no regroup.
 3. **Load the findings file again** (`annotate --from-readings`, preview then `--apply`), now and after every later regroup.
 4. **A group with no problem is taken as proposed, by rule** (`taken_by_rule`, yellow): it becomes a record without a
    confirmation and stays the scientist's to change. Page the groups; ask only those with `asked_because`, `needs_care`
@@ -210,7 +210,7 @@ the answer) and an `answer_command` template; the page has `minimum_for_one_grou
 (`open <path>` on macOS): every field of every record, green certain, yellow my guess or worked out, red needs you, grey
 optional and not stated. Then `<isaac> bundle validate <bundle>`. Read `reference/records-and-validation.md`.
 
-- `nothing_validated`: no group is confirmed yet: back to Step 5. Explain the verdicts from `by_reason`, `missing_required_by_field` and `not_exportable_first`, in plain words, with
+- `nothing_validated`, or `review` exit 1 "built no record": no group is confirmed or taken yet: back to Step 5. Explain the verdicts from `by_reason`, `missing_required_by_field` and `not_exportable_first`, in plain words, with
   the exact fix. Then go back to the step that fixes it (a `processing_fix` means the curve needs approval: Step 6).
 - Say each kind of `warnings` item in words, with its count (only 5 warnings show by default; `validate --full` lists all).
   A warning means the record goes out WITHOUT something. Ask the question it names (and the set-point when `also_needs` is set, with `also_command`).

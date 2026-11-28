@@ -756,9 +756,15 @@ def _quote_items(idx: Index, runs: Sequence[str], fields: Sequence[str], prefix:
             if key in have or key[2] in seen:
                 continue
             seen.add(key[2])
+            # review minor (slice 5d, finding 3): a locator contradiction quotes the line the parser read, as NOT
+            # supporting the value read there, never as a statement of it
+            against = i.get("strength") == "contradicts_locator"  # bundle.CONTRADICTS_LOCATOR
             found.append(((r, idx.is_scan_source(ref.get("source_id")), len(found)), {
-                "kind": "quote", "label": label or (f"{'The logbook' if not idx.is_scan_source(ref.get('source_id')) else 'A file'} "
-                                                    f"on the {_field_words(idx.ai_field(i))}"),
+                "kind": "quote", "label": (f"The line the parser read the {_field_words(idx.ai_field(i))} from, which an AI "
+                                           "reading says does not state it") if against else
+                label or (f"{'The logbook' if not idx.is_scan_source(ref.get('source_id')) else 'A file'} "
+                          f"on the {_field_words(idx.ai_field(i))}"),
+                **({"relation": "contradicts"} if against else {}),
                 "source": AI_SOURCE, "origin": "ai_reading", "path": path, "locator": loc,
                 "quote": _clip(i["quote"], QUOTE_CHARS), "field": idx.ai_field(i),
                 **({"strength": i["strength"]} if i.get("strength") else {}),
@@ -908,7 +914,12 @@ def _image_items(idx: Index, runs: Sequence[str]) -> list[dict]:
 
 
 def _example_files(idx: Index, runs: Sequence[str], q: Mapping) -> dict | None:
-    names = [str(n) for n in q.get("example_names") or () if n][:MAX_NAMES] if q.get("example_names") else []
+    given = q.get("example_names") or ()
+    # slice 5d (finding 13): the counter question keeps its example names BY POSITION (``{"1": [names]}``); iterating
+    # that mapping gave its keys, so a bare "1" was listed as a file name. The names are its values, in order
+    if isinstance(given, Mapping):
+        given = [n for names in given.values() for n in (names if isinstance(names, (list, tuple)) else [names])]
+    names = list(dict.fromkeys(str(n) for n in given if n))[:MAX_NAMES]
     pool = runs or list(idx.runs)
     for rid in pool:
         if len(names) >= MAX_NAMES:

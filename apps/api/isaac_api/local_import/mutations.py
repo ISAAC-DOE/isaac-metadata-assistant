@@ -1072,6 +1072,88 @@ def check_readings(bundle: Mapping, findings: Mapping, root: Path) -> dict:
     return {**RC.report(results, root_label=Path(root).name), "_by_finding": {r["finding"]: r for r in results}}
 
 
+#: Slice 5d (finding 17, review I6): a table file MAY BE DERIVED from the folder's names when at least this many of its
+#: rows, and at least half, name a run folder, and every other cell of every such row can be rebuilt from that
+#: name's own tokens (a helper CSV a script wrote from the names).
+DERIVED_MIN_ROWS = 3
+_TABLE_SUFFIXES = (".csv", ".tsv")
+_NAME_NUMBER = re.compile(r"(m|-)?(\d+(?:[p.]\d+)?)")
+_CELL_NUMBER = re.compile(r"[-+]?\d+(?:\.\d+)?")
+
+
+def _rebuildable(cell: str, stem: str) -> bool:
+    """Whether ``cell`` says nothing its run name ``stem`` does not: each word one of the name's words, each number one
+    the name writes (as written, signed or not, or divided by 1000: ``m800mV`` gives -800, 800, -0.8 and 0.8)."""
+    # review minor 3: a unit word is no statement of its own (a script writes `0.8 V` for `m800mV`)
+    name_words = set(re.findall(r"[a-z]+", stem.casefold())) | {"v", "mv", "ev", "kev", "m", "mm", "um", "ma", "ua"}
+    numbers: set[float] = set()
+    for sign, digits in _NAME_NUMBER.findall(stem):
+        x = float(digits.replace("p", "."))
+        numbers |= {x, -x, x / 1000, -x / 1000}
+    words = re.findall(r"[a-z]+", cell.casefold())
+    if any(w not in name_words for w in words):
+        return False
+    return all(any(abs(float(n) - x) < 1e-9 for x in numbers) for n in _CELL_NUMBER.findall(cell))
+
+
+def derived_from_names(text: str, stems: Iterable[str], *, delimiter: str = ",") -> str | None:
+    """Slice 5d (finding 17, review I6): why a table's text MAY BE derived from the run folder names, else ``None``:
+    at least :data:`DERIVED_MIN_ROWS` rows (and half of them) name a run folder, and every other cell of each such
+    row can be rebuilt from that name's tokens (:func:`_rebuildable`). Such a file was likely written by a script from
+    the names: it is not evidence of what the names say (it can drop a minus sign: ``m800mV`` written as ``0.8``); the
+    names themselves are. A hand-kept run sheet with a column of its own (``100 mV vs RHE``, ``fresh electrode``) is not."""
+    import csv
+    import io
+
+    names = sorted({str(s) for s in stems if s and len(str(s)) >= 6}, key=len, reverse=True)
+    rows = [r for r in csv.reader(io.StringIO(text), delimiter=delimiter)][1:]
+    rows = [[c.strip() for c in r] for r in rows if any(c.strip() for c in r)]
+    if not names or len(rows) < DERIVED_MIN_ROWS:
+        return None
+    named = 0
+    for row in rows:
+        stem = next((n for n in names if any(n.casefold() in c.casefold() for c in row)), None)
+        if stem is None:
+            continue
+        others = [c for c in row if c and stem.casefold() not in c.casefold()]
+        if not all(_rebuildable(c, stem) for c in others):
+            return None  # a value the name does not hold: the sheet says something of its own
+        named += 1
+    if named < DERIVED_MIN_ROWS or named * 2 < len(rows):
+        return None
+    return f"{named} of its {len(rows)} rows name a run folder and hold nothing the name does not"
+
+
+def derived_files(bundle: Mapping, findings: Mapping, root: Path | None, by_finding: Mapping | None) -> dict[str, str]:
+    """``{relative path: why}`` of the table files (``.csv``/``.tsv``) a findings file cites that MAY BE derived from
+    the run folder names (:func:`derived_from_names`). Reads only the cited files, confined to ``root`` (a path that
+    leaves it, ``a/../../x.csv``, is never read); nothing without a root."""
+    if root is None or not isinstance(findings, Mapping):
+        return {}
+    stems = [r.get("stem") for r in bundle.get("runs") or ()]
+    try:
+        base = Path(root).resolve()
+    except OSError:
+        return {}
+    out: dict[str, str] = {}
+    for n, f in enumerate(findings.get("findings") or ()):
+        if not isinstance(f, Mapping) or not isinstance(f.get("source"), Mapping):
+            continue
+        rel = str(((by_finding or {}).get(f"finding-{n + 1:03d}") or {}).get("canonical_path") or f["source"].get("path") or "")
+        if rel in out or not rel.lower().endswith(_TABLE_SUFFIXES):
+            continue
+        try:
+            target = (base / rel).resolve()
+            if not target.is_relative_to(base) or not target.is_file():
+                continue
+            text = target.read_bytes()[:2_000_000].decode("utf-8", errors="replace")
+        except (OSError, ValueError):
+            continue
+        if (why := derived_from_names(text, stems, delimiter="\t" if rel.lower().endswith(".tsv") else ",")) is not None:
+            out[rel] = why
+    return out
+
+
 def annotate_from_readings(bundle_dir: Path, findings: Mapping, *, model_id: str, apply: bool,
                            root: str | Path | None = None, check_quotes: bool = True) -> dict:
     """A Claude reading pass's findings file (``isaac.reading_findings``) as AI
@@ -1093,6 +1175,8 @@ def annotate_from_readings(bundle_dir: Path, findings: Mapping, *, model_id: str
                               "checked or recorded.")
     current_bundle: list = []
 
+    derived_seen: dict = {}
+
     def plan(bundle):
         current_bundle[:] = [bundle]
         quote_check = None
@@ -1105,9 +1189,14 @@ def annotate_from_readings(bundle_dir: Path, findings: Mapping, *, model_id: str
                                + " This preview did not check them, and --apply refuses until it can."}
             else:
                 quote_check = check_readings(bundle, findings, where)
+        derived = derived_files(bundle, findings, quote_root(bundle, root) if check_quotes else None,
+                                (quote_check or {}).get("_by_finding"))
+        derived_seen.clear()
+        derived_seen.update(derived)
         try:
             out = S.readings_to_interpretations(bundle, findings, model_id=model_id,
-                                                quote_results=(quote_check or {}).get("_by_finding"))
+                                                quote_results=(quote_check or {}).get("_by_finding"),
+                                                derived_files=derived)
         except S.ReadingsRefused as exc:
             raise MutationRefused(str(exc)) from exc
         # ``field_path`` is part of the identity: one group can be read as element ``K``
@@ -1154,6 +1243,21 @@ def annotate_from_readings(bundle_dir: Path, findings: Mapping, *, model_id: str
                    "refused": len(refused),
                    "refused_by_reason": {k: sum(1 for s in refused if s["refused"] == k) for k in sorted({s["refused"] for s in refused})},
                    "skipped": out["skipped"]}
+        against = sum(1 for _, f in fresh if f.get("strength") == B.CONTRADICTS_LOCATOR)
+        if against:
+            # slice 5d (finding 3): shown to the scientist with the question; it blocks the fill from that locator
+            payload["locator_contradictions"] = against
+            payload["locator_contradictions_statement"] = (
+                f"{against} value(s) a parser read are marked as not supported by the line they were read from "
+                f"(strength {B.CONTRADICTS_LOCATOR}): none of them is filled from that line; each is asked, with "
+                "the line shown beside its question. Tell the scientist which and why.")
+        if derived_seen:
+            payload["derived_files"] = dict(derived_seen)
+            payload["derived_files_statement"] = (
+                "These table files MAY BE DERIVED: every value in their rows can be rebuilt from the run folder names, "
+                "as a script writing them from the names would (and a script can drop a minus sign). Ask the "
+                "scientist whether a script wrote them; until then their readings are suggestions only and fill "
+                "nothing. Read the folder names themselves.")
         if quote_check is not None:
             payload["quote_check"] = {k: v for k, v in quote_check.items() if k != "_by_finding"}
         if refused:
@@ -1203,9 +1307,51 @@ def annotate_from_readings(bundle_dir: Path, findings: Mapping, *, model_id: str
                 raise MutationRefused(f"This bundle already holds {held:,} scan notes; recording {len(out['scan_notes']):,} "
                                       f"more would pass the bound of {SN.MAX_SCAN_NOTES:,}, so nothing was written.")
             notes_new, notes_repeated = SN.record_scan_notes(bundle, out["scan_notes"])
+        touched[:] = sorted({t["id"] for t, _ in fresh})
         return summary(out, fresh, repeated, True, quote_check, notes_new, notes_repeated)
 
-    return mutate(bundle_dir, change)
+    touched: list = []
+    payload = mutate(bundle_dir, change)
+    if isinstance(payload, dict) and touched:
+        payload["after_loading"] = after_loading(load(bundle_dir), touched)
+    return payload
+
+
+def after_loading(bundle: Mapping, target_ids: Sequence[str]) -> dict:
+    """Slice 5d (finding 10): what the readings just loaded did, RIGHT after loading (the write re-derives every fill,
+    so a reading that fills has filled now, not at build time): per field, how many of the targets they reached are
+    now filled from a reading (green), guessed (yellow), and still asked, with why a reading does not fill there."""
+    wanted = set(target_ids)
+    by_field: dict[str, dict] = {}
+    for kind, rows, key in (("candidate", bundle.get("candidates") or (), "candidate_id"),
+                            ("missing_value", bundle.get("missing_values") or (), "value_id")):
+        for o in rows:
+            if o.get(key) not in wanted or not o.get("target_field_path"):
+                continue
+            path = o["target_field_path"]
+            row = by_field.setdefault(path, {"filled_from_reading": 0, "guessed": 0, "filled_by_another_rule": 0,
+                                             "asked": 0})
+            rule = (o.get("fill") or {}).get("rule_id")
+            if rule == B.FILL_READING_STATED_RULE_ID:
+                row["filled_from_reading"] += 1
+            elif o.get("value_state") == B.STATE_GUESSED:
+                row["guessed"] += 1
+            elif o.get("value_state") in (B.STATE_FILLED, B.STATE_SCIENTIST_CONFIRMED):
+                row["filled_by_another_rule"] += 1
+            else:
+                row["asked"] += 1
+                if B.reading_never_fills(path):
+                    row["why_asked"] = ("no reading fills this field (the potential scale, the control mode and times "
+                                        "are always the scientist's): it is asked with the reading as its suggestion")
+    filled = sum(r["filled_from_reading"] for r in by_field.values())
+    guessed = sum(r["guessed"] for r in by_field.values())
+    asked = sum(r["asked"] for r in by_field.values())
+    return {"by_field": dict(sorted(by_field.items())), "filled_from_reading": filled, "guessed": guessed,
+            "asked": asked,
+            "statement": (f"Filled now from your readings: {filled} value(s) green (a stated reading whose quote states "
+                          f"it), {guessed} as a yellow guess; {asked} still asked, each with its reading as the "
+                          "suggestion (`bundle questions` and `bundle status` already show this; nothing waits for "
+                          "build-records).")}
 
 
 # --- decide (scientist decision) ------------------------------------------------------------
@@ -4454,14 +4600,60 @@ def _against_literals(proposed: Any, literals: Sequence[str]) -> dict:
     (its ``observed_literals``; before: "nothing to compare"). ``agrees_with_literal``: the reading is that text
     (trimmed, case aside) or found in it (:func:`_found_in_literal`: on word boundaries, a number as a number);
     ``False`` when in none. ``agrees_with_parser`` stays ``None``: there is no parser value, and a literal is not one."""
-    said = " ".join(str(proposed).split()).casefold() if proposed is not None else ""
     shown = ", ".join(repr(x) for x in literals[:3]) + (" …" if len(literals) > 3 else "")
+    timed = _against_time_literals(proposed, literals, shown)
+    if timed is not None:
+        return timed
+    said = " ".join(str(proposed).split()).casefold() if proposed is not None else ""
     same = bool(said) and any(" ".join(x.split()).casefold() == said for x in literals)
     within = bool(said) and not same and any(_found_in_literal(said, " ".join(x.split()).casefold()) for x in literals)
     how = ("is the same text as" if same else "is found in" if within else "is not found in")
     return {"agrees_with_parser": None, "agrees_with_literal": same or within, "compared_as": LITERAL_COMPARED_AS,
             "comparison_note": (f"the parser holds no value for this target, so the reading {proposed!r} was compared "
                                 f"with what the file writes there: it {how} {shown}")}
+
+
+def _against_time_literals(proposed: Any, literals: Sequence[str], shown: str) -> dict | None:
+    """Slice 5d (finding 1): a reading that is a DATE AND TIME, held against what the file writes there when that is a
+    date and time too, is compared as the same time, never as text (``2025-04-11T19:42:05`` IS ``Fri Apr 11 19:42:05
+    2025``). The clock zone rules of the rest of the skill hold: two times with no zone are compared as the same local
+    clock time; two with a zone or offset as the same instant; one with a zone and one without is not comparable
+    (``agrees_with_literal`` null: a local clock time with no zone is not an instant). ``None`` when the reading or
+    every literal is not a date and time (compared as text, as before)."""
+    from .records import _instant
+
+    if not isinstance(proposed, str) or not proposed.strip() or not re.search(r"\d:\d\d", proposed):
+        return None  # a date alone, or no time at all: compared as text, as before
+    local, problem = read_local_clock_reading(proposed)
+    instant = _instant(proposed.strip()) if local is None else None
+    if local is None and instant is None:
+        return None
+    lit_local, lit_instant = [], []
+    for x in literals:
+        iso, _ = read_local_clock_reading(x)
+        if iso is not None:
+            lit_local.append((x, iso))
+        elif (at := _instant(" ".join(str(x).split()))) is not None:
+            lit_instant.append((x, at))
+    if not lit_local and not lit_instant:
+        return None
+    base = (f"the parser holds no value for this target, so the reading {proposed!r} was compared with what the file "
+            f"writes there ({shown})")
+    if local is not None and lit_local:
+        hit = next((x for x, iso in lit_local if iso == local), None)
+        return {"agrees_with_parser": None, "agrees_with_literal": hit is not None, "compared_as": LOCAL_CLOCK_COMPARED_AS,
+                "comparison_note": (base + f" as the same local clock time: the reading is {local}"
+                                    + (f", the same time as {hit!r}" if hit is not None else
+                                       ", which is not " + ", ".join(f"{x!r} ({iso})" for x, iso in lit_local[:3]))
+                                    + "; neither names a time zone")}
+    if instant is not None and lit_instant:
+        hit = next((x for x, at in lit_instant if at == instant), None)
+        return {"agrees_with_parser": None, "agrees_with_literal": hit is not None, "compared_as": "instant",
+                "comparison_note": base + (f" as the same instant: it is {hit!r}" if hit is not None
+                                           else " as an instant: it is none of them")}
+    return {"agrees_with_parser": None, "agrees_with_literal": None, "compared_as": LOCAL_CLOCK_COMPARED_AS,
+            "comparison_note": (base + ": one of them names a time zone or UTC offset and the other does not, so they "
+                                "cannot be compared as the same time (a local clock time with no zone is not an instant)")}
 
 
 #: ``compared_as`` for a reading of a scan start time held against the header's local clock time (c8-b).
@@ -4551,6 +4743,21 @@ def _zone_less_against_instant(path: str | None, proposed: Any, base: Any) -> di
                                 "the local time with its zone (+HH:MM).")}
 
 
+def vocabulary_compare(path: str | None, proposed: Any, base: Any) -> dict | None:
+    """Slice 5d (finding 4): a reading that is the file's own word for a vocabulary term (``NoElectrolyte``, ``dry``,
+    ``as is`` for ``ex_situ``: ``suggestions.vocabulary_term``) is compared as that term, and says so: a vocabulary
+    mapping, never a disagreement. ``None`` when the reading is no such word (compared as before)."""
+    from . import suggestions as S
+    from .records import same_value
+
+    term = S.vocabulary_term(path, proposed) if isinstance(proposed, str) else None
+    if term is None or term == proposed or not isinstance(base, str):
+        return None
+    return {"agrees_with_parser": same_value(path, term, base), "compared_as": "vocabulary term",
+            "comparison_note": (f"the reading {proposed!r} is the file's word for the term {term!r} of {path} (one "
+                                f"written step), so it was compared as {term!r} with the parser's {base!r}")}
+
+
 def reveal(bundle_dir: Path, target_id: str) -> dict:
     """The parser value plus a comparison with every AI reading. RECORDS AN EXPOSURE."""
     with locked(Path(bundle_dir)):
@@ -4605,6 +4812,9 @@ def reveal(bundle_dir: Path, target_id: str) -> dict:
                 return {"agrees_with_parser": same_value(path, number, base), "compared_as": "number",
                         "comparison_note": (f"the AI reading {proposed!r} was recorded as text (annotate without --json); "
                                             f"{path} is a number, so it was compared as {number:g} with the parser's {base!r}")}
+        term = vocabulary_compare(path, proposed, base)  # slice 5d (finding 4)
+        if term is not None:
+            return term
         return {"agrees_with_parser": same_value(path, proposed, base)}
 
     out = []
