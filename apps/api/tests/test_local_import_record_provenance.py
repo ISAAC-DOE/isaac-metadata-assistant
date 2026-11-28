@@ -32,6 +32,17 @@ from test_local_import_records import (  # noqa: F401  (fixtures)
 REPO_ROOT = ws.REPO_ROOT
 
 
+@pytest.fixture(scope="module", autouse=True)
+def _name_deductions_off():
+    """1.22.0 (DEC-100 fix round): this module's subject is not the set-point or control-mode deductions from a run's
+    file name, and its synthetic runs were written for set-points that are asked: the two deductions are switched off
+    here (``tests_support_records.without_name_deductions``; the rules are pinned in ``test_local_import_guesses``)."""
+    from tests_support_records import without_name_deductions
+
+    with without_name_deductions():
+        yield
+
+
 def _engine():
     for mod in ("numpy", "larch", "scipy", "yaml"):
         pytest.importorskip(mod, reason="isaac.xas.v1 needs the optional `processing` extra")
@@ -125,7 +136,8 @@ def test_the_v1_record_validates_and_carries_its_processing_story(bdir, tmp_path
     for said in ("Energy: no absolute energy calibration was applied", "not across beamtimes",
                  "not traced to a tabulated energy", "scan-to-scan spread of the raw IF/I0",
                  "grid point of the maximum first derivative", "no self-absorption (over-absorption) correction",
-                 "aligned to one beamtime energy reference, the I0 glitch", "anchored on the earliest group", "shifts ",
+                 "aligned to one beamtime energy reference, the I0 glitch",
+                 "onto the beamtime zero", "earliest fine-grid anchors", "shifts ",   # 1.1.0: the zero rule (N3)
                  " meV", "Scans: 4 of 6 kept (4 merged), 2 dropped (the scientist's decision: ",
                  "Normalisation: Victoreen background + McMaster step", "pre-edge ",
                  "post-edge ", "Points excluded: none", "edge step", "no edge-step name", res["result_id"]):

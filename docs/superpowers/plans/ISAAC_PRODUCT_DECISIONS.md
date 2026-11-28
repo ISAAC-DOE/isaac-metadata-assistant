@@ -378,6 +378,7 @@ The orchestrator was Opus 5.5, under the `DEC-17` disclosed fallback.
 | **DEC-83** | **Schema Proposals is a website section** that drafts and tracks vocabulary proposals in the upstream portal's `add_term` / `add_category` format. ISAAC never approves or applies a proposal. | DECIDED 2026-10-28 | owner | Proposals are stored in the temporary workspace on hosted, which is disclosed. Identity is unverified, so `proposed_by` is null. |
 | **DEC-84** | **AI readings are suggestions.** They can never be stronger than `needs_review`. Only a scientist decision yields `scientist_confirmed`, and a local decision's identity is `local_unverified`. ORCID is credit, never authentication. **SUPERSEDED IN PART 2026-11-25 by `DEC-96`:** a value a registered fill rule supports is `filled` (eligible, `inferred`); only a scientist decision still yields `scientist_confirmed`. **Narrowed further by `DEC-97` (1.19.0):** a STATED Claude reading whose quote check is stored on it and whose quote itself states the value is the evidence of one registered rule (`isaac.fill.reading_stated.v1`); an inferred or unchecked reading is still never above `needs_review`. | DECIDED 2026-10-28 | owner direction; identity contract §9.1 | See `docs/local-import-bundle-contract.md` and `docs/orcid-account-linking-design.md`. |
 | **DEC-85** | **The six-step design of `isaac.xas.v0` is the working protocol**: read channels → calibrate only with a scientist's approval → flag glitches (never drop) → merge → normalize → QC, with the scientists' own Athena results preferred and compared. | APPROVED 2026-10-28 | project owner (Krish), after the protocol TL;DR | This approves the **approach**, not the scientific values. `protocol_status` stays `draft_unreviewed` and the seven `protocol_questions` (energy column, new spot, step numbers, foil shift, Athena E0 frame, dead time, Athena version of record) remain for Angel/Oscar. Every per-group scientist approval in §10 of the protocol still applies. |
+| **DEC-85 addendum** | **Processing engine `isaac.xas.v1` 1.1.0 (2026-11-28):** a standard's mode is the engine's own measurement test; a glitch that does not track the sample's edge is not used (no alignment claimed); the beamtime zero is the earliest fine-grid anchors; a joint, sign-consistent dose test (a question, never a drop by itself); a spot split by the shape screen is judged as a whole (dropped only with two or more kept scans there that are not the run's first, else asked); plain failure reasons; a scoped verification statement beside `draft_unreviewed`, which is unchanged. The time-smoothed drift was measured and left off. Details and numbers: `docs/xas-processing-protocol-v0.md`, "What version 1.1.0 changed". | IMPLEMENTED 2026-11-28 | implementer's change under the processing brief, not a scientist's decision | `protocol_status` stays `draft_unreviewed`; the approach of DEC-85 is unchanged. |
 | **DEC-86** | **Maximum-quality output comes first.** Claude may read more of a scientist's data where that improves the result. Permission is granted at a higher level, by the ISAAC usage agreement scientists sign, not by per-file friction. | DECIDED 2026-10-28 | project owner | The agreement does not exist yet. Until it does, the skill's one data-flow question (Step 1) stays. Nothing here permits sending data anywhere other than the Claude model service, committing real data, or uploading. |
 | **DEC-87** | **Maximum inference: the skill reads every file and shows each finding as a cited suggestion beside the question it answers.** **SUPERSEDED IN PART 2026-11-25 by `DEC-96`:** a finding a registered fill rule supports is filled, not only shown; the reading pass and its citations stand. The design has five parts. (1) A Claude reading pass over all of a beamtime's documents, images, spreadsheets and run names produces one findings file, loaded with `annotate --from-readings`. (2) The absorber is suggested from the scientists' processed-output headers and confirmed once with `set_absorber`. (3) Facility hints come from ~~the acquisition-system match~~ the scan headers' detector column names, when they name a known system's columns (corrected 2026-10-29: the acquisition system is a build default, not a match; see `DEC-88`), and the folder name. (4) A metadata-template round trip is answered once per beamtime. (5) Readers cover nested ZIPs, Larch sessions and Igor experiments. Electrolyte, pH and potential scale become answerable. | DECIDED 2026-10-28 | project owner ("start and finish… this should be how we approach it") | Everything AI-read is `needs_review` at most and cited to a file, locator and quote. Only a scientist decision is `scientist_confirmed` (`DEC-84`). A finding is never assigned to a beamtime by guess. Element and edge stay sidecar-only (`implicit[]`), because the schema has no field for them. Template answer cells always start empty, and a raw template can never be imported. Measured on two real beamtimes: missing key fields 48.3% → 13.5% and 40.1% → 10.5% (`docs/evidence/local-import-real-corpus-coverage-2026-10-28.md`). |
 | **DEC-88** | **The reading pass runs on every beamtime, and its element/edge and potential findings have somewhere to land.** **SUPERSEDED IN PART 2026-11-25 by `DEC-96`:** the facility-hint half (hints only); the set-point gate is KEPT. **Built in `DEC-98` (1.20.0):** a folder hint and a SPEC fingerprint that agree fill the facility and beamline. Element and edge findings become AI interpretations on record groups. They feed the `confirm_absorber` question beside any file evidence and never change its file-based status. `context.electrochemistry.potential_setpoint_V` becomes locally answerable. The facility hint names the detector columns it saw instead of claiming a match. The bundle format moves to 1.3.0, and a bundle from the earlier build reports `STALE`, not `INVALID`. **Interim, not yet the domain owner's call:** a potential setpoint is composed only beside a confirmed `potential_scale` for the same run or the whole beamtime. `control_mode` stays a follow-up. | DECIDED 2026-10-29 (rollout); scale rule INTERIM pending Oscar/Angel | project owner ("Roll out to all six"); the scale rule was proposed by the orchestrator after independent review | Every quote was checked against its cited file before anything was applied: 232 of 239 found by script, 7 hand-checked, 3 citations corrected. Measured over all six real beamtimes (7,689 key-field cells): missing 70.0% → 22.2% (`docs/evidence/local-import-real-corpus-coverage-2026-10-28.md`). The setpoint rule exists because the number alone does not say what it is relative to (`CLAUDE.md` §5). |
@@ -692,6 +693,68 @@ every supersession they list stands. Contract: §9 "What 1.21.0 added".
   witnesses, its derivation entry and a `user_confirmation`, shapes `draft_validator` already accepts.
 - **Not decided here:** moving record groups into the end review (design finding 7, still one bulk question), and a
   per-value accept.
+
+### DEC-100
+*(2026-11-28; slice 5a of `docs/guesses-and-review-page-design-2026-11-28.md`, goals 1, 2, 5 and the potential-scale
+half of 6. The project owner's direction of 2026-11-28: inferred values "should be inputted and pretty much ready to
+send, but obviously editable and discernible to the user"; green means done and certain, and a guess is never green.)*
+
+**Guesses fill, as yellow; one colour per value; a final check before an upload; local bundle format 1.22.0, fill rule
+set 4.** Extends `DEC-96`–`DEC-99`; every supersession they list stands. Contract: §9 "What 1.22.0 added".
+
+- **An inferred reading fills as a GUESS.** A Claude reading of strength `inferred` whose quote check passed (the same
+  check as `reading_stated`) and whose scope reaches the target (the same scope tie) fills the value under the new rule
+  `isaac.fill.reading_inferred.v1`, in the new value state `guessed`: eligible, composed into the draft as `inferred` with
+  a derivation entry marked `guess` that carries the reading's quote, file and line, left out of the questions, listed
+  apart in the end review. **Never:** a sample's own label or code as its material, the environment (the convention
+  question settles it), a time, the scale or the control mode, a value off its field's list, where any two readings of
+  the target disagree, beside a rule that fills it, over a conflict, or over any decision (a defer included). These are
+  the two classes behind the 62 wrong fills of `DEC-97`'s replay (sample labels taken as material names; "in situ"
+  inferred from indirect lines), now refused by rule rather than by refusing every inference.
+- **One colour per value** (`bundle.value_colour`, its per-rule table beside `FILL_RULES`, pinned by a test): green =
+  confirmed by the scientist, or read (`parser_exact`, `reading_stated`, `facility_from_folder`,
+  `domain_from_acquisition`, and `stored_convention`, kept green because `DEC-70`'s convention was reviewed by the domain
+  owner); yellow = a guess, or a deduction (`group_from_folder_pi`, `organization_from_facility`,
+  `environment_from_held_potential`: the convention is the scientist's answer, but which runs it reaches is the rule's
+  deduction); red = needed and missing, conflicting or deferred. `bundle review`, `bundle status` and the final check all
+  use it.
+- **The final check before an upload.** `bundle upload --dry-run` lists every yellow value the records to be sent carry
+  (field, value, how many records, the quote or rule) and sends nothing until `--guesses-ok <digest>` matches exactly
+  that list; the scientist's yes is ONE experiment decision `submit_with_guesses` (who, when, the digest, every listed
+  item), the bundle's audit of what was sent unconfirmed. It confirms nothing. A record with a red value it needs still
+  never uploads.
+- **The official record carries no mark of a guess**: the vendored schema has no record-level free-text note, so no
+  guess is written into an official field; the final check says the portal copy will not show which values were
+  guesses, and the bundle and the evidence sidecar keep it.
+- **The potential scale is a must-answer** when a record holds applied potentials and nothing states their scale (the
+  same question id): a wrong scale is a scientific error, and the potentials are a goal of the records.
+- **The skill** (SKILL.md): the reading pass still marks strength honestly — `stated` only word for word — because an
+  inferred reading now fills yellow, and calling it stated would make a guess look certain; the end review shows guesses
+  first, apart; the final check asks the scientist one plain question ("These N values are my guesses from your files.
+  Send them as they are, or check them first?") and only on their yes runs the upload with `--guesses-ok`.
+- **Supersedes, explicitly:**
+  - **`DEC-97`'s refusal of inferred readings** ("an inferred reading never fills", and its removal of
+    `isaac.fill.reading_inferred.v1`): an inferred reading now fills, as a yellow guess only. Its quote check, its
+    lexical tie for a stated reading, its label rule and its scope rules stand.
+  - **`DEC-99`'s skill rule 5** ("an inferred one never does"): replaced as above.
+- **The truth plane is unchanged.** `schema/` and `src/isaac_records/*` are not edited; a guess composes as `inferred`
+  with a derivation entry, the shape `draft_validator` already accepts, and `isaac export` passes it.
+- **Not decided here (later slices of the design):** the review page, answers carried over to siblings and later
+  beamtimes, and taking proposed record groups as the grouping without a confirmation.
+- **Fix round (2026-11-28, the orchestrator's direction after an independent review and a replay of a real
+  beamtime):** every answer names the value it confirms, so an answer never green-washes a guess pooled beside it; a
+  derivation no rule registers is yellow (the DEC-76 temperature placeholder, an absence, is green by its mark); status
+  and the final check count with one function; the final check also lists records with no evidence file, refuses a yes
+  against a bundle the export index does not name or against records older than the answers, records a yes once per
+  list, and says plainly that it only records the yes and that the scientist uploads through the portal, which never
+  runs the check; the export index flags records holding yellow values. Two yellow DEDUCTION rules join:
+  `isaac.fill.setpoint_from_file_name.v1` (a run's one signed potential token in its own name) and
+  `isaac.fill.control_mode_from_setpoint.v1` (potentiostatic from the run's own set-point with no current set-point;
+  open_circuit from an OCV / OCP token). **This narrows `DEC-90`** ("no control mode is derived from a set-point") for a
+  yellow, reviewable deduction only: a mode a reading, file value or answer states always wins, and the mode is never
+  green until the scientist confirms it — **flagged for the owner's confirmation**. A group question that blocks only
+  for the scale is covered by the beamtime scale question; a shared field asked per group with the same suggestion is
+  asked once for the beamtime; a reading about a sample reaches every run of it.
 
 ### What `DEC-76`…`DEC-84` do NOT change
 - **The website's truth plane.** `schema/` and the `src/isaac_records` validators and export are unedited. *(True for `DEC-76`…`DEC-84`; `DEC-95` later re-vendored `schema/` and edited the truth plane, disclosed there.)* The only change in `src/isaac_records/cli.py` is the additive `import` / `bundle` dispatch.
