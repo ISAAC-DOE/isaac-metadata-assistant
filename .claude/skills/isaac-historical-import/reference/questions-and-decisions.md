@@ -203,6 +203,18 @@ A potential goes into a record only beside its scale. Without the scale, the rec
   (the notes folder beside the bundle, never inside the bundle), then
   `<isaac> bundle decide <bundle> --targets-file <bundle>-notes/ids.txt --decision confirm --by "<name>"`.
   It is refused for any value with no source evidence; do not work around that.
+- **Several different answers at once** (one write of the bundle, the same result as one `decide` each): write them to
+  `<bundle>-notes/answers.json` as a list, each `{"question": "<Q>", "value": <v>}` (optionally `"decision"`,
+  `"field"`, `"only"`, `"note"`), or `{"target": ["<id>"], "value": <v>}`, then
+  `<isaac> bundle decide <bundle> --answers <bundle>-notes/answers.json --decision correct --by "<name>"`. Each answer
+  says whether it was recorded or refused, and why.
+- **One answer can settle many, as yellow values** (bundle 1.24.0): an answer about a sample's material or form
+  reaches that sample's other runs that have none of their own ("from your answer for another measurement of sample
+  ZZ1"); it is offered to sibling samples whose evidence is the same — the same line of the files, or labels that differ
+  only by a trailing number (ZZ-A1, ZZ-A2), their own label put in where the answer wrote the first one's ("from your
+  answer for sample ZZ-A1"); and with the answer memory on, an earlier beamtime's answer fills (`earlier-answers.md`).
+  None of them is asked again: they wait for the review, where the scientist confirms or changes them. Never over a
+  value of the sample's own, a conflict or another answer, and an answer always replaces them.
 - **A refusal records nothing.** A bulk refusal names every refused target with its reason: say them all, repeat
   the call without them, and decide each refused one on its own.
 - **"The bundle changed since it was read"**: something else wrote it (often the Local Imports page). Run

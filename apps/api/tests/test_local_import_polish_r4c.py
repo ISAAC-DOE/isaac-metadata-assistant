@@ -193,7 +193,10 @@ def test_a_run_whose_own_answer_differs_from_the_beamtime_one_is_not_covered(bdi
     disagreements, filled = _composed(bdir)
     assert disagreements and not filled  # as the record builder sees it
     M.decide(bdir, target_ids=["cand-0072"], decision="correct", value="SYNA", **BY)
-    assert len(_conflict_q(Q.consolidate(M.load(bdir)), RULED)["covered_by_decisions"]) == 2
+    covered = _conflict_q(Q.consolidate(M.load(bdir)), RULED)["covered_by_decisions"]
+    # 1.24.0 (DEC-102): the run's sample-mate now carries the answer over too (yellow), which covers it as well
+    assert len([c for c in covered if not c.startswith("fill:")]) == 2
+    assert set(c for c in covered if c.startswith("fill:")) <= {"fill:" + B.FILL_SAME_SAMPLE_RULE_ID}
 
 
 @pytest.mark.parametrize("mate_value, covered", [("SYNB", False), ("SYNA", True)])

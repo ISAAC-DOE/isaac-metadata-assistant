@@ -187,7 +187,15 @@ FORMAT_ID = "isaac.local-import-bundle"
 #: block :data:`TAKEN_KEY` (``{"rule_id"}``) the validator re-derives; both are yellow until the scientist confirms or
 #: approves them, and a scientist's decision always wins. A 1.22.0 validator does not re-derive the block and its
 #: records never carry such a group or curve, hence the version; no value's fill rule changed (:data:`FILL_RULE_SET` 4).
-FORMAT_VERSION = "1.23.0"
+#: 1.24.0 (slice 5c of the 28 Nov 2026 design, DEC-102): ANSWERS CARRY OVER, AS YELLOW. A sample-level value (an answer,
+#: a fill or a guess) reaches the other runs of the same sample that have none of their own
+#: (:data:`FILL_SAME_SAMPLE_RULE_ID`); a scientist's answer for one sample is offered as a guess to sibling samples whose
+#: evidence is the same (:data:`FILL_SIBLING_ANSWER_RULE_ID`); and, when the scientist turned the answer memory on, an
+#: earlier beamtime's answer whose scope matches fills yellow (:data:`FILL_EARLIER_ANSWER_RULE_ID`), the matching
+#: entries kept in the optional section :data:`EARLIER_ANSWERS_KEY` so the validator re-derives it. Each fill block
+#: names where it came from (``carried_from``). A 1.23.0 validator refuses the rules, the block key and the section,
+#: hence the version; :data:`FILL_RULE_SET` 5: a rule set 4 bundle is STALE where a value moves.
+FORMAT_VERSION = "1.24.0"
 #: The electrochemical control mode. Its allowed values are the official schema's enum (read at
 #: runtime by :func:`value_problem`); the schema's conditional rules key the set-point a record
 #: requires on it (:func:`required_record_paths`). Never defaulted, never derived.
@@ -213,7 +221,7 @@ VALUE_IDS_APPEND_FROM = "1.5.0"
 IMPORT_RULES_ADDED_IN: Mapping[str, tuple] = {
     "1.4.0": (("generic:ssrl_xdc_v1", "ssrl_xdc_scan_start_v1"),),
 }
-_VERSION_ORDER = ("1.0.0", "1.1.0", "1.2.0", "1.3.0", "1.4.0", "1.5.0", "1.6.0", "1.7.0", "1.8.0", "1.9.0", "1.10.0", "1.11.0", "1.12.0", "1.13.0", "1.14.0", "1.15.0", "1.16.0", "1.17.0", "1.18.0", "1.19.0", "1.20.0", "1.21.0", "1.22.0", "1.23.0")
+_VERSION_ORDER = ("1.0.0", "1.1.0", "1.2.0", "1.3.0", "1.4.0", "1.5.0", "1.6.0", "1.7.0", "1.8.0", "1.9.0", "1.10.0", "1.11.0", "1.12.0", "1.13.0", "1.14.0", "1.15.0", "1.16.0", "1.17.0", "1.18.0", "1.19.0", "1.20.0", "1.21.0", "1.22.0", "1.23.0", "1.24.0")
 #: A change a format version made that moves no eligibility and adds no import rule, but that the
 #: first save by a newer build still DISCLOSES in its ``format_upgrades`` entry (never silently).
 CHANGES_ADDED_IN: Mapping[str, str] = {
@@ -278,6 +286,8 @@ CHANGES_ADDED_IN: Mapping[str, str] = {
                "have no stated scale now asks the scale before it can be exported"),
     "1.23.0": ("1.23.0 takes a clean proposed group and a clean curve by rule (DEC-101), yellow until confirmed; a "
                "decision wins"),
+    "1.24.0": ("1.24.0 carries answers over, yellow (DEC-102): within a sample, to sibling samples, and from earlier "
+               "beamtimes with the answer memory on; any answer beats them"),
 }
 #: A field composed into a draft only beside another of the SAME run (interim decision for the
 #: set-point, pending domain-owner review; ``records.compose_group`` applies it). The CURRENT
@@ -585,8 +595,54 @@ FILL_CONTROL_MODE_RULE = (
     "open-circuit token (OCV or OCP) with no potential after it is open_circuit; a deduction (yellow), never where a "
     "reading, an answer, a file value or a disagreement of the sources says another mode, and never both."
 )
-#: 1.22.0: the rules whose fill is a GUESS (:data:`STATE_GUESSED`), not a fill (:data:`STATE_FILLED`).
-GUESS_RULES = frozenset({FILL_READING_INFERRED_RULE_ID})
+# --- answers carry over (1.24.0, slice 5c, DEC-102) ------------------------------------------------------------------
+#
+# THE OWNER'S DIRECTION (2026-11-28): "a pretty good managed library memory system where... if a scientist does answer,
+# then... you're able to build and use that memory for future... within that experiment and other files... if he
+# answers to one question... if that answer applies to other questions, then it should all be autofilled too". A carried
+# value is YELLOW (the scientist's call, never green), any decision on the target beats it, and it never goes over a
+# conflict, a different reading of the target, or this beamtime's own evidence. The derivation is in ``carry_over.py``.
+
+#: Within a beamtime: a sample-level value of one run reaches the runs of the same sample that have none of their own.
+FILL_SAME_SAMPLE_RULE_ID = "isaac.fill.same_sample.v1"
+FILL_SAME_SAMPLE_RULE = (
+    f"{FILL_SAME_SAMPLE_RULE_ID}: a sample-level value (the material's name, formula or provenance, the sample form) that "
+    "a run of a sample holds as a scientist's answer, a fill or a guess is filled, yellow, for every other run of the "
+    "same sample (the same stated sample name and loading in the grouping, the electrode number aside) that has no value "
+    "of its own (nothing read for it, or only the sample's own label), when every such value of that sample agrees; "
+    "never over a decision, a conflict, another reading of the field, or another rule's fill, and never chained from "
+    "a carried value."
+)
+#: Within a beamtime: a scientist's answer for one sample offered as a GUESS to its sibling samples.
+FILL_SIBLING_ANSWER_RULE_ID = "isaac.fill.sibling_answer.v1"
+FILL_SIBLING_ANSWER_RULE = (
+    f"{FILL_SIBLING_ANSWER_RULE_ID}: the scientist's answer to a sample-level field for one sample is offered as a GUESS "
+    "(yellow) to every other sample of the beamtime with no value of its own for that field whose evidence for it is the "
+    "same: the same describing line of the files, or a label of the same family (labels that differ only by a trailing "
+    "number) with no evidence of its own pointing elsewhere; the answer's own sample label is replaced by the sibling's "
+    "where the answer writes it; never green, never where two siblings' answers would give it different values, never "
+    "over a decision, a conflict, a reading of the field or another rule's fill."
+)
+#: Across beamtimes: an earlier answer the opt-in answer memory holds, matched by its scope.
+FILL_EARLIER_ANSWER_RULE_ID = "isaac.fill.earlier_answer.v1"
+FILL_EARLIER_ANSWER_RULE = (
+    f"{FILL_EARLIER_ANSWER_RULE_ID}: with the answer memory turned on by the scientist, an answer they confirmed on an "
+    "earlier beamtime whose scope matches this beamtime (the facility and beamline, the same sample, the folder's PI or "
+    "the confirmed group or organization) is filled, yellow, naming that beamtime and date, where nothing else fills the "
+    "value; never where earlier answers disagree, where this beamtime's own files read the field otherwise (that is "
+    "asked), over a decision, a conflict or a rule that reads the files, and never a processing-method answer."
+)
+#: The rules whose value is carried over from an answer (or a value) given elsewhere; each fill block names its source.
+CARRY_RULES = frozenset({FILL_SAME_SAMPLE_RULE_ID, FILL_SIBLING_ANSWER_RULE_ID, FILL_EARLIER_ANSWER_RULE_ID})
+#: The key of a carried fill's source in its ``fill`` block.
+CARRIED_FROM_KEY = "carried_from"
+#: 1.24.0: the optional top-level section holding the earlier answers (the answer memory's matching entries) this
+#: bundle's derivation reads, written by every write while the memory is on and removed while it is off.
+EARLIER_ANSWERS_KEY = "earlier_answers"
+
+#: 1.22.0: the rules whose fill is a GUESS (:data:`STATE_GUESSED`), not a fill (:data:`STATE_FILLED`). 1.24.0: the
+#: sibling-answer offer (DEC-102: "offered as a yellow guess").
+GUESS_RULES = frozenset({FILL_READING_INFERRED_RULE_ID, FILL_SIBLING_ANSWER_RULE_ID})
 #: 1.22.0: the fields an inferred reading never guesses: the environment (DEC-98's convention question settles it; the
 #: slice 2 replay guessed "in situ" from lines that state no environment), plus every field no reading fills
 #: (:func:`reading_never_fills`).
@@ -663,6 +719,9 @@ FILL_RULES: Mapping[str, str] = {
     FILL_READING_INFERRED_RULE_ID: FILL_READING_INFERRED_RULE,
     FILL_SETPOINT_NAME_RULE_ID: FILL_SETPOINT_NAME_RULE,
     FILL_CONTROL_MODE_RULE_ID: FILL_CONTROL_MODE_RULE,
+    FILL_SAME_SAMPLE_RULE_ID: FILL_SAME_SAMPLE_RULE,
+    FILL_SIBLING_ANSWER_RULE_ID: FILL_SIBLING_ANSWER_RULE,
+    FILL_EARLIER_ANSWER_RULE_ID: FILL_EARLIER_ANSWER_RULE,
 }
 
 # --- one colour for every value (1.22.0, DEC-100) ----------------------------------------------------------------
@@ -697,6 +756,10 @@ FILL_RULE_COLOURS: Mapping[str, str] = {
     FILL_READING_INFERRED_RULE_ID: COLOUR_YELLOW,
     FILL_SETPOINT_NAME_RULE_ID: COLOUR_YELLOW,
     FILL_CONTROL_MODE_RULE_ID: COLOUR_YELLOW,
+    # 1.24.0 (DEC-102): a carried value is yellow, never green: it is the scientist's call whether it applies here
+    FILL_SAME_SAMPLE_RULE_ID: COLOUR_YELLOW,
+    FILL_SIBLING_ANSWER_RULE_ID: COLOUR_YELLOW,
+    FILL_EARLIER_ANSWER_RULE_ID: COLOUR_YELLOW,
 }
 #: The rules whose fill is yellow because the rule DEDUCES the value (not a guess, not a read).
 DEDUCTION_RULES = frozenset(r for r, c in FILL_RULE_COLOURS.items() if c == COLOUR_YELLOW) - GUESS_RULES
@@ -1103,7 +1166,8 @@ def _derive_taken(bundle: dict, status_of: Mapping, state_of: Mapping) -> None:
 #: 3: slice 3 (DEC-98, format 1.20.0): the held-potential environment, the folder's facility and beamline, the
 #: organization from the facility and the group from the folder's PI (:data:`FOLDER_FILL_RULES`).
 #: 4: slice 5a (DEC-100, format 1.22.0): an inferred reading fills as a guess (:data:`FILL_READING_INFERRED_RULE_ID`).
-FILL_RULE_SET = 4
+#: 5: slice 5c (DEC-102, format 1.24.0): answers carry over (:data:`CARRY_RULES`).
+FILL_RULE_SET = 5
 #: The format a bundle STORES fills at. A 1.2.0-1.17.0 bundle (one the next save raises to this build's version) is
 #: derived with fills too, so its stored states disagree with this build's: STALE, not INVALID (:func:`stale_eligibility`).
 FILLS_FROM_FORMAT = "1.18.0"
@@ -5201,9 +5265,10 @@ def review_changed_since(bundle: Mapping) -> list[dict]:
 #: that field: a review item naming any other pairing reviewed something no rule could have filled (review 5)
 REVIEW_RULES_BY_KIND: Mapping[str, frozenset] = {
     "candidate": frozenset({FILL_PARSER_EXACT_RULE_ID, FILL_STORED_CONVENTION_RULE_ID, FILL_READING_STATED_RULE_ID,
-                            FILL_READING_INFERRED_RULE_ID, FILL_SETPOINT_NAME_RULE_ID, FILL_CONTROL_MODE_RULE_ID}),
+                            FILL_READING_INFERRED_RULE_ID, FILL_SETPOINT_NAME_RULE_ID, FILL_CONTROL_MODE_RULE_ID}
+                           | CARRY_RULES),
     "missing_value": frozenset({FILL_DOMAIN_RULE_ID, FILL_READING_STATED_RULE_ID, FILL_READING_INFERRED_RULE_ID,
-                                FILL_CONTROL_MODE_RULE_ID} | FOLDER_FILL_RULES),
+                                FILL_CONTROL_MODE_RULE_ID} | FOLDER_FILL_RULES | CARRY_RULES),
 }
 REVIEW_RULE_PATHS: Mapping[str, frozenset] = {
     FILL_DOMAIN_RULE_ID: frozenset({DOMAIN_PATH}),
@@ -5213,6 +5278,11 @@ REVIEW_RULE_PATHS: Mapping[str, frozenset] = {
     FILL_GROUP_RULE_ID: frozenset({GROUP_FILL_PATH}),
     FILL_SETPOINT_NAME_RULE_ID: frozenset({POTENTIAL_SETPOINT_PATH}),
     FILL_CONTROL_MODE_RULE_ID: frozenset({CONTROL_MODE_PATH}),
+    # 1.24.0: the two in-beamtime carry rules reach only the sample-level fields (carry_over.SAMPLE_CARRY_FIELDS)
+    FILL_SAME_SAMPLE_RULE_ID: frozenset({"sample.sample_form", "sample.material.name", "sample.material.formula",
+                                         "sample.material.provenance"}),
+    FILL_SIBLING_ANSWER_RULE_ID: frozenset({"sample.sample_form", "sample.material.name", "sample.material.formula",
+                                            "sample.material.provenance"}),
 }
 
 
@@ -6469,6 +6539,9 @@ def _set_fill(obj: dict, fill: tuple | None) -> None:
     if len(fill) > 2 and fill[2]:
         obj["fill"]["readings"] = list(fill[2])
         obj["fill"]["reading_pass_ids"] = list(fill[3])
+    if len(fill) > 4 and fill[4]:
+        # 1.24.0 (DEC-102): a carried value names where it came from (carry_over.py)
+        obj["fill"][CARRIED_FROM_KEY] = dict(fill[4])
 
 
 def apply_derivations(bundle: dict) -> dict:
@@ -6582,6 +6655,25 @@ def apply_derivations(bundle: dict) -> dict:
                 writable_paths=writable,
             )
         eligible += m["eligibility_for_official_record"]["eligible"]
+    # 1.24.0 (DEC-102): ANSWERS CARRY OVER, after every other rule (a carried value never goes over another rule's fill,
+    # and is never chained from a carried value): within the sample, to sibling samples, from earlier beamtimes
+    from .carry_over import carry_fills
+
+    carried = carry_fills(bundle, fill_ctx, decision_of, conflict_ids_of) if fill_ctx["apply"] else {}
+    for (kind, tid), (obj, fill) in carried.items():
+        before = obj["eligibility_for_official_record"]["eligible"]
+        review_d = _reviewed(kind, obj, fill)
+        extracted = obj["extracted_state"] if kind == "candidate" else STATE_MISSING
+        state = derive_value_state(extracted, decision=None, interpreted=(kind, tid) in interpreted,
+                                   fill_rule=fill[0], reviewed=review_d is not None)
+        if state == STATE_FILLED and (fill[4] or {}).get("source") == "guess":
+            state = STATE_GUESSED  # review minor 3: a guess carried to another run of its sample stays a guess
+        obj["value_state"] = state
+        _set_fill(obj, fill)
+        _set_review(obj, review_d if state == STATE_SCIENTIST_CONFIRMED else None)
+        obj["eligibility_for_official_record"] = eligibility_for_official_record(
+            state, target_field_path=obj["target_field_path"], value=fill[1], writable_paths=writable)
+        eligible += obj["eligibility_for_official_record"]["eligible"] - before
     for conflict in bundle["conflicts"]:
         d = decision_of.get(("conflict", conflict["conflict_id"]))
         base = STATE_NEEDS_REVIEW if conflict.get("resolution") else STATE_CONFLICTING
@@ -9934,7 +10026,9 @@ def stale_eligibility(bundle: Mapping) -> list[dict]:
     # 1.18.0: a bundle an older build stored, which the next save labels 1.18.0+, is derived WITH fills; and a 1.18.0+
     # bundle an earlier fill rule set derived is re-derived under this build's (fill_rule_set_stale)
     older_label = fills_apply(bundle) and not fill_stored_at(bundle.get("format_version"))
-    fill_pending = older_label or fill_rule_set_stale(bundle)
+    # 1.24.0 (DEC-102): a value carried over from an answer whose field's list moved moves with it (a carried copy of a
+    # value now refused is no longer filled, and one now accepted is): re-derived, as a fill rule change is
+    fill_pending = older_label or fill_rule_set_stale(bundle) or bool(moved and fills_apply(bundle))
     if not added and not has_non_finite and not fill_pending:
         return moved
     expected = apply_derivations(json.loads(json.dumps(bundle)))
@@ -9951,7 +10045,8 @@ def stale_eligibility(bundle: Mapping) -> list[dict]:
             if fill_pending and moved_fill:
                 stored_by = (f"the storing build ({bundle.get('format_version')})" if older_label else
                              f"the fill rule set that stored it ({bundle.get('fill_rule_set', 'none recorded')}; this "
-                             f"build's is {FILL_RULE_SET})")
+                             f"build's is {FILL_RULE_SET})" if fill_rule_set_stale(bundle) else
+                             "the build that stored it, under its field's older list of allowed values")
                 if e["value_state"] in FILL_STATES:
                     rule_id = (e.get("fill") or {}).get("rule_id")
                     why = (f"this build fills it by rule {rule_id} (DEC-96: a value a registered rule supports and no "

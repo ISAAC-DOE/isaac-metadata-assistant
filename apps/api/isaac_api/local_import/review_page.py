@@ -36,9 +36,11 @@ EXPOSURE_COMMAND = "bundle review --html"
 MAX_PLOT_BYTES = 4 * 1024 * 1024
 #: each colour's text label, and what it means (never colour alone)
 LABELS: Mapping[str, str] = {"read": "From your files", "answer": "Your answer", "guess": "My guess",
-                             "worked": "Worked out", "needs": "Needs you", "optional": "Not stated — optional"}
+                             "worked": "Worked out", "carried": "Carried over", "needs": "Needs you",
+                             "optional": "Not stated — optional"}
 COLOUR_OF_LABEL: Mapping[str, str] = {"read": B.COLOUR_GREEN, "answer": B.COLOUR_GREEN, "guess": B.COLOUR_YELLOW,
-                                      "worked": B.COLOUR_YELLOW, "needs": B.COLOUR_RED, "optional": B.COLOUR_GREY}
+                                      "worked": B.COLOUR_YELLOW, "carried": B.COLOUR_YELLOW, "needs": B.COLOUR_RED,
+                                      "optional": B.COLOUR_GREY}
 COLOUR_WORDS: Mapping[str, str] = {
     B.COLOUR_GREEN: "certain: read word for word from your files, or your own answer",
     B.COLOUR_YELLOW: "my guess or something I worked out: ready to send, but not confirmed by you",
@@ -82,6 +84,16 @@ def field_source(entries: Sequence[Mapping], colour: str) -> tuple[str, dict]:
     answers = [e for e in entries if e.get("source_type") == "user_confirmation"]
     quote = _quote_of(entries)
     if colour == B.COLOUR_YELLOW:
+        # 1.24.0 (DEC-102): a value carried over says where from ("From your answer for sample ZZ-A1", "From beamtime
+        # <folder>, 3 Nov 2026"), never a quote of another value
+        confirmed = {str(a.get("target_id")) for a in answers if a.get("target_id") is not None}
+        carried = next((d for d in derivations if d.get("rule") in B.CARRY_RULES
+                        and str(d.get("candidate_id") or d.get("value_id")) not in confirmed), None)
+        if carried is not None:
+            from .carry_over import source_words
+
+            said = carried.get("source") or source_words(carried.get(B.CARRIED_FROM_KEY)) or "carried over from an answer"
+            return "carried", {"text": said[:1].upper() + said[1:]}
         guess = next((d for d in derivations if d.get("guess") is True or d.get("rule") in B.GUESS_RULES), None)
         if guess is not None:
             q = guess.get("quote") or (quote or {}).get("quote")

@@ -152,6 +152,106 @@ def now_utc() -> str:
 
 # --- load / lock / save -------------------------------------------------------------------
 
+# 1.24.0 (slice 5c, design item 5): SEVERAL ANSWERS, ONE WRITE. Recording an answer re-derives the bundle and rewrites
+# the whole file; on a large bundle the validation and the write are most of the time (measured: about 80 % of one
+# answer on a 14 MB synthetic bundle). Inside :func:`one_write` every step runs exactly as it does alone — the same
+# load (the previous step's bundle as its write would have stored it: a JSON round trip, then the two load steps), the
+# same record, the same re-derivation and upgrade logs (each "as stored" read sees the previous step's bundle) — and
+# only the validation and the atomic write wait for the end, once. NOTHING IS NARROWED: no step's derivation is skipped
+# (a narrower re-derivation per answer is not provably equivalent to the full one, so the full one is kept). A step that
+# raises anything inside the lock, or asks for a bundle version, makes the batch replay every step one by one, each
+# with its own write, exactly as before; a batch whose final validation refuses is replayed the same way. The lock is
+# held for the whole batch and the write is the same atomic replace.
+
+
+class _Batch:
+    def __init__(self, bundle_dir: Path, bundle: dict):
+        self.dir = Path(bundle_dir).resolve()
+        self.bundle = bundle
+        self.failed = False
+        self.dirty = False
+        self.held: list = []
+        self.writes = 0
+        self._snapshot: str | None = None  # the bundle as the previous step's write would have stored it
+
+    def stored(self) -> dict | None:
+        if self._snapshot is None:
+            return _stored_from_disk(self.dir)()
+        return json.loads(self._snapshot)
+
+    def discard_unsaved(self) -> None:
+        """A step that wrote nothing: what it changed in memory is dropped, as a step on its own drops it (the next one
+        loads the file again)."""
+        self.bundle = json.loads(self._snapshot) if self._snapshot is not None else load_from_disk(self.dir)
+
+    def prepared(self, bundle: dict, held_now: Sequence) -> None:
+        self.dirty = True
+        self.writes += 1
+        self.held.extend(held_now)
+        self._snapshot = json.dumps(bundle, ensure_ascii=False)
+        # the next step reads the bundle back as a load of that file would: a fresh JSON round trip
+        self.bundle = json.loads(self._snapshot)
+
+
+_BATCHES: list[_Batch] = []
+
+
+def _active_batch(bundle_dir: Path) -> "_Batch | None":
+    if not _BATCHES:
+        return None
+    try:
+        here = Path(bundle_dir).resolve()
+    except OSError:
+        return None
+    return next((b for b in reversed(_BATCHES) if b.dir == here), None)
+
+
+class BatchReplayed(Exception):
+    """Internal: the batch could not be kept as one write; its steps are replayed one by one."""
+
+
+def one_write(bundle_dir: Path, steps: Sequence, *, replay: bool = True) -> list:
+    """Run ``steps`` (zero-argument callables, each one answer: ``decide``, ``decide_question``, or a caller's own
+    wrapper of one) against ``bundle_dir`` with ONE write at the end (module comment above). Returns each step's
+    result, in order. The result is the bundle one-by-one writes would give (the same bytes, the times aside); a step
+    that fails, or a final validation that refuses, replays every step one by one (``replay=False``: raise
+    :class:`BatchReplayed` instead, nothing written)."""
+    steps = list(steps)
+    if len(steps) < 2 or _active_batch(Path(bundle_dir)) is not None:
+        return [step() for step in steps]
+    if not B.bundle_path(Path(bundle_dir)).is_file():
+        return [step() for step in steps]
+    results: list = []
+    with locked(Path(bundle_dir)):
+        batch = _Batch(Path(bundle_dir), load(bundle_dir))
+        _BATCHES.append(batch)
+        try:
+            for step in steps:
+                writes = batch.writes
+                try:
+                    results.append(step())
+                except Exception:
+                    batch.failed = True
+                    break
+                if batch.failed:
+                    break
+                if batch.writes == writes:
+                    batch.discard_unsaved()
+        finally:
+            _BATCHES.remove(batch)
+        if not batch.failed and batch.dirty:
+            pending = (Path(bundle_dir) / PENDING_EXPOSURES_FILE).exists()
+            try:
+                _commit_save(Path(bundle_dir), batch.bundle, held_now=batch.held, pending=pending)
+            except MutationRefused:
+                batch.failed = True
+    if batch.failed:
+        if not replay:
+            raise BatchReplayed()
+        return [step() for step in steps]
+    return results
+
+
 
 @contextmanager
 def locked(bundle_dir: Path):
@@ -162,6 +262,16 @@ def locked(bundle_dir: Path):
     can never make this create or truncate a file elsewhere. A lock file that cannot be opened safely
     (a link, no permission, a read-only folder) is refused, exit 1, naming no path."""
     bundle_dir = Path(bundle_dir)
+    batch = _active_batch(bundle_dir)
+    if batch is not None:
+        # 1.24.0: inside ONE write (:func:`one_write`), which holds this lock already; a step that fails marks the batch,
+        # which is then replayed answer by answer (each with its own write), so a refusal is never half-applied
+        try:
+            yield
+        except BaseException:
+            batch.failed = True
+            raise
+        return
     lock = bundle_dir / ".bundle.lock"
     flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
     try:
@@ -181,7 +291,26 @@ def locked(bundle_dir: Path):
             fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
 
+def load_from_disk(bundle_dir: Path) -> dict:
+    """:func:`load`, always from the file (never a batch's bundle)."""
+    path = B.bundle_path(Path(bundle_dir))
+    bundle = B.load_bundle(path)
+    B.hold_beamtime_wide_statements(bundle)
+    merge_pending_exposures(bundle, Path(bundle_dir))
+    from .carry_over import drop_earlier_answers_when_off
+
+    drop_earlier_answers_when_off(bundle)
+    return bundle
+
+
 def load(bundle_dir: Path) -> dict:
+    batch = _active_batch(Path(bundle_dir))
+    if batch is not None:
+        # 1.24.0 (one write for several answers): the bundle as the previous answer left it, exactly as `load` would read
+        # it back from the file that answer's write would have written (a JSON round trip, then the two load steps)
+        B.hold_beamtime_wide_statements(batch.bundle)
+        merge_pending_exposures(batch.bundle, Path(bundle_dir))
+        return batch.bundle
     path = B.bundle_path(Path(bundle_dir))
     if not path.is_file():
         # the folder's NAME only: an absolute local path is never put in a message (data minimisation)
@@ -194,6 +323,10 @@ def load(bundle_dir: Path) -> dict:
     # review here, in memory, so every question and template reads it as the import now gives it (c6-a)
     B.hold_beamtime_wide_statements(bundle)
     merge_pending_exposures(bundle, Path(bundle_dir))  # 1.17.0: what a read recorded beside bundle.json
+    # 1.24.0 (review minor 1): earlier answers kept while the memory was on fill nothing once it is off, on a read too
+    from .carry_over import drop_earlier_answers_when_off
+
+    drop_earlier_answers_when_off(bundle)
     return bundle
 
 
@@ -349,9 +482,34 @@ def record_exposures(bundle_dir: Path, batches: Iterable[tuple[Iterable[tuple[st
         return bundle
 
 
+def _stored_from_disk(bundle_dir: Path):
+    """The bundle AS STORED (the caller's lock held), read again on each call, or ``None``."""
+    def read() -> dict | None:
+        if not B.bundle_path(Path(bundle_dir)).is_file():
+            return None
+        try:
+            return B.load_bundle(Path(bundle_dir))
+        except B.BundleInvalid:
+            return None
+    return read
+
+
 def save_bundle(bundle_dir: Path, bundle: dict) -> None:
-    """Re-derive, re-validate, then atomically replace. Refuses an invalid result."""
-    from . import cli
+    """Re-derive, re-validate, then atomically replace. Refuses an invalid result. 1.24.0: inside :func:`one_write`, the
+    bundle is re-derived exactly as here and the validation and the write wait for the batch's end (one write)."""
+    batch = _active_batch(Path(bundle_dir))
+    if batch is not None and bundle is batch.bundle:
+        held_now, _pending = _prepare_save(bundle_dir, bundle, batch.stored)
+        batch.prepared(bundle, held_now)
+        return
+    held_now, pending = _prepare_save(bundle_dir, bundle, _stored_from_disk(bundle_dir))
+    _commit_save(bundle_dir, bundle, held_now=held_now, pending=pending)
+
+
+def _prepare_save(bundle_dir: Path, bundle: dict, stored_of) -> tuple[list, bool]:
+    """Everything :func:`save_bundle` does before the validation and the write: the one-time upgrade and its logs (read
+    from ``stored_of()``, the bundle as stored), the re-derivation, the holds, the non-finite check. Returns
+    ``(held_now, pending)``: the holds logged, and whether exposures were pending beside the file."""
 
     # AN OLDER BUNDLE IS UPGRADED ONCE, AND NEVER SILENTLY. The first save by this build of a
     # bundle an older build stored (a smaller writable set, bundle.WRITABLE_ADDED_IN):
@@ -399,24 +557,15 @@ def save_bundle(bundle_dir: Path, bundle: dict) -> None:
         # older build judged against the vendored enum alone is re-derived by this save — and logged in
         # `eligibility_rederived`, read from the bundle AS STORED (the cheap check above runs on the
         # in-memory copy, which may already hold this change's own decision), never silently.
-        stored_l = None
-        if B.bundle_path(Path(bundle_dir)).is_file():
-            try:
-                stored_l = B.load_bundle(Path(bundle_dir))
-            except B.BundleInvalid:
-                stored_l = None
+        stored_l = stored_of()
         if stored_l is not None:
             live = {("candidate", c["candidate_id"]) for c in bundle.get("candidates") or ()} | {
                 ("missing_value", m["value_id"]) for m in bundle.get("missing_values") or ()}
-            B.record_rederivation(bundle, [x for x in B.allowed_list_rederivations(stored_l) if (x["kind"], x["id"]) in live],
+            # 1.24.0: with the values carried over from them (bundle.stale_eligibility re-derives those)
+            B.record_rederivation(bundle, [x for x in B.stale_eligibility(stored_l) if (x["kind"], x["id"]) in live],
                                   to_version=to_version)
     if upgrading:
-        stored = None
-        if B.bundle_path(Path(bundle_dir)).is_file():
-            try:
-                stored = B.load_bundle(Path(bundle_dir))
-            except B.BundleInvalid:
-                stored = None
+        stored = stored_of()
         stale: list = []
         if stored is not None:
             try:
@@ -434,12 +583,7 @@ def save_bundle(bundle_dir: Path, bundle: dict) -> None:
     if not upgrading and B.fill_rule_set_stale(bundle):
         # 1.18.0: THE FILL RULES CHANGED, THE FORMAT DID NOT (a bundle an earlier fill rule set derived): each value whose
         # fill moves is logged in `eligibility_rederived`, read from the bundle AS STORED, never silently
-        stored_f = None
-        if B.bundle_path(Path(bundle_dir)).is_file():
-            try:
-                stored_f = B.load_bundle(Path(bundle_dir))
-            except B.BundleInvalid:
-                stored_f = None
+        stored_f = stored_of()
         if stored_f is not None:
             try:
                 moved_f = [x for x in B.stale_eligibility(stored_f) if x.get("fill_moved")]
@@ -461,34 +605,37 @@ def save_bundle(bundle_dir: Path, bundle: dict) -> None:
         bundle.setdefault(key, [])
     B.refresh_questions(bundle)
     B.apply_derivations(bundle)
+    # 1.24.0 (DEC-102): the answer memory's matching entries, kept while the scientist has it on (removed while it is
+    # off); a change re-derives, so the earlier-answer fills follow it
+    from .carry_over import refresh_earlier_answers
+
+    if B.fills_apply(bundle) and refresh_earlier_answers(bundle):
+        B.apply_derivations(bundle)
     # A HOLD OF A VALUE THE STORED FILE GIVES AS EXTRACTED IS NEVER SILENT (M2, c6-r): each is logged in
     # `eligibility_rederived`, read from the bundle AS STORED (under the caller's lock), and one line goes to stderr
     # once the write succeeds. Read only when this bundle holds such a value (a fresh import's are held already:
     # the stored file then gives them held, and nothing is logged).
     held_now: list = []
     if any((c.get("state_basis") or {}).get("not_proposable_reason") in B.HELD_REASONS for c in bundle["candidates"]):
-        stored_h = None
-        if B.bundle_path(Path(bundle_dir)).is_file():
-            try:
-                stored_h = B.load_bundle(Path(bundle_dir))
-            except B.BundleInvalid:
-                stored_h = None
+        stored_h = stored_of()
         held_now = B.log_beamtime_wide_holds(bundle, stored_h, to_version=to_version)
     # NO WRITE ADDS A NON-FINITE NUMBER (NaN / Infinity: not standard JSON). One the STORED file already
     # holds — an answer an older build accepted, kept by the append-only log — never blocks a write
     # (a correction must be possible); `bundle check` names it and it is never eligible.
     if next(iter(B.non_finite_numbers(bundle)), None) is not None:
-        stored_nf = None
-        if B.bundle_path(Path(bundle_dir)).is_file():
-            try:
-                stored_nf = B.load_bundle(Path(bundle_dir))
-            except B.BundleInvalid:
-                stored_nf = None
+        stored_nf = stored_of()
         added = B.new_non_finite_paths(bundle, stored_nf)
         if added:
             raise MutationRefused(
                 "The change would add a non-finite number (NaN or infinity), which is not standard JSON and no field "
                 f"takes, so nothing was written: {', '.join(added[:10])}", code=5)
+    return held_now, pending
+
+
+def _commit_save(bundle_dir: Path, bundle: dict, *, held_now: Sequence, pending: bool) -> None:
+    """The validation and the atomic write of :func:`save_bundle` (the caller's lock held)."""
+    from . import cli
+
     encoded = B.encode(bundle)  # r5f: once: the size check and the write share it (it is the slow part on a big bundle)
     errors = B.validate_bundle(bundle, encoded=encoded)
     if errors:
@@ -555,6 +702,10 @@ def _require_version(bundle_dir: Path, expected_version: str | None) -> None:
     """Under the caller's lock: refuse when ``expected_version`` is given and is not what is stored."""
     if expected_version is None:
         return
+    batch = _active_batch(Path(bundle_dir))
+    if batch is not None:
+        batch.failed = True  # a version is the file's, and the file waits for the batch's end: replayed one by one
+        raise StaleBundleVersion(expected_version, None)
     current = bundle_version(bundle_dir)
     if current != expected_version:
         raise StaleBundleVersion(expected_version, current)

@@ -645,6 +645,10 @@ def cmd_import(args) -> int:
     except B.BundleBoundsExceeded as exc:
         _err(f"Bounds exceeded: {exc}")
         return EXIT_BOUNDS
+    from .carry_over import refresh_earlier_answers
+
+    if B.fills_apply(bundle) and refresh_earlier_answers(bundle):
+        B.apply_derivations(bundle)  # 1.24.0 (DEC-102): the answer memory's matching answers, while it is on
     errors = B.validate_bundle(bundle) + [
         f"json: {p} is not a finite number (NaN or infinity is not standard JSON)" for p in B.new_non_finite_paths(bundle, None)]
     if errors:
@@ -2439,9 +2443,55 @@ def cmd_bundle_decide(args) -> int:
         # an answer a person gives NOW is remembered for later beamtimes when they turned the memory on
         # (answer_memory): only the decisions this write adds, never the bundle's earlier ones
         before = AM.snapshot(Path(args.bundle_dir))
-        result = decide()
+        result = decide_many() if getattr(args, "answers", None) else decide()
         learned = AM.after_write(Path(args.bundle_dir), before) if isinstance(result, dict) else None
         return {**result, "answer_memory": learned} if learned is not None else result
+
+    def decide_many():
+        # 1.24.0 (slice 5c, item 5): several answers, ONE write (mutations.one_write)
+        try:
+            answers = json.loads(Path(args.answers).expanduser().read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            raise M.MutationRefused(f"--answers is not a readable JSON file ({exc.__class__.__name__}). Nothing was "
+                                    "recorded.") from None
+        if not isinstance(answers, list) or not answers or not all(isinstance(a, dict) for a in answers):
+            raise M.MutationRefused("--answers holds a JSON list of answers, each an object. Nothing was recorded.")
+        if args.question or args.target or args.targets_file or args.from_earlier_answer:
+            raise M.MutationRefused("--answers names its questions and targets itself; --question, --target, "
+                                    "--targets-file and --from-earlier-answer go without it. Nothing was recorded.")
+
+        def step(a: Mapping):
+            bad = sorted(set(a) - {"question", "target", "decision", "value", "field", "only", "note"})
+            if bad or bool(a.get("question")) == bool(a.get("target")):
+                raise M.MutationRefused(f"an answer names exactly one of question or target, and only question, target, "
+                                        f"decision, value, field, only, note ({', '.join(bad) or 'neither or both'}). "
+                                        "Nothing was recorded for it.")
+            decision = a.get("decision") or args.decision
+            note = a.get("note") or args.note
+            if a.get("question"):
+                only = a.get("only")
+                return M.decide_question(Path(args.bundle_dir), question_id=str(a["question"]),
+                                         only=only if isinstance(only, str) else None,
+                                         only_scopes=list(only) if isinstance(only, list) else None,
+                                         field=a.get("field"), decision=decision, value=a.get("value"), by=args.by,
+                                         orcid=args.orcid, note=note)
+            targets = a["target"] if isinstance(a["target"], list) else [a["target"]]
+            return M.decide(Path(args.bundle_dir), target_ids=[str(t) for t in targets], decision=decision,
+                            value=a.get("value"), by=args.by, orcid=args.orcid, note=note)
+
+        def guarded(a: Mapping):
+            try:
+                return {"answer": a, "result": step(a)}
+            except M.MutationRefused as exc:
+                return {"answer": a, "refused": str(exc), "code": exc.code}
+
+        done = M.one_write(Path(args.bundle_dir), [(lambda a=a: guarded(a)) for a in answers])
+        refused = [d for d in done if "refused" in d]
+        return {"answers": len(done), "recorded": len(done) - len(refused), "refused": len(refused),
+                "results": done,
+                "statement": (f"{len(done) - len(refused)} of {len(done)} answer(s) recorded with one write of the bundle"
+                              + (f"; {len(refused)} refused (each says why; nothing was recorded for them)"
+                                 if refused else "") + ".")}
 
     def decide():
         note = _earlier_answer_note(args)
@@ -3291,6 +3341,11 @@ def build_parser(prog: str = "isaac") -> argparse.ArgumentParser:
     q.add_argument("--by", required=True)
     q.add_argument("--orcid")
     q.add_argument("--note")
+    q.add_argument("--answers", metavar="FILE",
+                   help="several answers with ONE write of the bundle (1.24.0): a JSON list, each {\"question\": <id>, "
+                        "\"value\": ..., and optionally \"decision\" (default: --decision), \"field\", \"only\", "
+                        "\"note\"} or {\"target\": [<ids>], ...}; recorded in order, exactly as one decide per answer "
+                        "would record them")
     q.add_argument("--from-earlier-answer", metavar="ENTRY_ID",
                    help="with --question and --decision correct --value <that value> (or set_clock_time_zone): the "
                         "person answering now confirms an earlier beamtime's answer (an earlier_answers hint's "

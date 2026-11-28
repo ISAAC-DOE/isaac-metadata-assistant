@@ -34,6 +34,7 @@ from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
 
 from . import bundle as B
+from . import carry_over as CO
 
 #: what ``bundle review`` names its exposures by
 EXPOSURE_COMMAND = "bundle review"
@@ -63,6 +64,13 @@ RULE_WORDS: Mapping[str, str] = {
     B.GROUP_CLEAN_RULE_ID: ("the grouping rule proposed these measurements as one record and found nothing that "
                             "needs you (no condition read two ways, no open merge or counter question)"),
     B.CURVE_CLEAN_RULE_ID: ("processed by the skill's documented protocol, with no warning; not yet approved by you"),
+    # 1.24.0 (DEC-102): answers carried over (each row also says where from)
+    B.FILL_SAME_SAMPLE_RULE_ID: ("carried over within the sample: another measurement of the same sample holds this "
+                                 "value and this one had none of its own"),
+    B.FILL_SIBLING_ANSWER_RULE_ID: ("carried over from your answer for a sibling sample whose evidence is the same (the "
+                                    "same line of the files, or a label that differs only by its number)"),
+    B.FILL_EARLIER_ANSWER_RULE_ID: ("carried over from your answer on an earlier beamtime (the answer memory you turned "
+                                    "on), matched by the beamline, the sample or the PI"),
 }
 #: 1.23.0 (DEC-101): the listing's two parts that are no value: (key, heading)
 TAKEN_SECTIONS = (("groupings", "Grouping I chose"), ("curves", "Curves I processed"))
@@ -437,11 +445,16 @@ def _listing(bundle_dir: Path, bundle: Mapping, *, fields: Sequence[str] | None)
                 rule = (obj.get("fill") or {}).get("rule_id")
                 value = B.fill_value(obj)
                 qualifier = scale if path == POTENTIAL_PATH else None
-                key = (path, json.dumps(value, sort_keys=True, default=str), rule, qualifier)
+                # 1.24.0 (DEC-102): a carried value is listed with where it came from (one row per source)
+                source = CO.source_words(CO.carried_of(obj)) if rule in B.CARRY_RULES else None
+                key = (path, json.dumps(value, sort_keys=True, default=str), rule, qualifier, source)
                 row = rows.get(key)
                 if row is None:  # indexed by key: never a rescan of every row per group (review 10)
                     row = rows[key] = {"path": path, "value": value, "rule_id": rule, "scale": qualifier,
-                                       "groups": set(), "targets": [], "evidence": [], "runs": set()}
+                                       "groups": set(), "targets": [], "evidence": [], "runs": set(),
+                                       "source": source,
+                                       # review minor 3: a guess carried within its sample is listed as a guess
+                                       "guessed": obj.get("value_state") == B.STATE_GUESSED}
                 if gid not in row["groups"]:
                     row["groups"].add(gid)
                     row["evidence"].extend(env.get("evidence") or ())
@@ -464,7 +477,7 @@ def _listing(bundle_dir: Path, bundle: Mapping, *, fields: Sequence[str] | None)
                 if headers is None:
                     headers = _header_index(bundle)
                 header = _naming_header(bundle, headers, row["runs"], names)
-            kind = _kind_of(row["rule_id"])
+            kind = "guess" if row.get("guessed") else _kind_of(row["rule_id"])
             item = {"value": row["value"], "value_words": value_words(path, row["value"], row["scale"]),
                     "records": len(row["groups"]), "values": len(row["targets"]), "rule_id": row["rule_id"],
                     "rule": RULE_WORDS.get(row["rule_id"], row["rule_id"]),
@@ -477,6 +490,12 @@ def _listing(bundle_dir: Path, bundle: Mapping, *, fields: Sequence[str] | None)
                     "target_ids": sorted(row["targets"]), "group_ids": sorted(row["groups"])}
             if path == POTENTIAL_PATH:
                 item["scale"] = row["scale"]
+            if row.get("source"):
+                # 1.24.0 (DEC-102): where a carried value came from, as its witness
+                item["source"] = row["source"]
+                item["witness"] = {"text": row["source"],
+                                   "by": "an earlier beamtime" if row["rule_id"] == B.FILL_EARLIER_ANSWER_RULE_ID
+                                   else "you"}
             if row["rule_id"] == B.FILL_ENVIRONMENT_RULE_ID:
                 item["witness"] = _environment_witness(bundle, ctx, obj_of, row["targets"]) or item["witness"]
             if row["rule_id"] == B.FILL_ENVIRONMENT_RULE_ID and conv is not None:
@@ -739,7 +758,8 @@ def accept(bundle_dir: Path, *, by: str, orcid: str | None = None, note: str | N
             M.save_bundle(bundle_dir, bundle)
         except M.MutationRefused as exc:
             raise ReviewRefused(str(exc), code=exc.code) from None
-        after = M.load(bundle_dir)
+        # 1.24.0 (item 5): the bundle as written (save_bundle re-derived it in place), never read again from the file
+        after = bundle
         confirmed = sum(1 for o in [*after["candidates"], *after["missing_values"]]
                         if (o.get("review") or {}).get("decision_id") == entry["decision_id"]) if items else 0
     q = shlex.quote(d)
@@ -859,7 +879,9 @@ def render(result: Mapping) -> str:
                     lines.append(f"    Your answer to the environment question: {c['answer_words']}{given}; it reached "
                                  f"{c['reached']} measurement(s).")
                 w = v.get("witness")
-                if w:
+                if v.get("source"):
+                    lines.append(f"    Carried over {v['source']}.")  # 1.24.0 (DEC-102)
+                elif w:
                     also = w.get("also")
                     lines.append(f"    Shown by {w['by']}: {_witness_line(w)}"
                                  + (f"; and {'by ' + also['by'] + ': ' if also.get('by') != w.get('by') else ''}"
@@ -1090,7 +1112,11 @@ def final_check(records_dir: Path, bundle_dir: Path | None = None) -> dict:
             yellow.setdefault(stem, set()).add(fpath)
             value = _at(record, fpath)
             for d, kind in _yellow_derivations(entries):
-                if kind == "guess":
+                if d.get("rule") in B.CARRY_RULES:
+                    # 1.24.0 (DEC-102): a carried value says where it came from
+                    add(fpath, value, d.get("rule"), kind, stem, d.get("source") or CO.source_words(
+                        d.get(B.CARRIED_FROM_KEY)))
+                elif kind == "guess":
                     add(fpath, value, d.get("rule"), kind, stem, d.get("quote"), d.get("source_file"), d.get("locator"))
                 elif kind == "deduction":
                     w = _deduction_witness(entries) or {}
@@ -1173,6 +1199,10 @@ def render_final_check(check: Mapping, *, records_dir: str, bundle: str | None =
         where = ", ".join(str(x) for x in (i.get("file"), i.get("locator")) if x)
         said = (f"\"{i['quote']}\"" + (f" ({where})" if where else "")) if i.get("quote") else RULE_WORDS.get(
             i["rule_id"], i["rule_id"])
+        if i["rule_id"] in B.CARRY_RULES:
+            # 1.24.0 (DEC-102): a carried value: where it came from, in words (no quote)
+            kind = "carried over, " + kind
+            said = i.get("quote") or RULE_WORDS.get(i["rule_id"], i["rule_id"])
         if i["kind"] in ("curve", "grouping"):
             lines.append(f"  {'the processed curve' if i['kind'] == 'curve' else 'which runs make the record'} — "
                          f"{kind}, in {i['records']} record(s). {RULE_WORDS.get(i['rule_id'], '')}")

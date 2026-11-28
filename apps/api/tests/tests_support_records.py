@@ -51,6 +51,19 @@ def without_name_deductions():
         yield
 
 
+@contextlib.contextmanager
+def without_carry_over():
+    """1.24.0 (DEC-102): the three CARRY-OVER rules (``isaac.fill.same_sample.v1``, ``isaac.fill.sibling_answer.v1``,
+    ``isaac.fill.earlier_answer.v1``) switched OFF, for a module whose subject is not them and whose synthetic samples
+    (ZZ1, ZZ2, ZZ3: one label family) were written for a sample answered while its siblings stay asked. The rules
+    themselves are pinned in ``test_local_import_carry_over.py``."""
+    from isaac_api.local_import import carry_over as CO
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(CO, "carry_fills", lambda *a, **k: {})
+        yield
+
+
 #: the three deduction hooks as this build defines them, read when this helper module is first imported (before any
 #: module's ``without_name_deductions`` fixture replaces them)
 _NAME_DEDUCTION_HOOKS = ("setpoint_from_name_applies", "control_mode_fill_for", "open_circuit_mode_applies")

@@ -105,6 +105,7 @@ def status(bundle_dir: Path, *, shown_as: str | None = None) -> dict:
     absolute path is never put in a message unless the caller gave it). Raises ``mutations.MutationRefused`` as
     ``mutations.load`` does (no bundle, unreadable)."""
     from . import bundle as B
+    from . import carry_over as CO
     from . import mutations as M
     from . import questions as Q
 
@@ -196,6 +197,9 @@ def status(bundle_dir: Path, *, shown_as: str | None = None) -> dict:
         # 1.22.0 (DEC-100): of those, the guesses (yellow): an inferred reading the skill filled
         "values_guessed": sum(1 for o in [*(bundle.get("candidates") or ()), *(bundle.get("missing_values") or ())]
                               if o.get("value_state") == B.STATE_GUESSED),
+        # 1.24.0 (DEC-102): of those, the values carried over from an answer (yellow): within a sample, to sibling
+        # samples, from earlier beamtimes, each naming where from (`bundle review`, the review page)
+        "values_carried": CO.carried_counts(bundle),
         # 1.22.0: one count per colour over the fields of the records as they compose now (green / yellow / red)
         "colours": colours,
         # 1.21.0 (DEC-99): the end review: fills the scientist confirmed by reviewing the built records, the reviewed
@@ -290,6 +294,17 @@ def _fill_lines(f: Mapping) -> list[str]:
                  f"rule): {filled} not yet reviewed" + (f" ({guessed} of them guesses)" if guessed else "")
                  + (f", {reviewed} confirmed in the end review" if reviewed else ""))
         out.append(lines + (": " + "; ".join(head) if head else "") + ".")
+    carried = f.get("values_carried") or {}
+    if any(carried.values()):
+        # 1.24.0 (DEC-102): one answer can settle many; each stays yellow, the scientist's call
+        parts = [f"{carried['same_sample']} within a sample (from another measurement of it)"
+                 if carried.get("same_sample") else "",
+                 f"{carried['sibling_answer']} to sibling samples (from your answer for one of them)"
+                 if carried.get("sibling_answer") else "",
+                 f"{carried['earlier_answer']} from earlier beamtimes (the answer memory)"
+                 if carried.get("earlier_answer") else ""]
+        out.append("Carried over from your answers (yellow until you confirm them; `bundle review` says where each came "
+                   "from): " + "; ".join(x for x in parts if x) + ".")
     ch = f.get("reviewed_changed") or {}
     if ch.get("total"):
         parts = [f"{ch['filled_again']} filled again, waiting for the next review" if ch.get("filled_again") else "",

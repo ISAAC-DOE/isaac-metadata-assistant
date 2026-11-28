@@ -18,8 +18,8 @@ Read this at Step 8. The section "Reading summary.md" is for Step 2.
 `--out <path>` elsewhere) and prints where: open it for the scientist (`open <path>` on macOS). It works opened from
 disk, sends nothing, and prints. It shows the counts per colour, what needs them first (each red item and question with
 its one-line ask), the guesses to glance at, then every record (sample, conditions, how many measurements) with every
-field: a colour marker with its words ("From your files", "Your answer", "My guess", "Worked out", "Needs you", "Not
-stated — optional"), the value, and where it came from; and the processed curve's plot with the scans kept and left out.
+field: a colour marker with its words ("From your files", "Your answer", "My guess", "Worked out", "Carried over",
+"Needs you", "Not stated — optional"), the value, and where it came from; and the processed curve's plot with the scans kept and left out.
 Red is only what the record needs and nobody knows; grey is optional and not stated, nothing needed. Changes are made by
 telling you in the chat: record the answer, build the records again, and write the page again.
 `<isaac> bundle validate <bundle>` runs every check on each draft: the draft checks, an export dry run, the official
@@ -112,7 +112,9 @@ Read this at Step 10. The owner's direction: the scientist reviews the final rec
   answer, how many measurements it was given for, how many it reached). Each value also has its `colour` and `kind`:
   `guess` (yellow: your inferred reading, its witness the quote it rests on), `deduction` (yellow: a rule worked it out
   from other values, the group from the folder's PI or the organization from the facility, or the environment the
-  convention reaches) or `read` (green). `values_by_kind` counts them.
+  convention reaches) or `read` (green). `values_by_kind` counts them. A value carried over from an answer (bundle
+  1.24.0) also has its `source` ("from your answer for sample ZZ1", "from beamtime <folder>, <date>"), shown as its
+  witness.
 - `scan_decisions[]`: per record, the scans the processing rule kept and dropped, each drop with its reasons, and the
   curve's plot file. Read from the stored results; open a plot with Read if they ask.
 - `groupings[]` and `curves[]`: the groups taken as proposed and the curves taken into their records by rule ("Grouping
@@ -173,6 +175,10 @@ A record of an approved curve carries:
 
 `<isaac> bundle export <bundle> --out <records>` writes `<ULID>.json`, `<ULID>.evidence.json` and `<ULID>.artifacts/`
 for exportable drafts only.
+
+- **A carried-over value's origin is in the evidence file only.** Its derivation entry in `<ULID>.evidence.json` holds
+  `carried_from`: for an earlier beamtime, that beamtime's folder name, the date and who answered; within the beamtime,
+  the sample and the answer it came from. The record itself (`<ULID>.json`) never names them: it carries the value only.
 
 - **Read `outcome`, never the exit code.** It exits 1 whenever any group is refused, even when it wrote records.
   `outcome`: "N record(s) ready (U unchanged since their export, W written), refused M group(s)".
