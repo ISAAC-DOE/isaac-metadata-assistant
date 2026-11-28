@@ -66,15 +66,18 @@ def clean(grouped):
 
 
 def _png(path: Path) -> None:
-    import matplotlib
+    """A tiny valid PNG (4x3, a diagonal), written without matplotlib: the default CI job has no processing extra."""
+    import struct
+    import zlib
 
-    matplotlib.use("Agg")
-    import matplotlib.pyplot as plt
+    w, h = 4, 3
+    raw = b"".join(b"\x00" + bytes(255 if x == y else 0 for x in range(w)) for y in range(h))
 
-    fig, ax = plt.subplots(figsize=(3, 2))
-    ax.plot([1, 2, 3], [1, 3, 2])
-    fig.savefig(path, dpi=40)
-    plt.close(fig)
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+
+    path.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 0, 0, 0, 0))
+                     + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
 
 
 def _add_curve(bdir: Path, gid: str, *, verdict: str = "pass", flags=(), rid: str = "p-zz") -> dict:
