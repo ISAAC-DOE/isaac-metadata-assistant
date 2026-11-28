@@ -1,0 +1,28 @@
+# The packages the vendored upstream portal validator (a1cb1c8/portal/validation.py + ontology.py) imports,
+# PINNED with every dependency, installed by scripts/install_portal_validator.sh into its OWN venv,
+# <checkout>/.venv-portal (Python 3.11), with `pip install --no-deps -r` so exactly this set is installed.
+#
+# NEVER into the repository's .venv and never declared in pyproject.toml: rfc3339-validator there would arm
+# jsonschema's date-time format check for ISAAC's own truth-plane validation
+# (tests/test_truthpath_characterization.py "Cause 2", apps/api/tests/test_format_shadow.py).
+#
+# These are the versions the byte-for-byte comparison with the cached upstream checkout ran on (28 Nov 2026).
+# Direct imports: jsonschema, rfc3339-validator (validation.py); PyYAML, GitPython, requests (ontology.py).
+jsonschema==4.26.0
+rfc3339-validator==0.1.4
+PyYAML==6.0.3
+GitPython==3.2.1
+requests==2.34.2
+# their dependencies
+attrs==26.1.0
+certifi==2026.10.23
+charset-normalizer==3.5.2
+gitdb==4.0.12
+idna==3.20
+jsonschema-specifications==2025.9.1
+referencing==0.37.0
+rpds-py==2026.9.1
+six==1.17.0
+smmap==5.0.3
+typing_extensions==4.16.0
+urllib3==2.8.0
