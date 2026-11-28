@@ -30,7 +30,7 @@ FIELD_ASK: Mapping[str, str] = {
     "system.domain": "Is this experimental or computational work?",
     "system.technique": "Which technique was used?",
     "attribution.produced_by.group": "Which research group produced this data?",
-    "attribution.produced_by.organization": "Which institution produced this data?",
+    "attribution.produced_by.organization": "Which organization produced this data?",
     "sample.material.name": "What is the sample material?",
     "sample.sample_id": "What is the sample ID?",
     "context.electrochemistry.cell_type": "What kind of cell was used?",
@@ -47,7 +47,7 @@ FIELD_NOUN: Mapping[str, str] = {
     "system.domain": "domain",
     "system.technique": "technique",
     "attribution.produced_by.group": "research group",
-    "attribution.produced_by.organization": "institution",
+    "attribution.produced_by.organization": "organization",
     "sample.material.name": "sample material",
     "sample.material.provenance": "sample source",
     "sample.sample_id": "sample ID",
@@ -279,6 +279,35 @@ def ask_for(path: str, allowed: Sequence[Any] | None = None, *, subject: str | N
         return FIELD_ASK_ABOUT[path].format(subject=subject if names_sample else f"the sample of {subject}")
     base = _base_ask(path, allowed)
     return f"{base[:-1]} for {subject}?" if base.endswith("?") else f"{base} ({subject})"
+
+
+#: 1.23.0 (item 10 of the 5a replay): a field asked ONCE for the whole beamtime, in a scientist's words. The fields of
+#: ``questions.ASK_ONCE_FIELDS``; any other field gets its ask with "in this beamtime" added.
+BEAMTIME_ASKS: Mapping[str, str] = {
+    "context.electrochemistry.reaction": "Which reaction was studied in this beamtime?",
+    "context.reaction.name": "Which reaction was studied in this beamtime?",
+    "context.reaction.catalysis": "What type of catalysis was studied in this beamtime?",
+    "context.reaction.drive": "What drove the reaction in this beamtime?",
+    "context.electrochemistry.control_mode": "How was the cell controlled in this beamtime?",
+}
+
+
+def ask_in_beamtime(path: str, allowed: Sequence[Any] | None = None) -> str:
+    """The question for a field asked once for the whole beamtime ("Which reaction was studied in this beamtime?")."""
+    if path in BEAMTIME_ASKS:
+        return BEAMTIME_ASKS[path]
+    base = _base_ask(path, allowed)
+    return f"{base[:-1]} in this beamtime?" if base.endswith("?") else f"{base} (this beamtime)"
+
+
+def beamtime_applies(runs: int, exceptions: int = 0) -> str:
+    """What one beamtime-wide answer reaches, said plainly: "It applies to 79 measurements; 2 record groups whose files
+    suggest something else are asked on their own." """
+    said = f"It applies to {runs} measurement{'s' if runs != 1 else ''}"
+    if exceptions:
+        said += (f"; {exceptions} record group{'s' if exceptions != 1 else ''} whose files suggest something else "
+                 f"{'are' if exceptions != 1 else 'is'} asked on {'their' if exceptions != 1 else 'its'} own")
+    return said + "."
 
 
 def is_it(path: str, shown: str, *, subject: str | None = None) -> str:

@@ -44,6 +44,7 @@ from __future__ import annotations
 import functools
 import hashlib
 import json
+import os
 import re
 import shutil
 from pathlib import Path, PurePosixPath
@@ -432,6 +433,51 @@ GUESS_BASIS = ("guessed from a Claude reading of the files that infers the value
                "word); the quote was checked against the file the import read; no scientist decided it. It is a guess: "
                "the scientist checks it in the end review or says to send it as it is in the final check, and any "
                "decision replaces it")
+
+
+#: 1.23.0 (DEC-101): the two items of a record that are no field: its grouping and its processed curve, each coloured
+#: once (``report["taken_colours"]``), and the evidence keys the draft (and so the sidecar) gives them when a rule took
+#: them, which the final check reads.
+GROUPING_PATH = "record grouping"
+CURVE_PATH = "measurement.series"
+GROUPING_EVIDENCE_KEY = "grouping:record_group"
+CURVE_EVIDENCE_KEY = "processing:curve"
+TAKEN_BASIS = {
+    B.GROUP_CLEAN_RULE_ID: ("the grouping rule proposed these runs as one record and found no problem with it; no "
+                            "scientist confirmed it yet, and any decision on the group replaces it"),
+    B.CURVE_CLEAN_RULE_ID: ("processed by the skill's documented protocol with no warning; not yet approved by the "
+                            "scientist, whose approve or reject replaces it"),
+}
+
+
+def taken_derivation(rule_id: str, **extra: Any) -> dict:
+    """1.23.0 (DEC-101): the derivation entry of a group or curve a rule took (:data:`bundle.TAKEN_RULES`), in the
+    shape ``draft_validator`` accepts (a dict entry naming its rule)."""
+    return {"source_type": "derivation", "rule": rule_id, "rule_text": B.TAKEN_RULE_TEXT[rule_id],
+            "basis": TAKEN_BASIS[rule_id], **extra}
+
+
+def processed_utc(bundle_dir: Path | None, result: Mapping, memo: dict) -> str | None:
+    """When the skill processed ``result``: the ``created_utc`` of ``processing/processing_results.json`` when that
+    file lists this very result (the same id and output files), else ``None`` (never a time made up)."""
+    if bundle_dir is None:
+        return None
+    if "processing_header" not in memo:
+        f = contained_file(Path(bundle_dir), "processing/processing_results.json")
+        try:
+            memo["processing_header"] = json.loads(f.read_text(encoding="utf-8")) if f is not None else None
+        except (OSError, ValueError):
+            memo["processing_header"] = None
+    header = memo["processing_header"]
+    if not isinstance(header, Mapping) or not isinstance(header.get("created_utc"), str):
+        return None
+    def files(r: Mapping) -> list:
+        return sorted((str(f.get("relative_path")), str(f.get("sha256")))
+                      for f in (r.get("outputs") or {}).get("files") or () if isinstance(f, Mapping))
+    for r in header.get("processing_results") or ():
+        if isinstance(r, Mapping) and B.processing_id(r) == B.processing_id(result) and files(r) == files(result):
+            return header["created_utc"]
+    return None
 
 
 def field_colours(report: Mapping) -> dict[str, str]:
@@ -1213,6 +1259,9 @@ def compose_group(bundle: Mapping, group: Mapping, bundle_dir: Path, index: dict
     chose_other = None  # r5c C1: the approved result is not the scientist's latest Athena choice
     mine = list(index["processing_of"].get(group["group_id"], ()))
     approved = [r for r in mine if r["state"] == B.STATE_SCIENTIST_CONFIRMED and not B.processing_not_applicable(r)]
+    # 1.23.0 (DEC-101): with no approved curve, a clean curve the rule took goes in as the skill's processing (yellow)
+    by_rule = [] if approved else [r for r in mine if B.taken_rule(r) == B.CURVE_CLEAN_RULE_ID
+                                   and _unconfirmed_carried_shift(bundle, r, index) is None]
     # A group whose LATEST result says the protocol does not apply cannot get an approved
     # curve from it: that is a blocking reason in its own words, never a fake approval.
     latest_na = index["processing_blocked"].get(group["group_id"])
@@ -1262,15 +1311,23 @@ def compose_group(bundle: Mapping, group: Mapping, bundle_dir: Path, index: dict
             "calibration_unconfirmed": carried["statement"], "calibration_unconfirmed_shift_eV": carried["applied_shift_eV"],
             "reason": "the approved processing result carries a calibration shift that is now unconfirmed; nothing from it is used",
         }
-    elif approved:
-        r = approved[0]
+    elif approved or by_rule:
+        r = (approved or by_rule)[0]
         pid = B.processing_id(r)
-        chose_other = athena_choice_mismatch(bundle, group["group_id"], r, index["memo"].get("athena_choices") or {},
-                                             index["processing_state"])
-        # the APPROVAL (latest state decision): a later select_athena_version never stands in for it
-        d = index["processing_state"][("processing_result", pid)]
-        conf = _confirmation({**d, "value": f"approved {pid}"}, f"Approve processing result {pid}")
-        used: dict[str, Any] = {"result": pid, "group_id": group["group_id"]}
+        curve_by_rule = not approved
+        if curve_by_rule:
+            # 1.23.0 (DEC-101): NO approval stands behind it: the rule's derivation is its evidence everywhere an
+            # approval's confirmation would be, so the draft, the sidecar and the final check all name it yellow
+            d = {}
+            conf = taken_derivation(B.CURVE_CLEAN_RULE_ID, result_id=pid, group_id=group["group_id"])
+        else:
+            chose_other = athena_choice_mismatch(bundle, group["group_id"], r, index["memo"].get("athena_choices") or {},
+                                                 index["processing_state"])
+            # the APPROVAL (latest state decision): a later select_athena_version never stands in for it
+            d = index["processing_state"][("processing_result", pid)]
+            conf = _confirmation({**d, "value": f"approved {pid}"}, f"Approve processing result {pid}")
+        used: dict[str, Any] = {"result": pid, "group_id": group["group_id"],
+                                **({"by_rule": B.CURVE_CLEAN_RULE_ID} if curve_by_rule else {})}
         files = (r.get("outputs") or {}).get("files") or []
         if not files:
             # approved before `decide` refused it: a result with NO CURVE. Re-processing with the same
@@ -1327,7 +1384,9 @@ def compose_group(bundle: Mapping, group: Mapping, bundle_dir: Path, index: dict
             if token and token not in steps and step_was_applied(step):
                 steps.append(token)
         if steps:
-            fields["measurement.processing.steps"] = {"value": steps, "status": "verified", "evidence": [conf]}
+            # 1.23.0: a curve the rule took is inferred (its evidence is the rule's derivation), never verified
+            fields["measurement.processing.steps"] = {"value": steps, "status": "inferred" if curve_by_rule else "verified",
+                                                      "evidence": [conf]}
             used["processing_steps"] = steps
         verdict = (r.get("qc") or {}).get("verdict")
         if d.get("qc_status"):
@@ -1341,6 +1400,12 @@ def compose_group(bundle: Mapping, group: Mapping, bundle_dir: Path, index: dict
                  "processing_qc": d.get("qc_evidence")},
             ]
             used["qc"] = f"stated by a scientist: {d['qc_status']}"
+        elif curve_by_rule:
+            # 1.23.0 (DEC-101): the QC status is NEVER written by a rule (CLAUDE.md §5 lists it among the values never
+            # guessed): the curve the rule took is in the draft, yellow, and its QC status waits for a person. The end
+            # review's yes approves it (`bundle review --accept --apply`, qc_status valid), or `decide --qc-status`
+            used["qc"] = ("not stated: the curve is in the draft as the skill processed it (QC verdict "
+                          f"{verdict!r}, no warning); a person states its QC status: the end review's yes approves it")
         else:
             # I4: the QC status is NEVER mapped from the protocol's verdict (CLAUDE.md §5);
             # a person states it when approving.
@@ -1349,6 +1414,11 @@ def compose_group(bundle: Mapping, group: Mapping, bundle_dir: Path, index: dict
                 f"isaac bundle decide <bundle_dir> --target {pid} --decision approve --qc-status <value> --by \"<name>\""
             )
         e0 = (r.get("outputs") or {}).get("e0_eV")
+        processed_at = processed_utc(bundle_dir, r, index["memo"]) if curve_by_rule else None
+        if curve_by_rule and processed_at is None:
+            # the record's generated_utc is a real time or nothing: never one made up
+            used["e0"] = "not used: the time this curve was processed is not in the processing results file"
+            e0 = None
         if isinstance(e0, (int, float)):
             sigma = (r.get("outputs") or {}).get("e0_uncertainty_eV")
             uncertainty = (
@@ -1363,12 +1433,18 @@ def compose_group(bundle: Mapping, group: Mapping, bundle_dir: Path, index: dict
                 "E0 reported by the scientist-approved processing result.",
             )
             evidence = [conf]
+            if curve_by_rule:
+                definition = ("E0 reported by the processing result the skill's documented protocol produced with no "
+                              "warning; not yet approved by the scientist.")
             if PV.is_v1(r):
                 # the full story of the curve, in the record (generated_by) and in the sidecar (processing block)
                 generated_by = PV.generated_by(r, merged_series_id=used.get("merged_series_id"),
-                                               merged_stderr=used.get("merged_stderr"))
-                definition = ("E0 of the merged, normalised curve (larch find_e0), reported by the scientist-approved "
-                              f"{PV.V1_PROTOCOL_ID} processing result.")
+                                               merged_stderr=used.get("merged_stderr"), approved=not curve_by_rule)
+                definition = ("E0 of the merged, normalised curve (larch find_e0), reported by the "
+                              + ("" if curve_by_rule else "scientist-approved ")
+                              + f"{PV.V1_PROTOCOL_ID} processing result"
+                              + (", processed with no warning and not yet approved by the scientist." if curve_by_rule
+                                 else "."))
                 used["provenance"] = {"generated_by_version": generated_by["version"]}
             if r.get("source") == "scientist_athena":
                 ref = next(iter(r.get("inputs") or ()), {}) or {}
@@ -1438,8 +1514,9 @@ def compose_group(bundle: Mapping, group: Mapping, bundle_dir: Path, index: dict
                 {
                     "label": label,
                     # the approval's time, in the record body (the pinned schema requires generated_utc): a result
-                    # approved again with the same curves composes another body, so its record gets a new id (c15c)
-                    "generated_utc": d.get("decided_utc"),
+                    # approved again with the same curves composes another body, so its record gets a new id (c15c).
+                    # 1.23.0: a curve the rule took has no approval: the time the skill processed it
+                    "generated_utc": processed_at if curve_by_rule else d.get("decided_utc"),
                     "generated_by": generated_by,
                     "descriptors": [
                         {
@@ -1629,6 +1706,33 @@ def compose_group(bundle: Mapping, group: Mapping, bundle_dir: Path, index: dict
                                    **chose_other, "command": f'isaac bundle decide <bundle_dir> --target '
                                    f'{chose_other["approved_result_id"]} --decision reject --by "<your name>"',
                                    "text": athena_choice_text(chose_other, group["group_id"])})
+    # 1.23.0 (DEC-101): the grouping and the curve, each ONE coloured item of the record: green when the scientist
+    # confirmed the group / approved the curve, yellow when a rule took it (the final check lists the same two)
+    taken_colours: dict[str, str] = {}
+    if B.taken_rule(group) == B.GROUP_CLEAN_RULE_ID and group.get("status") != B.STATE_SCIENTIST_CONFIRMED:
+        draft["block_evidence"][GROUPING_EVIDENCE_KEY] = [taken_derivation(
+            B.GROUP_CLEAN_RULE_ID, group_id=group["group_id"], runs=len(measured_ids))]
+        report["grouping"] = {"by_rule": B.GROUP_CLEAN_RULE_ID, "colour": B.COLOUR_YELLOW}
+        taken_colours[GROUPING_PATH] = B.COLOUR_YELLOW
+    else:
+        # confirmed: green; a proposed group with a problem (asked, no record yet): red
+        report["grouping"] = {"by_rule": None, "colour": B.group_colour(group)}
+        taken_colours[GROUPING_PATH] = B.group_colour(group)
+    proc = report.get("processing") or {}
+    if proc.get("result") and draft.get("series"):
+        rule = proc.get("by_rule")
+        taken_colours[CURVE_PATH] = B.COLOUR_YELLOW if rule else B.COLOUR_GREEN
+        if rule:
+            draft["block_evidence"][CURVE_EVIDENCE_KEY] = [taken_derivation(rule, result_id=proc["result"],
+                                                                            group_id=group["group_id"])]
+    report["taken_colours"] = taken_colours
+    # 1.23.0 (item 9): what the record could carry but does not need, and nothing states: grey, never red
+    needed = {m["path"] for m in [*report["missing_required"], *report["disagreements"]]}
+    report["optional_unknown"] = sorted({
+        FIELD_REMAP.get(m["target_field_path"], m["target_field_path"]) for m in bundle["missing_values"]
+        if (m["run_id"] in measured_ids or m["run_id"] is None) and m.get("target_field_path")
+        and "[]" not in m["target_field_path"] and m["value_state"] in (B.STATE_MISSING, B.STATE_NEEDS_REVIEW)
+        and not L.is_label_slot(m)} - set(fields) - needed - {CURVE_PATH})
     # 1.22.0 (DEC-100, review C1): each field's colour, read from its EVIDENCE by the one function the final check also
     # uses on the sidecar (bundle.evidence_colour), so status and the final check can never disagree about a field
     report["field_colours"] = B.record_field_colours(draft.get("fields") or {}, report)
@@ -2427,11 +2531,12 @@ def load_validated(bundle_dir: Path, *, allow_stale: bool = False) -> dict:
 
 
 def fresh_compositions(bundle_dir: Path, bundle: Mapping, *, test_marker: bool = False) -> list[tuple[str, dict, dict]]:
-    """``(group_id, draft, composition)`` for every scientist-confirmed group, composed NOW
-    from the validated bundle — the only thing validate and export trust (review C1)."""
+    """``(group_id, draft, composition)`` for every scientist-confirmed group (1.23.0: and every group the clean-group
+    rule took, ``bundle.group_builds_record``), composed NOW from the validated bundle — the only thing validate and
+    export trust (review C1)."""
     out = []
     for g in bundle.get("record_groups") or ():
-        if g["status"] != "scientist_confirmed":
+        if not B.group_builds_record(g):
             continue
         draft, comp = compose_group(bundle, g, bundle_dir)
         if test_marker:
@@ -2466,7 +2571,7 @@ def build_records(bundle_dir: Path, *, test_marker: bool = False, full: bool = F
 
     rederived_now = M.mutate(bundle_dir, mark)
     bundle = load_validated(bundle_dir)
-    groups = [g for g in bundle.get("record_groups") or () if g["status"] == "scientist_confirmed"]
+    groups = [g for g in bundle.get("record_groups") or () if B.group_builds_record(g)]  # 1.23.0: taken by rule too
     out_dir = bundle_dir / DRAFTS_DIR
     out_dir.mkdir(exist_ok=True)
     from .cli import _atomic_write, _json_bytes
@@ -2504,9 +2609,13 @@ def build_records(bundle_dir: Path, *, test_marker: bool = False, full: bool = F
                if (report.get("processing") or {}).get("calibration_unconfirmed") else {})
         )
     skipped = [
-        {"group_id": g["group_id"], "status": g["status"], "reason": "only a scientist-confirmed record group becomes a draft"}
+        {"group_id": g["group_id"], "status": g["status"],
+         "reason": ("only a scientist-confirmed record group, or one the clean-group rule takes "
+                    f"({B.GROUP_CLEAN_RULE_ID}), becomes a draft")
+         + (": " + "; ".join(B.group_problems(bundle, g)) if g["status"] == "proposed" and B.group_problems(bundle, g)
+            else "")}
         for g in bundle.get("record_groups") or ()
-        if g["status"] != "scientist_confirmed"
+        if not B.group_builds_record(g)
     ]
     result = {"drafts": index, "skipped_groups": skipped, "test_marker": bool(test_marker),
               "statement": "Drafts, not records. A draft with missing required values is incomplete and is never exported."}
@@ -2655,7 +2764,7 @@ def schemas_used(where: Mapping) -> dict:
     target = None
     if where.get("available"):
         target = {
-            "source": "ISAAC-DOE/isaac-ai-ready-record (pinned upstream clone)",
+            "source": f"ISAAC-DOE/isaac-ai-ready-record at {where.get('commit')} (shipped copy)",
             "commit": where.get("commit"),
             "pinned_commit": where.get("pinned_commit"),
             "schema_sha256": _sha256(Path(where["dir"]) / "schema" / "isaac_record_v1.json"),
@@ -2823,6 +2932,8 @@ def processing_blocker(processing: Mapping) -> str:
     if processing.get("approved_results"):
         return "more_than_one_approved_result"
     if processing.get("result"):
+        if processing.get("by_rule"):
+            return "processing_awaiting_approval"  # 1.23.0: the curve the rule took waits for its QC status
         if processing.get("athena_never_used"):
             return "approved_result_is_athena"
         if processing.get("calibration_unconfirmed"):
@@ -2845,6 +2956,12 @@ def processing_remedy(processing: Mapping) -> str:
     """The sentence saying how a group's processing-derived values get into its record."""
     from .mutations import reprocess_command
 
+    if processing.get("by_rule"):
+        # 1.23.0 (DEC-101): the clean curve is in the draft as the skill processed it; only a person states its QC status
+        return (f"the curve {processing.get('result')} is in the record as the skill processed it, with no warning; its "
+                "QC status is the scientist's to state: their yes in the end review approves it (`isaac bundle review "
+                "<bundle_dir>`, then `--accept`), or `isaac bundle decide <bundle_dir> --target "
+                f"{processing.get('result')} --decision approve --qc-status <value> --by \"<your name>\"`")
     waiting = list(processing.get("awaiting_approval") or ())
     rejected = list(processing.get("rejected") or ())
     gid = processing.get("group_id") or "<group id>"
@@ -3717,7 +3834,8 @@ def processing_sidecar(bundle: Mapping, bundle_dir: Path, group_id: str, composi
     gb = next((o.get("generated_by") for o in outputs if (o.get("generated_by") or {}).get("agent") == PV.V1_PROTOCOL_ID),
               None)
     return PV.sidecar_block(result, Path(bundle_dir), group_id=group_id, generated=gb,
-                            merged_series_id=used.get("merged_series_id"), merged_stderr=used.get("merged_stderr"))
+                            merged_series_id=used.get("merged_series_id"), merged_stderr=used.get("merged_stderr"),
+                            approved=not used.get("by_rule"))
 
 
 def _remove_withdrawn_copy(out: Path, record_id: str) -> list[str]:
@@ -4042,6 +4160,9 @@ def export_records(bundle_dir: Path, out: Path, *, run_portal=None, allow_indist
         minted[group_id] = rid
         entry = {"bundle_id": bundle_id, "group_id": group_id, **_label(label_of, group_id), "record_id": rid,
                  "content_sha256": digest,
+                 # 1.23.0 (item 11): where the bundle is, RELATIVE to this records folder (never an absolute path), so
+                 # the final check's first listing can say when the records are older than the answers
+                 "bundle_dir": os.path.relpath(Path(bundle_dir).resolve(), Path(out).resolve()),
                  "body_sha256": body, "exported_utc": at, "sidecar_generated_utc": sidecar["generated_utc"],
                  "replaced_record_ids": ([*(prior.get("replaced_record_ids") or []), prior.get("record_id")]
                                          if status == "replaced" else list((prior or {}).get("replaced_record_ids") or [])),

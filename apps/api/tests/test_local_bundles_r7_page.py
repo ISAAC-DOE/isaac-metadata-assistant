@@ -39,10 +39,10 @@ QID = Q.STATED_UTC_START_QUESTION_ID
 
 @pytest.fixture(scope="module", autouse=True)
 def _name_deductions_off():
-    """1.22.0 (DEC-100 fix round): this module is about the page, not set-points. Its synthetic runs carry a potential
-    in their names, and the file-name deductions would fill that set-point, leaving the progress route no warning that
-    states a value (the exposure append below is exercised on one that does). Measured with them off
-    (``tests_support_records.without_name_deductions``); the rules are pinned in ``test_local_import_guesses``."""
+    """1.22.0 (DEC-100 fix round), found by slice 5b's sweep: this module's subject is the exposures a page records for
+    the warnings it shows, and its fixture's warnings are the stated-potential ones a set-point that is ASKED gives. The
+    two name deductions would fill that set-point (yellow) and leave no such warning, so they are switched off here
+    (``tests_support_records.without_name_deductions``; the rules are pinned in ``test_local_import_guesses``)."""
     from tests_support_records import without_name_deductions
 
     with without_name_deductions():

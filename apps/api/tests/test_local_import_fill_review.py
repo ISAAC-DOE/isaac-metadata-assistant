@@ -76,10 +76,11 @@ def _accept(bdir: Path, **kw) -> dict:
 
 
 def test_the_format_is_1_21_0_and_the_rule_set_is_unchanged():
-    assert B.FORMAT_VERSION == "1.22.0" == B._VERSION_ORDER[-1] and B.FILL_RULE_SET == 4  # 1.22.0: guesses (DEC-100)
+    assert B.FORMAT_VERSION == "1.23.0" == B._VERSION_ORDER[-1] and B.FILL_RULE_SET == 4  # 1.22.0: guesses (DEC-100)
     assert "1.21.0" in B.CHANGES_ADDED_IN and "review" in B.CHANGES_ADDED_IN["1.21.0"]
     assert B.REVIEW_DECISION in B.DECISIONS_BY_KIND["experiment"]
-    assert set(RV.RULE_WORDS) == set(B.FILL_RULES)  # every registered rule has its plain words
+    # every registered rule has its plain words (1.23.0: the rules that take a group or a curve too, DEC-101)
+    assert set(RV.RULE_WORDS) == set(B.FILL_RULES) | set(B.TAKEN_RULES)
 
 
 # --- the listing ---------------------------------------------------------------------------------------------------------
@@ -326,6 +327,8 @@ def test_an_older_bundle_still_loads_stale_as_before(built):
     old = copy.deepcopy(b)
     old["format_version"] = "1.17.0"
     old.pop("fill_rule_set", None)
+    for o in [*old["record_groups"], *old["processing_results"]]:
+        o.pop(B.TAKEN_KEY, None)  # 1.23.0: an older build stores no taken block
     for o in [*old["candidates"], *old["missing_values"]]:
         o.pop("fill", None)
         o.pop("review", None)
@@ -337,6 +340,8 @@ def test_an_older_bundle_still_loads_stale_as_before(built):
     # a 1.20.0 bundle (no review possible there) re-derives to the same states: nothing is STALE
     v120 = copy.deepcopy(b)
     v120["format_version"] = "1.20.0"
+    for o in [*v120["record_groups"], *v120["processing_results"]]:
+        o.pop(B.TAKEN_KEY, None)
     assert B.validate_allowing_stale(v120) == ([], [])
 
 
@@ -365,7 +370,9 @@ def test_status_says_what_is_not_yet_reviewed_and_points_to_the_review(built):
     assert out["facts"]["values_to_review"] == 0 and out["facts"]["values_reviewed"] > 0
     [line] = [x for x in out["lines"] if x.startswith("Values a rule filled")]
     assert "every one in the built records is reviewed" in line and "in no built record yet" in line, line
-    assert "isaac bundle review" not in _next_once_answered(out["facts"])
+    # nothing left to review: the listing is not proposed; 1.23.0 (DEC-101): the review PAGE still is, after build-records
+    after = _next_once_answered(out["facts"])
+    assert "isaac bundle review bundle`" not in after and "isaac bundle review bundle --html" in after
 
 
 def test_status_before_build_records_names_the_review_in_the_last_step(imported, tmp_path):

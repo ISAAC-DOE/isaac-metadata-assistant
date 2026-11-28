@@ -325,7 +325,8 @@ def _target_schema() -> tuple[dict | None, dict]:
     where = P.locate()
     upstream = P.upstream_schema(where) if where.get("available") else None
     if upstream is not None:
-        return upstream, {"schema": "local_export_target", "source": "pinned upstream clone", "commit": where.get("commit")}
+        return upstream, {"schema": "local_export_target", "source": f"ISAAC-DOE/isaac-ai-ready-record at {where.get('commit')} (shipped copy)",
+                          "commit": where.get("commit")}
     return B._vendored_schema(), {
         "schema": "vendored v1.05 (the pinned upstream validator is not installed)",
         "source": "schema/isaac_record_v1.json",
@@ -1653,7 +1654,10 @@ def consolidate(bundle: Mapping, *, compositions_out: dict | None = None, includ
         if not include_answered and _sample_family_field_answered(bundle, group_of):
             universe = {q["question_id"]: q for q in consolidate(bundle, include_answered=True,
                                                                  explain_counter=False)["questions"]
-                        if q.get("sample_family")}
+                        # item 10 of the 5a replay: a BEAMTIME question is no sample question (its "sample" is
+                        # the whole beamtime); _beamtime_family_questions rebuilds it below, under the same id
+                        if q.get("sample_family")
+                        and (q["sample_family"].get("basis") != BEAMTIME_FAMILY_KEY)}
         questions += _sample_family_questions(questions, bundle, sample_written_of_group, universe=universe)
         # 1.22.0 (fix round of DEC-100, the real-beamtime replay R1b): a field asked per group with the SAME suggestion
         # everywhere (the reaction, its catalysis and drive, the control mode where the deduction cannot reach, the
@@ -5122,6 +5126,11 @@ def _curve(bundle: Mapping, gid: str) -> dict:
                 "reasons": unusable(approved[0])}
     if approved:
         return {"state": "approved"}
+    taken = [r for r in mine if B.taken_rule(r) == B.CURVE_CLEAN_RULE_ID]
+    if taken:
+        # 1.23.0 (DEC-101): a clean curve the rule took goes into the record as the skill's processing (yellow): nothing
+        # to approve before the record is built; the final check names it
+        return {"state": "taken", "result_id": B.processing_id(taken[-1]), "verdict": (taken[-1].get("qc") or {}).get("verdict")}
     open_ = [r for r in mine if r.get("state") in B.PROCESSING_UNDECIDED_STATES]
     if not open_:
         return {"state": "none"}
@@ -5314,7 +5323,7 @@ def minimum_answers_for_one_group(payload: Mapping, bundle: Mapping, scope: str 
         reports = compositions({**bundle, "record_groups": live}, bundle_dir)
     else:
         again = [g for g in live if g["group_id"] not in reports
-                 or (bundle_dir is not None and _curve(bundle, g["group_id"])["state"] == "approved")]
+                 or (bundle_dir is not None and _curve(bundle, g["group_id"])["state"] in ("approved", "taken"))]
         reports = {**{g["group_id"]: reports[g["group_id"]] for g in live if g["group_id"] in reports},
                    **(compositions({**bundle, "record_groups": again}, bundle_dir) if again else {})}
     # INDEXED once: (composer path, the groups each (question, field) reaches, or every group via a beamtime target)
@@ -5374,7 +5383,7 @@ def minimum_answers_for_one_group(payload: Mapping, bundle: Mapping, scope: str 
                 entry.setdefault("required_because", {})[path] = because[path]
                 entry.setdefault("command", scoped_answer_command(q, field, gid))
         plus, hard, soft = [], [], None
-        if g.get("status") != B.STATE_SCIENTIST_CONFIRMED:
+        if not B.group_builds_record(g):  # 1.23.0 (DEC-101): a clean group the rule took is not asked
             plus.append("confirm the group")
         curve = _curve(bundle, gid)
         if gid in blocked:
@@ -5418,6 +5427,12 @@ def minimum_answers_for_one_group(payload: Mapping, bundle: Mapping, scope: str 
                         if curve.get("approved") else
                         f"its processing result {pid} is not offered for approval: its QC fails {why}, so its curve is "
                         f"not a usable spectrum: {steps}")
+        elif curve["state"] == "taken":
+            # 1.23.0 (DEC-101): a clean curve the rule took supplies the record's curve; when it still leaves a part
+            # missing (no processing time on record for its E0), the scientist's approval is what supplies it
+            struct = [m for m in rep.get("missing_required") or () if m.get("from") != FROM_AN_ANSWER]
+            if struct:
+                plus.append("approve its processing result")
         elif curve["state"] == "approved":
             struct = [m for m in rep.get("missing_required") or () if m.get("from") != FROM_AN_ANSWER]
             if bundle_dir is not None and struct:

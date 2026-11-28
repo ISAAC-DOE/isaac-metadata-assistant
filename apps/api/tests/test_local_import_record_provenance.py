@@ -70,6 +70,10 @@ def _decide_the_rest(bdir: Path, result_id: str) -> None:
 def engine_run(tmp_path, monkeypatch):
     """A v1 result of the SYN group 02 whose FIRST scan (the first on the modal grid) the scientist dropped, and whose
     noisier scan carries a remark and is dropped by the scientist too."""
+    return _make_engine_run(tmp_path, monkeypatch)
+
+
+def _make_engine_run(tmp_path, monkeypatch):
     T = _engine()
     monkeypatch.setenv("ISAAC_PROCESSING_ENGINE", "v1")
     scans = [T.scan_cols(20 + k, d=d) for k, d in enumerate(T.SMP_D)] + [T.scan_cols(40, noise=6e-3)]
@@ -369,3 +373,69 @@ def test_without_a_generated_by_in_the_record_the_sidecar_shows_none(bdir, tmp_p
     block = R.processing_sidecar(M.load(bdir), bdir, "g1", comp, {"record_id": "SYN"})
     assert "generated_by" not in block and "no generated_by" in block["generated_by_note"]
     assert block["summary"].startswith("Processed from the raw scans by isaac.xas.v1")
+
+
+def test_rules_on_smoke_the_v1_record_carries_its_processing_story_with_the_name_deductions_on(tmp_path, monkeypatch,
+                                                                                              fake_upstream):
+    """Item 11 of the 5a re-review: one smoke test with the name deductions ON (this module runs with them off). Every
+    bundle is made inside the block."""
+    from isaac_api.local_import import cli
+    from tests_support_records import SEMANTICS, name_deductions_on
+
+    with name_deductions_on():
+        bdir = tmp_path / "corpus"
+        assert cli.main(["import", str(SEMANTICS), "--out", str(bdir)]) == 0
+        from isaac_api.local_import import bundle as B
+
+        eng, result, _drop = _make_engine_run(tmp_path / "engine", monkeypatch)
+        res = _transplant(bdir, eng, result)
+        _decide_the_rest(bdir, res["result_id"])
+        # with the rules on, the run's set-point is deduced from its file name (yellow), so its scale is needed too
+        b = M.load(bdir)
+        assert any((c.get("fill") or {}).get("rule_id") == B.FILL_SETPOINT_NAME_RULE_ID for c in b["candidates"]
+                   if c["run_id"] == "run-001")
+        allowed = B.allowed_values("context.electrochemistry.potential_scale")
+        M.decide(bdir, target_ids=[_miss(b, "context.electrochemistry.potential_scale", "run-001")], decision="correct",
+                 value="RHE" if not allowed or "RHE" in allowed else sorted(allowed)[0], **BY)
+        R.build_records(bdir)
+        export = R.export_records(bdir, tmp_path / "records", run_portal=_portal("publish"))
+        assert len(export["exported"]) == 1, export.get("refused")
+        rid = export["exported"][0]["record_id"]
+        record = json.loads((tmp_path / "records" / f"{rid}.json").read_text())
+        sidecar = json.loads((tmp_path / "records" / f"{rid}.evidence.json").read_text())
+        (block,) = record["descriptors"]["outputs"]
+        assert block["generated_by"]["agent"] == "isaac.xas.v1"
+        assert sidecar.get("processing")
+        assert record["context"]["electrochemistry"]["potential_setpoint_V"] == 0.1  # the deduced 100mV, with its scale
+
+
+def test_a_v1_curve_the_rule_took_is_never_said_approved_by_a_scientist(bdir, engine_run):
+    """Slice 5b review C1: the v1 story said "approved by a scientist" for every curve, a curve the clean-curve rule took
+    (nobody approved it) included. A v1 result composed by the rule says it is NOT yet approved, in the record's
+    generated_by notes and in the sidecar block; an approved one keeps its words."""
+    from isaac_api.local_import import bundle as B
+
+    eng, result, _drop = engine_run
+    res = _transplant(bdir, eng, result)
+    b = M.load(bdir)
+    r = next(x for x in b["processing_results"] if x["result_id"] == res["result_id"])
+    assert not B.curve_warnings(b, r), B.curve_warnings(b, r)  # the engine's curve is clean: the rule takes it
+    assert r[B.TAKEN_KEY] == {"rule_id": B.CURVE_CLEAN_RULE_ID}
+    g = next(x for x in b["record_groups"] if x["group_id"] == "g1")
+    draft, comp = R.compose_group(b, g, bdir)
+    assert comp["processing"]["by_rule"] == B.CURVE_CLEAN_RULE_ID and "qc" not in draft  # QC is a person's to state
+    assert any(m["path"] == "measurement.qc.status" for m in comp["missing_required"])
+    said = PV.summary(r)
+    assert said.startswith("Processed from the raw scans") and "approved by a scientist." in said
+    unsaid = PV.summary(r, approved=False)
+    assert "not yet approved by the scientist." in unsaid and "), approved by a scientist" not in unsaid
+    assert "not yet approved by the scientist." in PV.generated_by(r, approved=False)["notes"]
+    # the composer passes it: with the time the skill processed it on record, the E0 composes and says so
+    (bdir / "processing" / "processing_results.json").write_text(json.dumps(
+        {"created_utc": "2026-11-27T10:00:00Z", "processing_results": [r]}))
+    draft, comp = R.compose_group(M.load(bdir), g, bdir)
+    (out,) = draft["descriptors_outputs"]
+    assert "approved by a scientist" not in out["generated_by"]["notes"].replace("not yet approved by the scientist", "")
+    assert "not yet approved by the scientist." in out["generated_by"]["notes"]
+    block = PV.sidecar_block(r, bdir, group_id="g1", generated=None, approved=False)
+    assert "not yet approved by the scientist." in block["summary"]

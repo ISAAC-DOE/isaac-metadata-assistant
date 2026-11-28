@@ -158,8 +158,11 @@ MERGE_STDERR_SAID = ("The standard error is the scan-to-scan spread of the raw {
                      "not only counting noise, and from two scans it is indicative only.")
 
 
-def summary(result: Mapping, *, merged_series_id: str | None = None, merged_stderr: str | None = None) -> str:
-    """The compact plain-English story of the curve, for ``generated_by.notes``."""
+def summary(result: Mapping, *, merged_series_id: str | None = None, merged_stderr: str | None = None,
+            approved: bool = True) -> str:
+    """The compact plain-English story of the curve, for ``generated_by.notes``. ``approved``: whether a scientist
+    approved the curve; 1.23.0 (DEC-101): a curve the clean-curve rule took is said "not yet approved by the scientist",
+    never "approved"."""
     from .processing import engine_xas as EX
 
     story = EX.energy_story(result)
@@ -167,7 +170,8 @@ def summary(result: Mapping, *, merged_series_id: str | None = None, merged_stde
     merge = (_steps(result).get("merge") or {}).get("outcome") or {}
     out = result.get("outputs") or {}
     parts = [f"Processed from the raw scans by {V1_PROTOCOL_ID} (ISAAC processing result {result.get('result_id')}; "
-             f"protocol status {result.get('protocol_status')}), approved by a scientist."]
+             f"protocol status {result.get('protocol_status')}), "
+             + ("approved by a scientist." if approved else "not yet approved by the scientist.")]
     cal = story["absolute_calibration"]["statement"]
     parts.append("Energy: " + cal[:1].lower() + cal[1:] + " " + story["alignment"]["statement"])
     parts.append(_decisions_sentence(result.get("scan_decisions") or {}))
@@ -226,9 +230,10 @@ def summary(result: Mapping, *, merged_series_id: str | None = None, merged_stde
     return " ".join(parts)
 
 
-def generated_by(result: Mapping, *, merged_series_id: str | None = None, merged_stderr: str | None = None) -> dict:
+def generated_by(result: Mapping, *, merged_series_id: str | None = None, merged_stderr: str | None = None,
+                 approved: bool = True) -> dict:
     return {"agent": V1_PROTOCOL_ID, "version": version_text(result),
-            "notes": summary(result, merged_series_id=merged_series_id, merged_stderr=merged_stderr)}
+            "notes": summary(result, merged_series_id=merged_series_id, merged_stderr=merged_stderr, approved=approved)}
 
 
 def bundle_relative(raw: Any) -> str | None:
@@ -356,7 +361,7 @@ def _decision_row(x: Mapping) -> dict:
 
 
 def sidecar_block(result: Mapping, bundle_dir: Path, *, group_id: str, generated: Mapping | None,
-                  merged_series_id: str | None = None, merged_stderr: str | None = None) -> dict:
+                  merged_series_id: str | None = None, merged_stderr: str | None = None, approved: bool = True) -> dict:
     """The evidence sidecar's ``processing`` block for an approved v1 result (read from the result as stored)."""
     from .processing import engine_xas as EX
     from .records import contained_file
@@ -392,7 +397,7 @@ def sidecar_block(result: Mapping, bundle_dir: Path, *, group_id: str, generated
         **({"generated_by": dict(generated)} if generated else
            {"generated_by_note": ("the record has no descriptors output (no numeric E0), so no generated_by; the "
                                   "processing summary is below")}),
-        "summary": summary(result, merged_series_id=merged_series_id, merged_stderr=merged_stderr),
+        "summary": summary(result, merged_series_id=merged_series_id, merged_stderr=merged_stderr, approved=approved),
         "energy": {
             "absolute_calibration": story["absolute_calibration"],
             "alignment": story["alignment"],

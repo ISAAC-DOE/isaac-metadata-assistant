@@ -127,15 +127,20 @@ def status(bundle_dir: Path, *, shown_as: str | None = None) -> dict:
     counts = None
     colours = None  # 1.22.0 (DEC-100): the record fields of each colour, as the records compose now
     to_review: set[str] = set()  # 1.21.0: the fills the records of confirmed groups carry, not yet reviewed
+    taken_waiting = 0
     cannot: dict[str, str] = {}
     pending_curve = unprocessed = 0
     try:
         reports: dict = {}
         payload = Q.consolidate(bundle, compositions_out=reports)
         counts = dict(payload["counts"])
-        confirmed = {g["group_id"] for g in live if g.get("status") == B.STATE_SCIENTIST_CONFIRMED}
+        confirmed = {g["group_id"] for g in live if B.group_builds_record(g)}  # 1.23.0: taken by rule too
         to_review = {i for gid, rep in reports.items() if gid in confirmed
                      for e in (rep or {}).get("filled_by_rule") or () for i in e.get("from") or ()}
+        # 1.23.0 (DEC-101): the groupings and curves a rule took in those records wait for the same end review
+        taken_waiting = sum(bool(((rep or {}).get("grouping") or {}).get("by_rule"))
+                            + bool(((rep or {}).get("processing") or {}).get("by_rule"))
+                            for gid, rep in reports.items() if gid in confirmed)
         if groups:
             not_measured = Q.not_a_measurement_groups(bundle, reports=reports or None)
             cannot = {gid: why for gid, why in Q.cannot_export_reasons(bundle, not_measured).items() if gid in live_ids}
@@ -173,7 +178,12 @@ def status(bundle_dir: Path, *, shown_as: str | None = None) -> dict:
                     if consent else None),
         "runs": runs,
         "record_groups": {"live": len(live), "by_status": dict(sorted(by_status.items())),
-                          "not_live": len(groups) - len(live), "cannot_export": len(cannot)},
+                          "not_live": len(groups) - len(live), "cannot_export": len(cannot),
+                          # 1.23.0 (DEC-101): proposed groups the clean-group rule took (yellow), and those still asked
+                          "taken_by_rule": sum(1 for g in live if B.taken_rule(g) == B.GROUP_CLEAN_RULE_ID
+                                               and g.get("status") == "proposed"),
+                          "asked": sum(1 for g in live if g.get("status") == "proposed" and not B.group_builds_record(g)
+                                       and g["group_id"] not in cannot)},
         "questions": counts,
         # 1.18.0 (DEC-96): values a registered rule filled (not asked; the scientist reviews them at the end)
         # ...only those NOT asked anyway: a fill its record group cannot take is asked (questions.fills_asked), as the
@@ -191,6 +201,7 @@ def status(bundle_dir: Path, *, shown_as: str | None = None) -> dict:
         # 1.21.0 (DEC-99): the end review: fills the scientist confirmed by reviewing the built records, the reviewed
         # ones whose value, rule or evidence changed since (filled again), and whether records have been built
         "values_to_review": len(to_review),
+        "taken_to_review": taken_waiting,
         "values_reviewed": sum(1 for o in [*(bundle.get("candidates") or ()), *(bundle.get("missing_values") or ())]
                                if B.is_reviewed_fill(o)),
         "reviewed_changed_since": len(changed := B.review_changed_since(bundle)),
@@ -203,6 +214,9 @@ def status(bundle_dir: Path, *, shown_as: str | None = None) -> dict:
         # decided)
         "naming": B.naming_check(bundle),
         "processing": {"last_utc": _last_processing(bundle_dir), "live_results_by_state": dict(sorted(by_state.items())),
+                       # 1.23.0 (DEC-101): curves with no warning the rule took into their records (yellow)
+                       "curves_taken_by_rule": sum(1 for r in results if r.get("group_id") in live_ids
+                                                   and B.taken_rule(r) == B.CURVE_CLEAN_RULE_ID),
                        "results_of_groups_no_longer_live": gone, "groups_awaiting_a_curve_decision": pending_curve,
                        "groups_not_processed": unprocessed},
         "last_validation": validation,
@@ -233,14 +247,21 @@ def _next_step(f: Mapping, shown_as: str) -> str:
         return f"Process the groups that have no curve yet: `isaac process {d} --source <the beamtime folder>`."
     if p["groups_awaiting_a_curve_decision"]:
         return (f"Review the curves awaiting a decision: `isaac bundle list {d} processing-results --state needs_review`.")
-    if g["by_status"].get("proposed"):
-        return f"Confirm the proposed record groups the scientist agrees with: `isaac bundle list {d} groups`."
+    if g.get("asked", g["by_status"].get("proposed")):
+        # 1.23.0 (DEC-101): only the groups with a problem wait; a clean group is taken by rule (yellow)
+        return (f"Look at the {g.get('asked')} record group(s) with a problem with the scientist (the others are taken "
+                f"as proposed): `isaac bundle list {d} groups`.")
+    page = f"`isaac bundle review {d} --html` writes the review page (open it for the scientist)"
+    if f.get("records_built") and not f.get("values_to_review") and f.get("taken_to_review"):
+        return (f"Review the {f['taken_to_review']} grouping(s) and curve(s) I took as they were, with the scientist: "
+                f"{page}; `isaac bundle review {d}`, then `--accept` on their yes, which approves them.")
     if f.get("records_built") and f.get("values_to_review"):
         # 1.21.0 (DEC-99): the records are built and values a rule filled in them are not yet reviewed: the end review
         return (f"Review the {f['values_to_review']} value(s) filled from the evidence in the records with the scientist: "
-                f"`isaac bundle review {d}`, then `--accept` on their yes (or their corrections with `decide`, and "
-                "`build-records` again).")
-    return (f"Compose and check the records: `isaac bundle build-records {d}`"
+                f"{page}; `isaac bundle review {d}`, then `--accept` on their yes (or their corrections with `decide`, "
+                "and `build-records` again).")
+    return (f"Compose and check the records: `isaac bundle build-records {d}`, then open the review page for the "
+            f"scientist (`isaac bundle review {d} --html`)"
             + (f", review the values filled from the evidence (`isaac bundle review {d}`)"
                if f.get("values_filled") and not f.get("records_built") else "")
             + f", then `isaac bundle validate {d}`, then `isaac bundle export {d} --out <folder>`, then the final check "
@@ -316,6 +337,8 @@ def _lines(f: Mapping) -> list[str]:
                      "Consent to Claude reading these files: not recorded; ask once.")
     g = f["record_groups"]
     st = ", ".join(f"{n} {s.replace('scientist_', '')}" for s, n in g["by_status"].items())
+    if g.get("taken_by_rule"):
+        st += f"; {g['taken_by_rule']} of the proposed taken as I grouped them (yellow, yours to change)"
     lines.append(f"Runs: {f['runs']}, in {g['live']} record group(s)" + (f" ({st})" if st else "")
                  + (f"; {g['cannot_export']} cannot become a record as they stand" if g["cannot_export"] else "") + ".")
     v = f["last_validation"]
@@ -337,8 +360,10 @@ def _lines(f: Mapping) -> list[str]:
     if co and co.get("records"):
         # 1.22.0 (DEC-100): ONE line, one count per colour (bundle.value_colour)
         lines.append(f"Values in the {co['records']} record(s) as they stand: {co['green']} green (read from the files or "
-                     f"confirmed by you), {co['yellow']} yellow (my guesses or deductions, not yet confirmed), "
-                     f"{co['red']} red (needed and not known yet).")
+                     f"confirmed by you), {co['yellow']} yellow (my guesses, deductions, groupings or curves, not yet "
+                     f"confirmed), {co['red']} red (the record needs it and it is not known yet)"
+                     + (f"; {co.get('grey')} grey (not stated, optional: nothing needed)" if co.get("grey") else "")
+                     + ".")
     lines.extend(_fill_lines(f))
     ec = f.get("environment_convention")
     if ec:
@@ -353,7 +378,9 @@ def _lines(f: Mapping) -> list[str]:
     if p["live_results_by_state"] or p["last_utc"]:
         states = ", ".join(f"{n} {s.replace('_', ' ')}" for s, n in p["live_results_by_state"].items())
         lines.append(f"Processing: last run {_day(p['last_utc']) or 'at an unknown time'}"
-                     + (f"; {states}" if states else "; no result for a live group") + ".")
+                     + (f"; {states}" if states else "; no result for a live group")
+                     + (f"; {p['curves_taken_by_rule']} curve(s) with no warning taken into their records (yellow, "
+                        "yours to approve or reject)" if p.get("curves_taken_by_rule") else "") + ".")
     else:
         lines.append("Processing: not run yet.")
     lines.append(f"Next: {f['next']}")

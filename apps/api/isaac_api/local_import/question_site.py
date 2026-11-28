@@ -625,6 +625,10 @@ def _subject(view: _View, unit: Mapping, groups: Sequence[str], path: str | None
     write it ("ZZ1 (no. 01)") when the card is about one sample."""
     q = unit["named"]
     family = q.get("sample_family") or {}
+    if family.get("basis") == "beamtime" and not unit["only_scopes"]:
+        # 1.23.0 (item 10): a question asked ONCE for the beamtime is about the whole beamtime, never "the the whole
+        # beamtime electrodes" (questions.BEAMTIME_FAMILY_KEY)
+        return None, False, None
     if family.get("sample") and not unit["only_scopes"]:
         # C1: a sample question names what one answer reaches: "the JK2 electrodes (no. 02, 03, 04)" (finding 4)
         # ...and file-name numbers nobody said are electrodes as the question does ("sample X (file-name numbers 02, 03)")
@@ -739,6 +743,14 @@ def _applies_to(view: _View, groups: Sequence[str], sample: str | None, whole: b
     return {"count": n, "summary": summary, "items": names[:MAX_ITEMS], **({"more": n - MAX_ITEMS} if n > MAX_ITEMS else {})}
 
 
+def _beamtime_applies(q: Mapping) -> dict:
+    """1.23.0 (item 10): what a beamtime-wide question's one answer reaches: its measurements, and the groups asked on
+    their own because their files suggest something else (never a list of sample names)."""
+    runs = int((q.get("applies_to") or {}).get("runs") or 0)
+    apart = len((q.get("asked_once_for_beamtime") or {}).get("exceptions") or ())
+    return {"count": runs, "summary": P.beamtime_applies(runs, apart), "items": []}
+
+
 def _value_card(view: _View, unit: Mapping) -> dict:
     q = unit["named"]
     qs = unit["questions"]
@@ -761,11 +773,13 @@ def _value_card(view: _View, unit: Mapping) -> dict:
                                      and h.get("fits_field") is not False))
     answer = _answer(view, path, allowed, options=options)
     noun_ = P.noun(path)
-    ask = P.ask_for(path, allowed, subject=subject, plural=plural, names_sample=bool(sample))
+    beamtime_once = (q.get("sample_family") or {}).get("basis") == "beamtime" and not unit["only_scopes"]
+    ask = (P.ask_in_beamtime(path, allowed) if beamtime_once else
+           P.ask_for(path, allowed, subject=subject, plural=plural, names_sample=bool(sample)))
     # the detail is at most two sentences: a lead (what the files hold) and, when there is room, what to do
     lead, then = "", ""
     if kind == "confirm_value" and shape == "value" and suggestion is not None:
-        title = P.is_it(path, suggestion["label"], subject=subject)
+        title = P.is_it(path, suggestion["label"], subject="this beamtime" if beamtime_once else subject)
         lead = suggestion["reason"]
     elif kind == "confirm_value" and shape == "value":
         title = ask
@@ -826,7 +840,8 @@ def _value_card(view: _View, unit: Mapping) -> dict:
     return {
         "card_id": card_id(path, covered), "section": section, "blocking": blocking, "audience": "scientist",
         "title": title, "detail": detail, "field": {"path": path, "label": P.field_label(path)},
-        "applies_to": _applies_to(view, groups, sample, whole), "unblocks": len(blocks) if blocking else 0,
+        "applies_to": (_beamtime_applies(q) if beamtime_once else _applies_to(view, groups, sample, whole)),
+        "unblocks": len(blocks) if blocking else 0,
         "answer": _with_common(answer, path, suggestion), "suggestion": suggestion, "context": [], "covers": covers,
         "_questions": qs, "_groups": groups, "_sample": sample, "_lone": bool(unit.get("lone")),
         "_lead": lead, "_then": then, "_coverage": coverage, "_folder_hint": [h for m in qs for h in m.get("hints") or ()

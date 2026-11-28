@@ -46,7 +46,11 @@ It asks which positions of the file name hold a running counter, not sample iden
 - Never guess a position.
 - **No counter question in the list:** skip this step. Ask nothing and do not regroup.
 
-### Triage: one confirm for the plain groups, a look at the rest
+### Triage: the plain groups are taken as proposed, the rest get a look
+
+**A group with no problem is taken as proposed, by rule** (`isaac.group.proposed_clean.v1`; the row says
+`taken_by_rule`). It becomes a record without a confirmation and is yellow ("Grouping I chose") until the scientist
+confirms it; any decision of theirs on it replaces the rule. A group with a problem says why (`asked_because`) and waits.
 
 Page every group: `<isaac> bundle list <bundle> groups --limit 200`, and `<isaac> bundle list <bundle> merge-candidates --limit 200`.
 A list returns one page. When it says `"more": "… --offset N"`, run it again until no `more` is left before you count.
@@ -61,11 +65,12 @@ A group needs a look when its row has any of these:
 | `cannot_export_reason` | it can never become a record as it stands (reasons below) | leave it out (`reject`), or leave it unconfirmed |
 | `members` 2 or more | check `bundle show <bundle> group <id>` for `merged_despite_engine_reading` (the importer read a difference) or `sample_key_basis: name_stem` (no file states the sample; grouped by file name) | one group, or split? |
 
-A group also needs a look when the files disagree about a condition that defines it.
+A group also needs a look when the files disagree about a condition of one of its runs. Such a group carries
+`needs_care` by itself now (an attenuator the file name writes against the header's, a cycling-history token against the
+file's first line), so it is never taken as proposed.
 
 - `<isaac> bundle list <bundle> conflicts --limit 200` shows the open disagreements.
-- One about a condition in the row's `conditions_named` (filter, potential, cycling history, electrolyte) holds the
-  confirm: show both readings with their sources ("the file name says filter 20; every scan header says 10") and ask.
+- Show both readings with their sources ("the file name says filter 20; every scan header says 10") and ask.
   Several groups with the same disagreement are one question.
 - One about anything else (a comment, a unit spelling, a field that does not define the group) does not hold the
   confirm. It is asked in Step 7.
@@ -73,16 +78,16 @@ A group also needs a look when the files disagree about a condition that defines
 A group of one run merges nothing, so it needs no `bundle show`: its row is enough.
 Every merge candidate is also a look. Say its `caution` sentence before asking about it.
 
-All other groups are "as proposed". Put them in ONE message:
+All other groups are taken as proposed. Say them in ONE message; ask nothing about them:
 
-> 91 groups. 84 are one sample at one condition each. They differ by potential, filter and cycling history, as the
-> file names say (table). 7 need a look; I'll show those next. Confirm the 84 together?
+> 91 groups. 84 I took as proposed: one sample at one condition each, told apart by potential, filter and cycling
+> history, as the file names say (table). Tell me if one is wrong. 7 need a look; I'll show those next.
 
 - Give a short table: sample, what tells its groups apart (`conditions_named`), how many groups, how many scans.
 - Offer to list any of them in full. Name a group by its sample and conditions, never by its id.
-- On their yes: write the ids to `<bundle>-notes/groups.txt` (the notes folder beside the bundle, one id per line), then
+- If they want to confirm them (green): write the ids to `<bundle>-notes/groups.txt` (one id per line), then
   `<isaac> bundle decide <bundle> --targets-file <bundle>-notes/groups.txt --decision confirm --by "<name>"`.
-- Never put a group that needs a look in the bulk confirm. The command would accept it without a word.
+  Never put a group that needs a look in a bulk confirm. Otherwise their yes in the end review confirms them.
 - Then show the ones that need a look, a few per message, with progress ("3 of 7 looked at").
 
 ### Group decisions
@@ -241,7 +246,13 @@ A bulk approval refuses every such result. Ask once for the whole beamtime.
 - Never choose for them. A logbook exclude or start-from note on a group always wins over this answer.
 - "I don't know": record nothing. Those results are then approved one by one, or left.
 
-### Triage: one approval for the curves that passed, a look at the rest
+### Triage: the clean curves go in by rule, the rest get a look
+
+**A curve with no warning goes into its record as the skill's processing, by rule** (`isaac.processing.clean_curve.v1`;
+`taken_by_rule` on the result): set A below, the group's latest result. It is yellow ("Curves I processed"): processed by
+the skill's documented protocol, not yet approved. **Its QC status is never set by the rule**: the record lacks just
+that, until the scientist's yes in the end review (Step 10) approves it (QC status valid) or they approve it on its own.
+The scientist's approve or reject always replaces the rule.
 
 Page every result: `<isaac> bundle list <bundle> processing-results --state needs_review --limit 200`.
 Never read `processing/processing_results.json`. Sort the rows into three sets.
@@ -264,12 +275,12 @@ Never read `processing/processing_results.json`. Sort the rows into three sets.
 - `fail` for `no_edge`, `edge_step_implausible`, `post_edge_not_at_1` or `edge_from_single_scan`: say its
   sentence; offer reject or `needs_changes`.
 
-**The message for set A** (one message, one answer):
+**The message for set A** (one message; it asks nothing):
 
-> 87 of 93 curves passed every check: each scan aligned on its reference, an edge found, a plausible edge step.
+> 87 of 93 curves passed every check: each scan aligned on its reference, an edge found, a plausible edge step. They go
+> into the records as I processed them; the review page shows each one, and I'll ask once before anything is sent.
 > Table: sample and condition · scans kept / dropped (why) · edge position · edge step.
 > Here are three of them as examples [plots]. Name any other and I'll open it.
-> Approve the 87 together? If yes, which QC status: valid, compromised, failed or pending?
 > (The processing method is still a draft under review.)
 
 - The table must say, per curve, how many scans were kept and dropped, and why the dropped ones were dropped.
@@ -279,11 +290,12 @@ Never read `processing/processing_results.json`. Sort the rows into three sets.
 - Open two or three plots with Read as examples (`plot` on the row, under `<bundle>/`). Kept scans are solid,
   dropped scans dashed with the reason in the legend, the average black; below, the normalised curve.
 - The scientist can ask for any curve. Open it and describe it before they answer.
-- **QC status is theirs.** Map their words to one of the four, say it back, record on their yes. Never derive it
-  from the verdict. `compromised` and `failed` need `--qc-note "<their words>"`.
-- On their yes: write the result ids to `<bundle>-notes/results.txt`, then
+- **If they want to approve them** (green), the QC status is theirs: map their words to one of the four, say it back,
+  record on their yes; never derive it from the verdict. `compromised` and `failed` need `--qc-note "<their words>"`.
+  Write the result ids to `<bundle>-notes/results.txt`, then
   `<isaac> bundle decide <bundle> --targets-file <bundle>-notes/results.txt --decision approve --qc-status <word> --by "<name>"`.
 - A bulk call is all or nothing. If it is refused, it names every refused result and why: take those into set B and repeat without them.
+  A spot judged as a whole is said as "one spot may differ from the others as a whole; nothing was dropped".
 
 **Set B, with its plot each time.** For each curve say, from `<isaac> bundle show <bundle> processing-result <id>`:
 

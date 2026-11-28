@@ -746,8 +746,24 @@ def care_reasons(bundle: Mapping, group: Mapping) -> list[dict]:
     processed output: that is no reading of the run (a build since 1.13.0 never takes it as one), so the flag is an
     artefact of an older import and a re-import drops it. Nothing is changed here; this only says why."""
     conds = [sr for sr in group.get("split_reasons") or () if isinstance(sr, Mapping) and sr.get("code") == CARE_CODE]
+    from . import bundle as B
+
+    # 1.23.0 (DEC-101): an OPEN disagreement of the sources about a condition of one of the group's runs carries the
+    # care flag too (bundle.group_condition_conflicts): the attenuator a file name writes against the header's, a
+    # cycling-history token against the file's first line. Found only by hand in a fresh session before.
+    said_conds = {sr.get("condition") for sr in conds}
+    extra = []
+    for c in B.group_condition_conflicts(bundle, group):
+        if c["condition"] in said_conds:
+            continue
+        said_conds.add(c["condition"])
+        vals = list(dict.fromkeys(str(v) for v in c["readings"] if v is not None))
+        extra.append({"condition": c["condition"], "readings": [{"value": v, "from": []} for v in vals],
+                      "why": f"{c['condition']}: the sources disagree, reading "
+                             + "; ".join(repr(v) for v in vals[:6]) + " (an open disagreement, no one decided it yet)",
+                      "only_a_processed_output_name": False})
     if not conds:
-        return []
+        return extra
     cand = {c["candidate_id"]: c for c in bundle.get("candidates") or ()}
     processed = {s.get("source_id") for s in bundle.get("sources") or ()
                  if ((s.get("classification") or {}).get("source_type")) in PROCESSED_SOURCE_TYPES}
@@ -781,7 +797,7 @@ def care_reasons(bundle: Mapping, group: Mapping) -> list[dict]:
                     "again with this build drops it")
         out.append({"condition": key, "readings": rows, "why": why,
                     "only_a_processed_output_name": bool(only) and len(only) < len(rows)})
-    return out
+    return out + extra
 
 
 def own_name_witnesses(candidate: Mapping, stem: str) -> list[Mapping]:

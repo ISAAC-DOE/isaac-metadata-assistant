@@ -59,7 +59,13 @@ RULE_WORDS: Mapping[str, str] = {
                                    "100mV, m800mV for -0.8 V), read as it is written"),
     B.FILL_CONTROL_MODE_RULE_ID: ("worked out from the run's own set-point: a run held at a potential with no current "
                                   "set is potentiostatic (an OCV in its name: open circuit)"),
+    # 1.23.0 (DEC-101): the grouping and the curve a rule took
+    B.GROUP_CLEAN_RULE_ID: ("the grouping rule proposed these measurements as one record and found nothing that "
+                            "needs you (no condition read two ways, no open merge or counter question)"),
+    B.CURVE_CLEAN_RULE_ID: ("processed by the skill's documented protocol, with no warning; not yet approved by you"),
 }
+#: 1.23.0 (DEC-101): the listing's two parts that are no value: (key, heading)
+TAKEN_SECTIONS = (("groupings", "Grouping I chose"), ("curves", "Curves I processed"))
 #: 1.22.0 (DEC-100): the three parts of the listing, in order: (key, heading, which values)
 SECTIONS = (
     ("guesses", "Guesses — the skill's best reading, please check", "guess"),
@@ -332,12 +338,15 @@ def _drafts_built(bundle_dir: Path) -> bool:
     return (bundle_dir / R.DRAFTS_DIR / "index.json").is_file()
 
 
-def listing_digest(items: Sequence[Mapping], fields: Sequence[str] | None) -> str:
+def listing_digest(items: Sequence[Mapping], fields: Sequence[str] | None, taken: Sequence[Mapping] = ()) -> str:
     """THE LISTING DIGEST (review 1): 16 hex of the sha256, in canonical JSON, of exactly the items a listing holds
     (each target, value, rule and evidence hash) and its field filter. `--accept --apply` records only while the listing
-    for the same filter still has this digest, so the scientist accepts what they were shown."""
+    for the same filter still has this digest, so the scientist accepts what they were shown. 1.23.0 (DEC-101): the
+    groupings and curves a rule took (``taken``: each group with its runs, each result with its files), when listed."""
     payload = {"fields": sorted(set(fields)) if fields else None,
                "items": sorted(items, key=lambda i: (i["target"]["kind"], i["target"]["id"]))}
+    if taken:
+        payload["taken"] = sorted(taken, key=lambda t: (t["kind"], t["id"]))
     return hashlib.sha256(json.dumps(payload, sort_keys=True, ensure_ascii=False, default=str).encode("utf-8")
                           ).hexdigest()[:16]
 
@@ -480,14 +489,42 @@ def _listing(bundle_dir: Path, bundle: Mapping, *, fields: Sequence[str] | None)
         out_fields.append({"path": path, "field": field_words(path), "values": values,
                            "values_total": sum(v["values"] for v in values),
                            "records_total": len({g for r in mine for g in r["groups"]})})
+    # 1.23.0 (DEC-101): the groupings and curves a rule took, in the WHOLE listing only (a --field listing shows values)
+    groupings, curves = _taken_items(bundle, composed, labels) if wanted is None else ([], [])
+    taken = ([{"kind": "record_group", "id": g["group_id"], "runs": g["member_run_keys"]} for g in groupings]
+             + [{"kind": "processing_result", "id": c["result_id"], "files": c["files"]} for c in curves])
     items = [targets[t] for t in sorted(targets)]
     listed = {i["target"]["id"] for i in items}
     changed = B.review_changed_since(bundle)
     return {"items": items, "fields": out_fields, "reviewed_earlier": len(reviewed_earlier),
             "changed_since": [{**c, "listed": c["id"] in listed} for c in changed],
             "scan_decisions": _scan_decisions(bundle, [gid for gid, _, _ in composed], labels),
+            "groupings": groupings, "curves": curves, "taken": taken,
             "records": len(composed), "records_stale": stale, "groups_live": _live_groups(bundle),
-            "digest": listing_digest(items, sorted(wanted) if wanted else None)}
+            "digest": listing_digest(items, sorted(wanted) if wanted else None, taken)}
+
+
+def _taken_items(bundle: Mapping, composed: Sequence[tuple], labels: Mapping[str, str]) -> tuple[list, list]:
+    """1.23.0 (DEC-101): the groupings and the curves a rule took in the records as composed now, each with the record
+    it is (its first file), how many measurements, and the rule in plain words. Not part of ``--accept``: the
+    scientist's yes to them is the final check's (or a confirm / approve of their own)."""
+    from .mutations import approval_files
+
+    groups = {g["group_id"]: g for g in bundle.get("record_groups") or ()}
+    results = {B.processing_id(r): r for r in bundle.get("processing_results") or ()}
+    groupings, curves = [], []
+    for gid, draft, comp in composed:
+        if (comp.get("grouping") or {}).get("by_rule"):
+            groupings.append({"group_id": gid, "record": labels.get(gid, gid),
+                              "measurements": len(comp.get("member_run_ids") or ()), "colour": B.COLOUR_YELLOW,
+                              "rule_id": B.GROUP_CLEAN_RULE_ID, "rule": RULE_WORDS[B.GROUP_CLEAN_RULE_ID],
+                              "member_run_keys": sorted((groups.get(gid) or {}).get("member_run_keys") or ())})
+        proc = comp.get("processing") or {}
+        if proc.get("by_rule") and draft.get("series") and proc.get("result") in results:
+            curves.append({"group_id": gid, "record": labels.get(gid, gid), "result_id": proc.get("result"),
+                           "colour": B.COLOUR_YELLOW, "rule_id": proc["by_rule"], "rule": RULE_WORDS[proc["by_rule"]],
+                           "files": approval_files(results[proc["result"]])})
+    return groupings, curves
 
 
 def _live_groups(bundle: Mapping) -> int:
@@ -554,8 +591,11 @@ def review(bundle_dir: Path, *, fields: Sequence[str] | str | None = None, limit
         "reviewed_earlier": out["reviewed_earlier"],
         "reviewed_changed_since": _changed_words(out["changed_since"]),
         "scan_decisions": out["scan_decisions"],
+        # 1.23.0 (DEC-101): the groupings and curves a rule took (yellow), listed under their own headings
+        "groupings": out["groupings"],
+        "curves": out["curves"],
         "bundle_version": version,
-        **({"listing": out["digest"]} if out["items"] and len(shown) == len(out["fields"]) else {}),
+        **({"listing": out["digest"]} if (out["items"] or out["taken"]) and len(shown) == len(out["fields"]) else {}),
         "next": _next(out, d, wanted, complete=len(shown) == len(out["fields"])),
     }
 
@@ -563,7 +603,7 @@ def review(bundle_dir: Path, *, fields: Sequence[str] | str | None = None, limit
 def _not_built(bundle: Mapping, d: str) -> str:
     """Why there is nothing to review before any record is built (review 19), and the step that builds one."""
     q = shlex.quote(d)
-    if not any(g.get("status") == B.STATE_SCIENTIST_CONFIRMED for g in bundle.get("record_groups") or ()):
+    if not any(B.group_builds_record(g) for g in bundle.get("record_groups") or ()):
         return _next({"records": 0, "groups_live": _live_groups(bundle)}, d, None)
     return f"No record is built yet, so there is nothing to review. Run `isaac bundle build-records {q}` first."
 
@@ -576,18 +616,20 @@ def _next(out: Mapping, d: str, fields: Sequence[str] | None, *, complete: bool 
     q = shlex.quote(d)
     if not out["records"]:
         if out["groups_live"]:
-            return (f"No record is built yet: no record group is confirmed. Confirm the groups the scientist agrees with "
+            return (f"No record is built yet: no record group is confirmed or taken as proposed. Confirm the groups the scientist agrees with "
                     f"(`isaac bundle list {q} groups`), then `isaac bundle build-records {q}` and review again.")
         return f"No record is built yet: propose the record groups (`isaac bundle group {q}`) first."
     if out["records_stale"]:
         return (f"The records changed since they were built: run `isaac bundle build-records {q}` again, then review "
                 "them.")
-    if not out["items"]:
+    if not out["items"] and not out.get("taken"):
         return ("Nothing filled is waiting for review" + (f" in {', '.join(fields)}" if fields else "") + ".")
     if not complete:
         return "Show every field first (drop --limit): the accept command needs the whole listing."
-    return (f"If it all looks right: `isaac bundle review {q}{_field_args(fields)} --accept --by \"<your name>\" "
-            f"--listing {out['digest']}` (a preview), then the same with --apply. To change a value: `isaac bundle "
+    also = taken_sentence(len(out.get("curves") or ()), len(out.get("groupings") or ())).replace(", and would also",
+                                                                                                    " (it also will")
+    return (f"If it all looks right{also + ')' if also else ''}: `isaac bundle review {q}{_field_args(fields)} --accept "
+            f"--by \"<your name>\" --listing {out['digest']}` (a preview), then the same with --apply. To change a value: `isaac bundle "
             f"decide` with the correction, then `isaac bundle build-records {q}` again.")
 
 
@@ -632,9 +674,20 @@ def accept(bundle_dir: Path, *, by: str, orcid: str | None = None, note: str | N
             raise ReviewRefused("The values changed since you were shown them; run `isaac bundle review` again and show "
                                 "the scientist what it lists now. Nothing was recorded.", code=1)
         items = out["items"]
-        if not items:
+        groupings, curves = out["groupings"], out["curves"]
+        if not items and not groupings and not curves:
             return {"recorded": False, "values": 0,
                     "statement": "Nothing filled is waiting for review; nothing was recorded."}
+        # 1.23.0 (DEC-101): the yes approves each listed curve with QC status valid, which a bulk approval would refuse
+        # for a curve with a warning (none is listed: a curve with a warning is never taken by rule; said if one is)
+        from .mutations import bulk_approve_problem, unusable_curve_reasons
+
+        results = {B.processing_id(r): r for r in bundle.get("processing_results") or ()}
+        held = [c["result_id"] for c in curves if bulk_approve_problem(results[c["result_id"]])
+                or unusable_curve_reasons(results[c["result_id"]])]
+        if held:
+            raise ReviewRefused(f"{', '.join(held)} carry a warning, so the review's yes cannot approve them: show each "
+                                "curve to the scientist and decide it on its own. Nothing was recorded.", code=1)
         if len(items) > B.MAX_REVIEW_ITEMS:
             raise ReviewRefused(f"{len(items)} values are more than one review binds ({B.MAX_REVIEW_ITEMS}); review "
                                 "them a few fields at a time (--field). Nothing was recorded.", code=5)
@@ -644,20 +697,24 @@ def accept(bundle_dir: Path, *, by: str, orcid: str | None = None, note: str | N
         guesses = sum(v["values"] for f in out["fields"] for v in f["values"] if v["kind"] == "guess")
         guessed_words = f" ({guesses} of them guesses)" if guesses else ""
         said = "; ".join(f"{x['field']}: {x['values']} value(s) in {x['records']} record(s)" for x in by_field.values())
+        taken_words = taken_sentence(len(curves), len(groupings))
         if not apply:
             return {"recorded": False, "preview": True, "values": len(items), "records": out["records"],
                     "by_field": by_field, "bundle_version": version,
                     **({"listing_matches": True} if listing else {}),
                     "guesses": guesses,
+                    "curves": len(curves), "groupings": len(groupings),
                     "statement": (f"Would record {by} reviewing {len(items)} filled value(s)" + guessed_words
                                   + f" in {out['records']} "
-                                  f"record(s) as right ({said}). Nothing was recorded: add --apply"
+                                  f"record(s) as right ({said or 'no filled value'})" + taken_words
+                                  + ". Nothing was recorded: add --apply"
                                   + ("." if listing else " with --listing <the digest `bundle review` printed>; it "
                                      "will be refused if the values changed since they were shown."))}
         decisions = bundle.setdefault("scientist_decisions", [])
-        if len(decisions) + 1 > B.MAX_SCIENTIST_DECISIONS:
-            raise ReviewRefused(M.log_full_message("scientist_decisions", len(decisions), 1, B.MAX_SCIENTIST_DECISIONS),
-                                code=5)
+        adding = (1 if items else 0) + len(groupings) + len(curves)
+        if len(decisions) + adding > B.MAX_SCIENTIST_DECISIONS:
+            raise ReviewRefused(M.log_full_message("scientist_decisions", len(decisions), adding,
+                                                   B.MAX_SCIENTIST_DECISIONS), code=5)
         entry = {
             "decision_id": f"d-{len(decisions) + 1:05d}",
             "target": {"kind": "experiment", "id": "experiment"},
@@ -672,22 +729,76 @@ def accept(bundle_dir: Path, *, by: str, orcid: str | None = None, note: str | N
             B.REVIEW_ITEMS_KEY: items,
             B.REVIEW_VERSION_KEY: version,
         }
-        decisions.append(entry)
+        if items:
+            decisions.append(entry)
+        # 1.23.0 (DEC-101): THE SAME YES confirms each grouping and approves each curve the listing showed (bound by
+        # its digest above), each as its own decision that names the review (basis reviewed_final_records)
+        _review_takes(bundle, decisions, groupings, curves, results, by=by, orcid=orcid, note=note,
+                      review_id=entry["decision_id"] if items else None)
         try:
             M.save_bundle(bundle_dir, bundle)
         except M.MutationRefused as exc:
             raise ReviewRefused(str(exc), code=exc.code) from None
         after = M.load(bundle_dir)
         confirmed = sum(1 for o in [*after["candidates"], *after["missing_values"]]
-                        if (o.get("review") or {}).get("decision_id") == entry["decision_id"])
+                        if (o.get("review") or {}).get("decision_id") == entry["decision_id"]) if items else 0
     q = shlex.quote(d)
     nxt = (f"Run `isaac bundle build-records {q}` again so the records carry the confirmation, then `isaac bundle "
            f"review {q}` for what is left" + (" in the other fields" if wanted else "") + ".")
-    return {"recorded": True, "decision_id": entry["decision_id"], "values": len(items), "records": out["records"],
-            "confirmed_now": confirmed, "by_field": by_field, "next": nxt, "guesses": guesses,
+    return {"recorded": True, "decision_id": entry["decision_id"] if items else None, "values": len(items),
+            "records": out["records"], "confirmed_now": confirmed, "by_field": by_field, "next": nxt, "guesses": guesses,
+            "curves_approved": [c["result_id"] for c in curves], "groupings_confirmed": [g["group_id"] for g in groupings],
             "statement": (f"Recorded: {by} reviewed {len(items)} filled value(s){guessed_words} in {out['records']} "
                           f"record(s) and said "
-                          f"they are right ({said}); {confirmed} are now confirmed. {nxt}")}
+                          f"they are right ({said or 'no filled value'}); {confirmed} are now confirmed"
+                          + taken_words.replace("would also", "also") + f". {nxt}")}
+
+
+#: 1.23.0 (DEC-101): what the end review's yes is said to be, on the decisions it records for a grouping or a curve
+REVIEW_TAKE_NOTE = "Accepted in the end review of the built records (basis reviewed_final_records{of})."
+
+
+def taken_sentence(curves: int, groupings: int) -> str:
+    """", and would also approve N processed curve(s) (QC status valid) and confirm M grouping(s)", or ""."""
+    parts = []
+    if curves:
+        parts.append(f"approve {curves} processed curve{'s' if curves != 1 else ''} (QC status valid, your word)")
+    if groupings:
+        parts.append(f"confirm {groupings} grouping{'s' if groupings != 1 else ''} I chose")
+    return (", and would also " + " and ".join(parts)) if parts else ""
+
+
+def _review_takes(bundle: dict, decisions: list, groupings: Sequence[Mapping], curves: Sequence[Mapping],
+                  results: Mapping[str, Mapping], *, by: str, orcid: str | None, note: str | None,
+                  review_id: str | None) -> None:
+    """Append, for the end review's ONE yes, a ``confirm`` of each listed grouping and an ``approve`` (``qc_status``
+    valid, the result's files bound, the QC it was shown kept) of each listed curve: the decisions ``decide`` records,
+    in the same shape, each noting the review. In the bundle as loaded, under the caller's lock."""
+    from . import approved_curve as AC
+    from . import mutations as M
+
+    said = REVIEW_TAKE_NOTE.format(of=f", with {review_id}" if review_id else "")
+    note_of = f"{note.strip()} {said}" if isinstance(note, str) and note.strip() else said
+    decided_by = M._decider(by, orcid)
+    at = M.now_utc()
+
+    def base(kind: str, tid: str, decision: str) -> dict:
+        return {"decision_id": f"d-{len(decisions) + 1:05d}", "target": {"kind": kind, "id": tid}, "decision": decision,
+                "value": None, "chosen_reading_index": None, "decided_by": decided_by, "decided_utc": at,
+                "method": "scientist_answer", "note": note_of, "batch_id": None}
+
+    for g in groupings:
+        decisions.append(base("record_group", g["group_id"], "confirm"))
+    for c in curves:
+        r = results[c["result_id"]]
+        entry = base("processing_result", c["result_id"], "approve")
+        entry["approved_files"] = M.approval_files(r)
+        r[AC.SNAPSHOT_KEY] = AC.approval_snapshot(bundle, r, entry["decision_id"])
+        qc = r.get("qc") or {}
+        entry["qc_status"] = B.CURVE_REVIEW_QC_STATUS
+        entry["qc_note"] = None
+        entry["qc_evidence"] = {"verdict": qc.get("verdict"), "metrics": qc.get("metrics") or {}}
+        decisions.append(entry)
 
 
 # --- plain text --------------------------------------------------------------------------------------------------------
@@ -753,6 +864,19 @@ def render(result: Mapping) -> str:
                     lines.append(f"    Shown by {w['by']}: {_witness_line(w)}"
                                  + (f"; and {'by ' + also['by'] + ': ' if also.get('by') != w.get('by') else ''}"
                                     f"{_witness_line(also)}" if also else ""))
+    for key, heading in TAKEN_SECTIONS:
+        # 1.23.0 (DEC-101): the groupings and the curves a rule took, under their own headings
+        rows = result.get(key) or []
+        if not rows:
+            continue
+        lines.append("")
+        what = "approves each with QC status valid" if key == "curves" else "confirms each"
+        lines.append(f"{heading} ({len(rows)}; yellow until your yes to this review, which also {what}):")
+        lines.append(f"  Why: {rows[0]['rule']}.")
+        for r in rows[:20]:
+            lines.append(f"  {r['record']}" + (f": {r['measurements']} measurement(s)" if "measurements" in r else ""))
+        if len(rows) > 20:
+            lines.append(f"  ...and {len(rows) - 20} more.")
     if result.get("fields_not_shown"):
         lines.append(f"\n...and {result['fields_not_shown']} more field(s) (drop --limit to see them all).")
     scans = result.get("scan_decisions") or []
@@ -831,7 +955,10 @@ def _yellow_derivations(entries: Sequence[Mapping]) -> list[tuple[Mapping, str]]
         if not (isinstance(d, Mapping) and d.get("source_type") == "derivation"):
             continue
         rule = d.get("rule")
-        if rule in B.FILL_RULES:
+        if rule in B.TAKEN_RULES:
+            # 1.23.0 (DEC-101): a grouping or a curve a rule took (yellow until the scientist confirms or approves it)
+            out.append((d, "grouping" if rule == B.GROUP_CLEAN_RULE_ID else "curve"))
+        elif rule in B.FILL_RULES:
             if str(d.get("candidate_id") or d.get("value_id")) in confirmed:
                 continue
             guess = d.get("guess") is True or rule in B.GUESS_RULES
@@ -848,6 +975,31 @@ def _index_rows(records_dir: Path) -> dict[str, Mapping]:
     index = _read_json(Path(records_dir) / R.EXPORT_INDEX)
     rows = index.get("records") if isinstance(index, Mapping) else None
     return {str(r.get("record_id")): r for r in rows or () if isinstance(r, Mapping) and r.get("record_id")}
+
+
+#: The kinds of yellow item the final check lists, in the order a field is counted under (a guess first).
+FINAL_KINDS = ("guess", "deduction", "curve", "grouping", "unknown")
+
+
+def _stale_from_index(rows: Mapping[str, Mapping], records_dir: Path) -> list[str]:
+    """1.23.0 (item 11): :func:`_stale_records` for every bundle the export index names by its folder
+    (``bundle_dir``), read without ``--bundle``; a bundle folder that is gone or unreadable is skipped (the yes, which
+    needs ``--bundle``, checks again)."""
+    out: list[str] = []
+    by_dir: dict[str, list[str]] = {}
+    for rid, row in rows.items():
+        d = row.get("bundle_dir")
+        if isinstance(d, str) and d:
+            by_dir.setdefault(d, []).append(rid)
+    for d, rids in sorted(by_dir.items()):
+        try:
+            where = Path(d) if Path(d).is_absolute() else Path(records_dir) / d
+            if not (where / "bundle.json").is_file():
+                continue
+            out += _stale_records(where, rows, sorted(rids))
+        except (ReviewRefused, OSError, ValueError, KeyError, TypeError):
+            continue
+    return sorted(out)
 
 
 def _stale_records(bundle_dir: Path, rows: Mapping[str, Mapping], record_ids: Sequence[str]) -> list[str]:
@@ -872,6 +1024,8 @@ def _stale_records(bundle_dir: Path, rows: Mapping[str, Mapping], record_ids: Se
 
 
 def final_check(records_dir: Path, bundle_dir: Path | None = None) -> dict:
+    from . import records as R
+
     """The final check over the records in ``records_dir`` (module comment above). READS ONLY. ``{items, values, guesses,
     deductions, unknown, records, records_checked, digest, bundle_ids, records_without_bundle, stale_records,
     statement}``: ``items`` one per field, value and rule, with its kind (``guess``, ``deduction``, or ``unknown``: a
@@ -912,7 +1066,20 @@ def final_check(records_dir: Path, bundle_dir: Path | None = None) -> dict:
             continue
         colours: dict[str, str] = {}
         for fpath, entries in sorted(ev.items()):
-            if ":" in fpath or not isinstance(entries, list):
+            if not isinstance(entries, list):
+                continue
+            if ":" in fpath:
+                # 1.23.0 (DEC-101): of the block keys, only the grouping and the curve a rule took are read here, each
+                # one item of its record (as `bundle status` colours them)
+                if fpath not in (R.GROUPING_EVIDENCE_KEY, R.CURVE_EVIDENCE_KEY):
+                    continue
+                if not any(isinstance(e, Mapping) and e.get("rule") in B.TAKEN_RULES for e in entries):
+                    continue
+                shown = R.GROUPING_PATH if fpath == R.GROUPING_EVIDENCE_KEY else R.CURVE_PATH
+                colours[shown] = B.COLOUR_YELLOW
+                yellow.setdefault(stem, set()).add(shown)
+                for d, kind in _yellow_derivations(entries):
+                    add(shown, None, d.get("rule"), kind, stem, B.TAKEN_RULE_TEXT.get(str(d.get("rule"))))
                 continue
             colour = B.evidence_colour(entries)
             if colour is None:
@@ -938,16 +1105,22 @@ def final_check(records_dir: Path, bundle_dir: Path | None = None) -> dict:
     counted = B.count_colours(colour_maps)
     n = counted[B.COLOUR_YELLOW]
     # each yellow field counted once: a guess if any guess keeps it yellow, else a deduction, else unknown
-    first = ["guess" if "guess" in ks else "deduction" if "deduction" in ks else "unknown" for ks in kinds_of.values()]
-    kinds = {k: first.count(k) for k in ("guess", "deduction", "unknown")}
+    first = [next((k for k in FINAL_KINDS if k in ks), "unknown") for ks in kinds_of.values()]
+    kinds = {k: first.count(k) for k in FINAL_KINDS}
     index_rows = _index_rows(records_dir)
     bundle_of = {rid: str(r.get("bundle_id")) for rid, r in index_rows.items() if r.get("bundle_id")}
     payload = {"items": [{k: i[k] for k in ("path", "value", "rule_id", "kind", "values", "record_ids")} for i in items],
                "records": record_ids}
     digest = hashlib.sha256(json.dumps(payload, sort_keys=True, ensure_ascii=False, default=str).encode("utf-8")
                             ).hexdigest()[:16]
-    stale = _stale_records(Path(bundle_dir), index_rows, sorted(index_rows)) if bundle_dir is not None else []
+    if bundle_dir is not None:
+        stale = _stale_records(Path(bundle_dir), index_rows, sorted(index_rows))
+    else:
+        # 1.23.0 (item 11 of the 5a replay): the FIRST listing, without --bundle, already says when the records are
+        # older than the answers: the export index names the bundle folder each record came from
+        stale = _stale_from_index(index_rows, records_dir)
     return {"items": items, "values": n, "guesses": kinds["guess"], "deductions": kinds["deduction"],
+            "curves": kinds["curve"], "groupings": kinds["grouping"],
             "unknown": kinds["unknown"], "records": record_ids, "records_checked": len(files), "digest": digest,
             "bundle_ids": sorted({bundle_of[r] for r in record_ids if r in bundle_of}),
             "records_without_bundle": [r for r in record_ids if r not in bundle_of],
@@ -962,6 +1135,10 @@ def values_sentence(n: int, kinds: Mapping[str, int]) -> str:
     rule[, U I cannot tell])", the plural right for one."""
     split = [f"{kinds.get('guess', 0)} {'guess' if kinds.get('guess', 0) == 1 else 'guesses'}",
              f"{kinds.get('deduction', 0)} worked out by a rule"]
+    if kinds.get("curve"):  # 1.23.0 (DEC-101)
+        split.append(f"{kinds['curve']} from curves I processed")
+    if kinds.get("grouping"):
+        split.append(f"{kinds['grouping']} {'grouping' if kinds['grouping'] == 1 else 'groupings'} I chose")
     if kinds.get("unknown"):
         split.append(f"{kinds['unknown']} I cannot tell, since what they rest on is not in the evidence file")
     one = n == 1
@@ -976,6 +1153,9 @@ def final_check_question(check: Mapping) -> str:
     return (f"{'This value is' if one else f'These {n} values are'} my guess{'' if one else 'es'} from your files or "
             f"worked out by a rule ({check['guesses']} {'guess' if check['guesses'] == 1 else 'guesses'}, "
             f"{check['deductions']} worked out by a rule"
+            + (f", {check['curves']} from curves I processed" if check.get("curves") else "")
+            + (f", {check['groupings']} {'grouping' if check['groupings'] == 1 else 'groupings'} I chose"
+               if check.get("groupings") else "")
             + (f", {check['unknown']} I cannot tell" if check.get("unknown") else "")
             + f"). Send {'it' if one else 'them'} as {'it is' if one else 'they are'}, or check "
             f"{'it' if one else 'them'} first?")
@@ -988,13 +1168,21 @@ def render_final_check(check: Mapping, *, records_dir: str, bundle: str | None =
         return check["statement"]
     lines = [f"Before sending: {check['statement']}", ""]
     for i in check["items"]:
-        kind = {"guess": "my guess", "deduction": "worked out by a rule"}.get(i["kind"], "cannot tell")
+        kind = {"guess": "my guess", "deduction": "worked out by a rule", "curve": "a curve I processed",
+                "grouping": "a grouping I chose"}.get(i["kind"], "cannot tell")
         where = ", ".join(str(x) for x in (i.get("file"), i.get("locator")) if x)
         said = (f"\"{i['quote']}\"" + (f" ({where})" if where else "")) if i.get("quote") else RULE_WORDS.get(
             i["rule_id"], i["rule_id"])
+        if i["kind"] in ("curve", "grouping"):
+            lines.append(f"  {'the processed curve' if i['kind'] == 'curve' else 'which runs make the record'} — "
+                         f"{kind}, in {i['records']} record(s). {RULE_WORDS.get(i['rule_id'], '')}")
+            continue
         field = field_words(i["path"]) if i["path"] != UNKNOWN_PATH else UNKNOWN_PATH
         lines.append(f"  {field}: {value_words(i['path'], i['value']) if i['path'] != UNKNOWN_PATH else '?'} — {kind}, "
                      f"in {i['records']} record(s). From: {said}")
+    if check.get("stale_records"):
+        lines += ["", f"Careful: {len(check['stale_records'])} record(s) are older than your answers (they compose "
+                      "differently now): build and export them again before saying yes."]
     q = shlex.quote(records_dir)
     b = shlex.quote(bundle) if bundle else "<bundle_dir>"
     lines += ["", final_check_question(check),

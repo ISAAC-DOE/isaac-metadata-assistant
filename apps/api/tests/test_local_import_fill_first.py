@@ -136,7 +136,7 @@ def test_filled_is_a_value_state_and_never_a_parser_state():
     assert set(B.FILL_RULES) == {B.FILL_PARSER_EXACT_RULE_ID, B.FILL_STORED_CONVENTION_RULE_ID, B.FILL_DOMAIN_RULE_ID,
                                  B.FILL_READING_STATED_RULE_ID, B.FILL_READING_INFERRED_RULE_ID,
                                  B.FILL_SETPOINT_NAME_RULE_ID, B.FILL_CONTROL_MODE_RULE_ID} | B.FOLDER_FILL_RULES
-    assert B.FORMAT_VERSION == "1.22.0" == B._VERSION_ORDER[-1]  # 1.22.0: guesses (DEC-100); 1.21.0: the end review (DEC-99), no new rule
+    assert B.FORMAT_VERSION == "1.23.0" == B._VERSION_ORDER[-1]  # 1.22.0: guesses (DEC-100); 1.21.0: the end review (DEC-99), no new rule
     for rule_id, text in B.FILL_RULES.items():
         assert text.startswith(rule_id + ": ") and text.count(". ") == 0, rule_id  # one sentence, named by its id
     with pytest.raises(ValueError):

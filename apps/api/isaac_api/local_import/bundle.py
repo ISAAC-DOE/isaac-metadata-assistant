@@ -181,7 +181,13 @@ FORMAT_ID = "isaac.local-import-bundle"
 #: The final check before an upload (``bundle upload --guesses-ok``) records who sent yellow values unconfirmed, as the
 #: experiment decision :data:`SUBMIT_WITH_GUESSES_DECISION`. A 1.21.0 validator refuses the new state, rule and
 #: decision, hence the version; :data:`FILL_RULE_SET` 4: a rule set 3 bundle is STALE where a value moves.
-FORMAT_VERSION = "1.22.0"
+#: 1.23.0 (slice 5b of the 28 Nov 2026 design, DEC-101): RECORD GROUPS AND CLEAN CURVES TAKEN BY RULE. A proposed record
+#: group with no problem is taken as the grouping by :data:`GROUP_CLEAN_RULE_ID`, and an undecided processing result with
+#: no warning goes into its record as the skill's processing by :data:`CURVE_CLEAN_RULE_ID`, each marked by the derived
+#: block :data:`TAKEN_KEY` (``{"rule_id"}``) the validator re-derives; both are yellow until the scientist confirms or
+#: approves them, and a scientist's decision always wins. A 1.22.0 validator does not re-derive the block and its
+#: records never carry such a group or curve, hence the version; no value's fill rule changed (:data:`FILL_RULE_SET` 4).
+FORMAT_VERSION = "1.23.0"
 #: The electrochemical control mode. Its allowed values are the official schema's enum (read at
 #: runtime by :func:`value_problem`); the schema's conditional rules key the set-point a record
 #: requires on it (:func:`required_record_paths`). Never defaulted, never derived.
@@ -207,7 +213,7 @@ VALUE_IDS_APPEND_FROM = "1.5.0"
 IMPORT_RULES_ADDED_IN: Mapping[str, tuple] = {
     "1.4.0": (("generic:ssrl_xdc_v1", "ssrl_xdc_scan_start_v1"),),
 }
-_VERSION_ORDER = ("1.0.0", "1.1.0", "1.2.0", "1.3.0", "1.4.0", "1.5.0", "1.6.0", "1.7.0", "1.8.0", "1.9.0", "1.10.0", "1.11.0", "1.12.0", "1.13.0", "1.14.0", "1.15.0", "1.16.0", "1.17.0", "1.18.0", "1.19.0", "1.20.0", "1.21.0", "1.22.0")
+_VERSION_ORDER = ("1.0.0", "1.1.0", "1.2.0", "1.3.0", "1.4.0", "1.5.0", "1.6.0", "1.7.0", "1.8.0", "1.9.0", "1.10.0", "1.11.0", "1.12.0", "1.13.0", "1.14.0", "1.15.0", "1.16.0", "1.17.0", "1.18.0", "1.19.0", "1.20.0", "1.21.0", "1.22.0", "1.23.0")
 #: A change a format version made that moves no eligibility and adds no import rule, but that the
 #: first save by a newer build still DISCLOSES in its ``format_upgrades`` entry (never silently).
 CHANGES_ADDED_IN: Mapping[str, str] = {
@@ -270,6 +276,8 @@ CHANGES_ADDED_IN: Mapping[str, str] = {
                "into a draft as inferred, marked a guess, is listed apart in the end review, and the final check before "
                "an upload asks the scientist about every yellow value (submit_with_guesses); a record whose potentials "
                "have no stated scale now asks the scale before it can be exported"),
+    "1.23.0": ("1.23.0 takes a clean proposed group and a clean curve by rule (DEC-101), yellow until confirmed; a "
+               "decision wins"),
 }
 #: A field composed into a draft only beside another of the SAME run (interim decision for the
 #: set-point, pending domain-owner review; ``records.compose_group`` applies it). The CURRENT
@@ -563,8 +571,9 @@ FILL_SETPOINT_NAME_RULE_ID = "isaac.fill.setpoint_from_file_name.v1"
 FILL_SETPOINT_NAME_RULE = (
     f"{FILL_SETPOINT_NAME_RULE_ID}: a run's potential set-point is the one potential token its own file name writes "
     "(<digits>mV, <digits>p<digits>V or <digits>V, a leading lower-case m or a minus sign for a negative potential), "
-    "read by the file-name reader from that one token only, when the value read is exactly what the token states, no "
-    "other potential token, reading, answer or disagreement of the sources stands against it and under every exclusion "
+    "read by the file-name reader from that one token only (the same token written twice is one token, read once), "
+    "when the value read is exactly what the token states, no differing potential token, reading, answer or "
+    "disagreement of the sources stands against it and under every exclusion "
     "of isaac.fill.parser_exact.v1; it is a deduction (yellow), never a cycling-history token, a token whose sign the "
     "reader could not tell, a range or a pulse, and the potential still goes into a record only beside its scale."
 )
@@ -693,6 +702,14 @@ FILL_RULE_COLOURS: Mapping[str, str] = {
 DEDUCTION_RULES = frozenset(r for r, c in FILL_RULE_COLOURS.items() if c == COLOUR_YELLOW) - GUESS_RULES
 
 
+#: 1.23.0 (slice 5b, DEC-101; item 9 of the real-beamtime replay of slice 5a): RED means what BLOCKS the record (a value
+#: it needs that nobody knows); a field the record could carry but does not need, and that nothing states, is the fourth,
+#: NEUTRAL state: grey, "not stated — optional". It is never counted as needing the scientist.
+COLOUR_GREY = "grey"
+#: Every colour :func:`count_colours` counts, in the order a page shows them.
+ALL_COLOURS = (*COLOURS, COLOUR_GREY)
+
+
 def value_colour(value_state: str | None, rule_id: str | None = None, *, needed: bool = True) -> str | None:
     """THE colour of one value (module comment above): ``green``, ``yellow`` or ``red``, else ``None`` (a value the
     record does not need and does not carry). ``value_state`` is the value's derived state; ``rule_id`` the rule that
@@ -764,20 +781,316 @@ def record_field_colours(fields: Mapping[str, Mapping], report: Mapping) -> dict
     for path, env in fields.items():
         if isinstance(env, Mapping) and env.get("value") is not None and env.get("status") not in _NOT_CARRIED:
             out[path] = evidence_colour(env.get("evidence") or ()) or COLOUR_GREEN
+    # 1.23.0 (DEC-101): the parts a processing result supplies (the curve, its QC status, its E0) and the grouping: green
+    # when the scientist approved the curve / confirmed the group, yellow when a rule took it (:data:`TAKEN_KEY`)
+    for path, colour in (report.get("taken_colours") or {}).items():
+        out[path] = colour
     for m in [*(report.get("missing_required") or ()), *(report.get("disagreements") or ())]:
         out[m["path"]] = value_colour(STATE_MISSING, needed=True)
+    # 1.23.0 (item 9): an optional field nothing states is grey, never red
+    for path in report.get("optional_unknown") or ():
+        out.setdefault(path, COLOUR_GREY)
     return out
 
 
 def count_colours(colour_maps: Iterable[Mapping[str, str]]) -> dict[str, int]:
-    """THE ONE AGGREGATION (review C1): ``{green, yellow, red}``, how many fields of each colour over several records'
-    ``{path: colour}`` maps. ``bundle status`` counts with it, and the final check counts its yellow values with it."""
-    out = {c: 0 for c in COLOURS}
+    """THE ONE AGGREGATION (review C1): ``{green, yellow, red, grey}``, how many fields of each colour over several
+    records' ``{path: colour}`` maps. ``bundle status`` counts with it, and the final check counts its yellow values with
+    it. 1.23.0: grey (not stated, optional) is counted apart and never as needing the scientist."""
+    out = {c: 0 for c in ALL_COLOURS}
     for colours in colour_maps:
         for colour in colours.values():
             if colour in out:
                 out[colour] += 1
     return out
+
+
+# --- record groups and clean curves taken by rule (1.23.0, slice 5b, DEC-101) ----------------------------------------
+#
+# THE OWNER'S DIRECTION (2026-11-28): fill first, ask only what is missing, conflicting or a judgement call; "curves
+# without warning go in, but they should be marked yellow because they still need the final approval ... ready to
+# submit, but it's up to the user". A proposed record group with NO PROBLEM is taken as the grouping, and an undecided
+# processing result with NO WARNING goes into its record as the skill's processing, each by a registered rule and each
+# YELLOW (the review lists it under its own heading, the final check names it, and the scientist's yes covers it). The
+# derived block TAKEN_KEY ({"rule_id"}) marks it; the validator re-derives it, never trusts it. A scientist's decision on
+# the group or the result ALWAYS wins (a confirm, an approval, a reject, a defer: any of them); a group with a problem
+# and a curve with a warning are still put to the scientist.
+
+#: The rule that takes a clean proposed record group as the grouping.
+GROUP_CLEAN_RULE_ID = "isaac.group.proposed_clean.v1"
+GROUP_CLEAN_RULE = (
+    f"{GROUP_CLEAN_RULE_ID}: a record group the grouping rule proposed is taken as the grouping (yellow: the skill's "
+    "choice, not yet confirmed by the scientist) when no scientist decided anything about its status, it is a sample "
+    "group, it has no split reason that marks a problem (a condition its runs' files read two ways, a sample no source "
+    "states, no scans, an engine misreading, a key no rule classifies, conditions not extracted), no care flag (no open "
+    "disagreement of the sources about a condition of one of its runs), no condition violation, no open merge candidate "
+    "names it, it was not merged despite an engine misreading, and the file-name counter question is not open; any "
+    "decision of the scientist on the group replaces it, and a group with any problem is asked."
+)
+#: The rule that takes a clean processed curve into its record as the skill's processing.
+CURVE_CLEAN_RULE_ID = "isaac.processing.clean_curve.v1"
+CURVE_CLEAN_RULE = (
+    f"{CURVE_CLEAN_RULE_ID}: the LATEST result of ISAAC's documented processing protocol for a record group, with a "
+    "curve (a normalised spectrum among its output files), QC verdict pass with no QC reason, no review flag beyond the "
+    "draft protocol's standing one (protocol_draft_unreviewed), no open "
+    "question, nothing a bulk approval refuses and nothing that makes it unusable, no decision of the scientist on it, "
+    "and no other result of its group approved, goes into the group's draft as the skill's processing (yellow: "
+    "processed by the skill's documented protocol, not yet approved by the scientist): its series, steps and E0; never "
+    "its QC status, which only a person states (the end review's yes approves it valid, or decide --qc-status). The "
+    "scientist's approve or reject always replaces it, and a curve with any warning is put to the scientist with its "
+    "plot and reasons."
+)
+#: The derived block a taken group or result carries: ``{"rule_id": ...}``.
+TAKEN_KEY = "taken_by_rule"
+#: The taking rules and their colour (both yellow: a choice the skill made, not a fact the files state).
+TAKEN_RULES: Mapping[str, str] = {GROUP_CLEAN_RULE_ID: COLOUR_YELLOW, CURVE_CLEAN_RULE_ID: COLOUR_YELLOW}
+TAKEN_RULE_TEXT: Mapping[str, str] = {GROUP_CLEAN_RULE_ID: GROUP_CLEAN_RULE, CURVE_CLEAN_RULE_ID: CURVE_CLEAN_RULE}
+#: The format a bundle STORES the taken block at (:data:`TAKEN_KEY`).
+TAKEN_FROM_FORMAT = "1.23.0"
+#: The QC status the END REVIEW's yes states for each clean curve it listed (the scientist's word, bound by the
+#: listing's digest: ``review.accept``); never written by the rule itself.
+CURVE_REVIEW_QC_STATUS = "valid"
+#: The review flags EVERY result of the draft protocol carries (the protocol is not yet reviewed by the processing
+#: reviewers: said with every curve, an approved one included): a standing caveat, never a warning about THIS curve.
+STANDING_REVIEW_FLAGS = frozenset({"protocol_draft_unreviewed"})
+#: The split-reason codes that mark a PROBLEM with a proposed group (grouping.py). ``conditions_differ`` (it differs from
+#: another group of the same sample) and ``split_reasons_truncated`` say why groups are apart, not that one is unsure.
+GROUP_PROBLEM_CODES = frozenset({"conflicting_condition", "conflicting_unknown_key", "sample_identity_not_stated",
+                                 "no_scans", "blocked_by_engine_reading", "condition_check_failed",
+                                 "conditions_not_extracted_by_import"})
+#: The conflict states that are still open (no scientist resolved them).
+_OPEN_CONFLICT_STATES = frozenset({STATE_CONFLICTING, STATE_NEEDS_REVIEW})
+
+
+def taken_stored_at(version: str | None) -> bool:
+    """Whether a bundle labelled ``version`` STORES the taken block (:data:`TAKEN_FROM_FORMAT` or later)."""
+    if version not in _VERSION_ORDER:
+        return False
+    return _VERSION_ORDER.index(version) >= _VERSION_ORDER.index(TAKEN_FROM_FORMAT)
+
+
+def taken_rule(obj: Mapping | None) -> str | None:
+    """The rule that took a record group or a processing result (:data:`TAKEN_KEY`), else ``None``."""
+    block = obj.get(TAKEN_KEY) if isinstance(obj, Mapping) else None
+    rule = block.get("rule_id") if isinstance(block, Mapping) else None
+    return rule if rule in TAKEN_RULES else None
+
+
+def group_builds_record(group: Mapping) -> bool:
+    """Whether a record group becomes a draft: the scientist confirmed it, or :data:`GROUP_CLEAN_RULE_ID` took it."""
+    return group.get("status") == STATE_SCIENTIST_CONFIRMED or (
+        group.get("status") == "proposed" and taken_rule(group) == GROUP_CLEAN_RULE_ID)
+
+
+def group_colour(group: Mapping) -> str:
+    """A record group's colour: green when the scientist confirmed it, yellow when the rule took it, red otherwise (a
+    group that needs the scientist before it becomes a record)."""
+    if group.get("status") == STATE_SCIENTIST_CONFIRMED:
+        return COLOUR_GREEN
+    return TAKEN_RULES[GROUP_CLEAN_RULE_ID] if taken_rule(group) == GROUP_CLEAN_RULE_ID else COLOUR_RED
+
+
+def curve_colour(result: Mapping) -> str:
+    """A processing result's colour: green when the scientist approved it, yellow when the rule took it, red otherwise
+    (a curve that waits for the scientist)."""
+    if result.get("state") == STATE_SCIENTIST_CONFIRMED:
+        return COLOUR_GREEN
+    return TAKEN_RULES[CURVE_CLEAN_RULE_ID] if taken_rule(result) == CURVE_CLEAN_RULE_ID else COLOUR_RED
+
+
+def group_condition_conflicts(bundle: Mapping, group: Mapping) -> list[dict]:
+    """1.23.0 (DEC-101; the fresh-session finding of 28 Nov 2026, found only by hand): the OPEN disagreements of the
+    sources about a CONDITION of one of the group's runs (an attenuator the file name writes and the header writes
+    otherwise, a cycling-history token against the file's first line), each ``{"conflict_id", "condition", "readings":
+    [value, ...], "run_ids"}``. A disagreement a scientist resolved, and one about bookkeeping (a file counter, a time,
+    a motor position), is not one. Such a group carries the care flag (``needs_care``) and is never taken by rule."""
+    from .grouping import CLASS_BOOKKEEPING, classify_key  # local: grouping imports this module
+
+    runs = {r.get("run_key"): r.get("run_id") for r in bundle.get("runs") or ()}
+    mine = {runs.get(k) for k in [*(group.get("member_run_keys") or ()), *(group.get("context_run_keys") or ())]} - {None}
+    if not mine:
+        return []
+    cand = {c.get("candidate_id"): c for c in bundle.get("candidates") or ()}
+    out = []
+    for c in bundle.get("conflicts") or ():
+        # open: no scientist decided it (an engine's proposed resolution leaves it for review: still open)
+        if c.get("value_state") not in _OPEN_CONFLICT_STATES:
+            continue
+        if not (set(c.get("run_ids") or ()) & mine):
+            continue
+        key = _conflict_condition(c, cand, classify_key, CLASS_BOOKKEEPING)
+        if key is None:
+            continue
+        out.append({"conflict_id": c.get("conflict_id"), "condition": key,
+                    "readings": [r.get("value") for r in c.get("readings") or () if isinstance(r, Mapping)],
+                    "run_ids": sorted(set(c.get("run_ids") or ()) & mine)})
+    # the group's own grouping basis reading a condition two ways (kind conflicting) is one too
+    for cat in ("sample", "technique", "environment", "conditions", "unclassified"):
+        section = (group.get("basis") or {}).get(cat) if isinstance(group.get("basis"), Mapping) else None
+        for key, part in (section.items() if isinstance(section, Mapping) else ()):
+            if isinstance(part, Mapping) and part.get("kind") == "conflicting" and classify_key(str(key)) != CLASS_BOOKKEEPING:
+                if not any(o["condition"] == key for o in out):
+                    out.append({"conflict_id": None, "condition": str(key),
+                                "readings": list(part.get("readings") or ()), "run_ids": sorted(mine)})
+    return out
+
+
+#: The conflict kinds that are bookkeeping, never a condition: two runs sharing a file counter, a macro that declares a
+#: file never acquired (or the reverse).
+_BOOKKEEPING_CONFLICT_KINDS = frozenset({"duplicate_legacy_number", "acquired_never_declared",
+                                         "macro_declared_never_acquired"})
+#: The record-field root whose disagreement is about a CONDITION (a time, who produced it, the facility, a sample's
+#: id are not: they are asked as disagreements of their own, never a reason to doubt the grouping).
+_CONDITION_ROOT = "context."
+_NAME_TOKEN_SPLIT = re.compile(r"[_\-\s.]+")
+
+
+def _conflict_condition(c: Mapping, cand: Mapping, classify_key, bookkeeping: str) -> str | None:
+    """The CONDITION an open conflict is about, in the files' key or the record's field, else ``None`` (bookkeeping)."""
+    kind = c.get("kind")
+    if kind in _BOOKKEEPING_CONFLICT_KINDS:
+        return None
+    if kind == "internal_declaration_vs_filename":
+        # the file's own first line names the measurement otherwise: a condition only when the names differ in a word
+        # (after500Cycling against beforeCycling), never only in a counter's digits
+        names = [str(r.get("value") or "") for r in c.get("readings") or () if isinstance(r, Mapping)]
+        tokens = [set(t for t in _NAME_TOKEN_SPLIT.split(n) if t) for n in names]
+        differ = set().union(*tokens) - set.intersection(*tokens) if tokens else set()
+        return "the measurement's name in its first line" if any(re.search(r"[A-Za-z]", t) for t in differ) else None
+    key = c.get("subject") or (cand.get(c.get("candidate_id")) or {}).get("statement_key")
+    if not key:
+        return None
+    key = str(key)
+    if "." in key:
+        return key if key.startswith(_CONDITION_ROOT) else None
+    return None if classify_key(key) == bookkeeping else key
+
+
+def group_problems(bundle: Mapping, group: Mapping, *, counter_open: bool | None = None,
+                   open_merges: Mapping[str, int] | None = None) -> list[str]:
+    """1.23.0 (:data:`GROUP_CLEAN_RULE`): why a PROPOSED record group is asked rather than taken by rule, in plain words
+    (``[]``: it is clean). ``counter_open`` and ``open_merges`` (group id -> open merge candidates naming it) may be read
+    once by a caller deriving many groups."""
+    out = []
+    if not group.get("member_run_keys"):
+        out.append("it holds no measurement")
+    if (group.get("role") or "sample") != "sample":
+        out.append("it is a reference or alignment group, not a sample measurement")
+    for sr in group.get("split_reasons") or ():
+        code = sr.get("code") if isinstance(sr, Mapping) else None
+        if code in GROUP_PROBLEM_CODES:
+            out.append({"conflicting_condition": "its files read a condition two ways",
+                        "conflicting_unknown_key": "its files read a key no rule classifies two ways",
+                        "sample_identity_not_stated": "no source states which sample it measured",
+                        "no_scans": "none of its runs lists a scan",
+                        "blocked_by_engine_reading": "the reader misread part of a file name",
+                        "condition_check_failed": "its conditions could not be checked",
+                        "conditions_not_extracted_by_import": "its conditions were not read by the import",
+                        }[code])
+    if group.get("condition_violations"):
+        out.append("its runs' conditions differ")
+    if group.get("merged_despite_engine_reading"):
+        out.append("its runs were grouped although the reader misread part of a file name")
+    if group_condition_conflicts(bundle, group):
+        out.append("the sources disagree about a condition of one of its runs")
+    if counter_open is None:
+        counter_open = naming_question_open(bundle)
+    if counter_open:
+        out.append("the file-name counter question is not answered yet")
+    if open_merges is None:
+        open_merges = open_merge_counts(bundle)
+    if open_merges.get(group.get("group_id")):
+        out.append("it may be the same measurement as another group (an open merge question)")
+    return list(dict.fromkeys(out))
+
+
+def open_merge_counts(bundle: Mapping) -> dict[str, int]:
+    """``{group id: open merge candidates naming it}`` (a merge candidate still ``proposed``)."""
+    out: dict[str, int] = {}
+    for mc in bundle.get("merge_candidates") or ():
+        if isinstance(mc, Mapping) and mc.get("status") == "proposed":
+            for gid in mc.get("group_ids") or ():
+                out[gid] = out.get(gid, 0) + 1
+    return out
+
+
+def curve_warnings(bundle: Mapping, result: Mapping, approved_groups: set | None = None,
+                   latest: Mapping[str, Mapping] | None = None) -> list[str]:
+    """1.23.0 (:data:`CURVE_CLEAN_RULE`): why an UNDECIDED processing result is put to the scientist rather than taken
+    by rule, in plain words (``[]``: it is clean). ``approved_groups`` (groups with an approved result) and ``latest``
+    (group id -> its latest result) may be read once by a caller deriving many results."""
+    from .mutations import bulk_approve_problem, unusable_curve_reasons  # local: mutations imports this module
+
+    out = []
+    if result.get("source") != "isaac_protocol":
+        out.append("it is not ISAAC's own processing")
+    if processing_not_applicable(result):
+        out.append("the protocol does not apply to this data")
+    files = (result.get("outputs") or {}).get("files") or ()
+    if not any(isinstance(f, Mapping) and "normalized" in str(f.get("role") or "") for f in files):
+        out.append("it made no normalised curve")
+    qc = result.get("qc") or {}
+    if qc.get("verdict") != "pass":
+        out.append(f"its QC verdict is {qc.get('verdict') or 'not given'}")
+    if qc.get("reasons"):
+        out.append("its QC names " + ", ".join(str(r) for r in qc["reasons"]))
+    flags = [f for f in result.get("review_flags") or () if f not in STANDING_REVIEW_FLAGS]
+    if flags:
+        out.append("it carries a review flag (" + ", ".join(str(f) for f in flags) + ")")
+    if result.get("questions"):
+        out.append("it has an open question")
+    if unusable_curve_reasons(result):
+        out.append("its curve is not a usable spectrum")
+    problem = bulk_approve_problem(result)
+    if problem:
+        out.append(problem)
+    if approved_groups is None:
+        approved_groups = {r.get("group_id") for r in bundle.get("processing_results") or ()
+                           if r.get("state") == STATE_SCIENTIST_CONFIRMED}
+    if result.get("group_id") in approved_groups:
+        out.append("another result of its group is approved")
+    if latest is None:
+        latest = {}
+        for r in bundle.get("processing_results") or ():
+            if r.get("source") == "isaac_protocol":
+                latest[r.get("group_id")] = r
+    if latest.get(result.get("group_id")) is not result:
+        out.append("a newer result of its group exists")
+    return list(dict.fromkeys(out))
+
+
+def _derive_taken(bundle: dict, status_of: Mapping, state_of: Mapping) -> None:
+    """1.23.0 (DEC-101): the :data:`TAKEN_KEY` block of every record group and processing result, from the bundle and
+    the decisions only (the validator re-derives it). Only a bundle labelled 1.23.0+ stores it (:func:`taken_stored_at`):
+    an older one keeps none, and its next save takes what this build takes."""
+    store = taken_stored_at(bundle.get("format_version"))
+    groups = bundle.get("record_groups") or ()
+    results = bundle.get("processing_results") or ()
+    if not store:
+        for o in [*groups, *results]:
+            o.pop(TAKEN_KEY, None)
+        return
+    counter_open = naming_question_open(bundle)
+    merges = open_merge_counts(bundle)
+    for g in groups:
+        decided = status_of.get(("record_group", g["group_id"])) is not None
+        if not decided and g.get("status") == "proposed" and not group_problems(bundle, g, counter_open=counter_open,
+                                                                                  open_merges=merges):
+            g[TAKEN_KEY] = {"rule_id": GROUP_CLEAN_RULE_ID}
+        else:
+            g.pop(TAKEN_KEY, None)
+    approved = {r.get("group_id") for r in results if r.get("state") == STATE_SCIENTIST_CONFIRMED}
+    latest: dict = {}
+    for r in results:
+        if r.get("source") == "isaac_protocol":
+            latest[r.get("group_id")] = r
+    for r in results:
+        decided = state_of.get(("processing_result", processing_id(r))) is not None
+        if not decided and r.get("state") in PROCESSING_UNDECIDED_STATES and not curve_warnings(
+                bundle, r, approved, latest):
+            r[TAKEN_KEY] = {"rule_id": CURVE_CLEAN_RULE_ID}
+        else:
+            r.pop(TAKEN_KEY, None)
 
 
 #: THE FILL RULE SET a bundle was derived under, stored as ``fill_rule_set`` by every writer of a bundle this build
@@ -4621,8 +4934,9 @@ def control_mode_fill_for(bundle: Mapping, m: Mapping, ctx: Mapping) -> tuple[st
     value = "potentiostatic"
     if not _mode_target_open(m, ("missing_value", str(m.get("value_id"))), rid, value, ctx):
         return None
-    # the set-point must be READ (a file value or a reading, filled, guessed or confirmed), never only typed in an answer;
-    # any current set-point, answered or read, stops it
+    # the set-point must come from the run's own files: a file value or a reading, filled, guessed or confirmed (a
+    # candidate the scientist confirmed OR CORRECTED counts, since it is still the file's value the run carries); never
+    # an answer to a MISSING set-point alone (answers=False). Any current set-point, answered or read, stops it
     if (not _run_setpoints(bundle, rid, POTENTIAL_SETPOINT_PATH, ctx, answers=False)
             or _run_setpoints(bundle, rid, CURRENT_SETPOINT_PATH, ctx)):
         return None
@@ -6289,6 +6603,9 @@ def apply_derivations(bundle: dict) -> dict:
     _derive_merge_candidate_ids(bundle)
     _derive_merge_candidate_status(bundle)
     _derive_athena_selection(bundle)
+    # 1.23.0 (DEC-101): the clean groups and clean curves a rule takes, AFTER every status, state, merge-candidate status
+    # and Athena flag above (each is read by the rules), so one derivation gives what a second gives
+    _derive_taken(bundle, status_of, state_of)
     bundle["readiness"]["eligible_value_count"] = eligible
     states = [c["value_state"] for c in bundle["candidates"]]
     counts = bundle.get("counts") or {}
@@ -10260,15 +10577,25 @@ def validate_bundle(bundle: Any, *, max_errors: int = 50, encoded: bytes | None 
         if c["value_state"] != e["value_state"]:
             errors.append(f"state: {c['conflict_id']} is {c['value_state']} but only {e['value_state']} is supported")
     older_merged = set(older_build_merged_groups(bundle, expected))
+    # 1.23.0: only a 1.23.0+ label stores the taken block; on an older label the block is not derived, and one found
+    # there is no older build's (none wrote it): the next write, which raises the label, re-derives it
+    taken_checked = taken_stored_at(bundle.get("format_version"))
     for g, e in zip(bundle.get("record_groups") or (), expected.get("record_groups") or ()):
         if g["status"] != e["status"] and g["group_id"] not in older_merged:
             errors.append(f"state: record group {g['group_id']} is {g['status']} but only {e['status']} is supported")
+        if taken_checked and json.dumps(g.get(TAKEN_KEY), sort_keys=True) != json.dumps(e.get(TAKEN_KEY), sort_keys=True):
+            # 1.23.0 (DEC-101): a group taken by rule is re-derived, never trusted
+            errors.append(f"state: record group {g['group_id']} {TAKEN_KEY} {g.get(TAKEN_KEY)!r} is not what "
+                          f"{GROUP_CLEAN_RULE_ID} gives ({e.get(TAKEN_KEY)!r})")
     for po, e in zip(bundle.get("processed_outputs") or (), expected.get("processed_outputs") or ()):
         if [l["group_id"] for l in po["proposed_links"]] != [l["group_id"] for l in e["proposed_links"]]:
             errors.append(f"consistency: processed output {po['processed_output_id']} link group disagrees with record_groups")
     for r, e in zip(bundle.get("processing_results") or (), expected.get("processing_results") or ()):
         if r["state"] != e["state"]:
             errors.append(f"state: processing result for {r['group_id']} is {r['state']} but only {e['state']} is supported")
+        if taken_checked and json.dumps(r.get(TAKEN_KEY), sort_keys=True) != json.dumps(e.get(TAKEN_KEY), sort_keys=True):
+            errors.append(f"state: processing result {processing_id(r)} {TAKEN_KEY} {r.get(TAKEN_KEY)!r} is not what "
+                          f"{CURVE_CLEAN_RULE_ID} gives ({e.get(TAKEN_KEY)!r})")
         for part in ("athena_result_of_record", "athena_result_of_record_basis", "review_flags", "questions"):
             if json.dumps(r.get(part), sort_keys=True) != json.dumps(e.get(part), sort_keys=True):
                 errors.append(f"state: processing result {processing_id(r)} {part} is not what its select_athena_version decisions give")
