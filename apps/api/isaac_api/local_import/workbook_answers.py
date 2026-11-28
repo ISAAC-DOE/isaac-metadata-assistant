@@ -1143,10 +1143,14 @@ def import_answers(bundle_dir: Path, xlsx: Path, *, by: str, orcid: str | None =
                         f"{said}; this workbook answer would replace it. Not recorded: ask which holds, and add "
                         "--supersede to record the workbook's answer over it"))
         if apply:
-            for p in plans:
-                if p["outcome"] in ("refused", "refused_replaces"):
-                    continue
-                p.update(_outcome(p, bundle_dir, by=by, orcid=orcid, dry_run=False))
+            # 1.24.0 (slice 5c, item 5): every answer recorded with ONE write of the bundle (mutations.one_write: the
+            # same result as one write per answer, replayed answer by answer if any step fails)
+            todo = [p for p in plans if p["outcome"] not in ("refused", "refused_replaces")]
+            got = M.one_write(bundle_dir, [
+                (lambda p=p: _outcome(p, bundle_dir, by=by, orcid=orcid, dry_run=False)) for p in todo])
+            for p, outcome in zip(todo, got):
+                p.update(outcome)
+            for p in todo:
                 if p.get("replaces") and p["outcome"] == "recorded":
                     p["statement"] = f"REPLACED a later decision: {_replaced_sentence(p['replaces'])}. " + (
                         p.get("statement") or "")

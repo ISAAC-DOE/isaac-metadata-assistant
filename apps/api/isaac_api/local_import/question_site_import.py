@@ -406,10 +406,17 @@ def import_answers(bundle_dir: Path, answers: Path, *, site_data: Path, apply: b
                     p.update(_judge(p, ctx, Path(tmp), by=row["recorded_by"], note=p["_note"]))
     before = AM.snapshot(bundle_dir) if apply and remember else None
     if apply:
-        for row in work:
-            for p in row["_plans"]:
-                if p["outcome"] in ("would_record", "would_keep_vocabulary_request"):
-                    p.update(_outcome(p, bundle_dir, by=row["recorded_by"], note=p["_note"], dry_run=False))
+        # 1.24.0 (slice 5c, item 5): every card's answer recorded with ONE write of the bundle (mutations.one_write:
+        # the same result as one write per answer, replayed answer by answer if any step fails)
+        from . import mutations as M
+
+        todo = [(row, p) for row in work for p in row["_plans"]
+                if p["outcome"] in ("would_record", "would_keep_vocabulary_request")]
+        got = M.one_write(bundle_dir, [
+            (lambda p=p, row=row: _outcome(p, bundle_dir, by=row["recorded_by"], note=p["_note"], dry_run=False))
+            for row, p in todo])
+        for (_row, p), outcome in zip(todo, got):
+            p.update(outcome)
     for row in work:
         plans = row.pop("_plans")
         got = [p["outcome"] for p in plans]

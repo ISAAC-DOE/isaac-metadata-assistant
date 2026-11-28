@@ -138,7 +138,15 @@ def _check_every_kind(bundle: dict, per_bucket: int = 2) -> set[tuple[str, str]]
                 bad = [(x["kind"], x["scope"], x["target_field_path"]) for x in new if not _unlock_allowed(q, field, x)]
                 assert not bad, f"answering {q['question_id']} ({q['kind']}, partial={partial}) re-asked under new ids: {bad[:5]}"
                 if was_partial or (q["kind"] == "optional_values" and len(q["fields"]) > 1):
-                    assert q["question_id"] in _ids(after), f"partly answered {q['question_id']} lost its id"
+                    if q["question_id"] not in _ids(after):
+                        # 1.24.0 (DEC-102): one answer can settle many: a partly answered question may leave because
+                        # every target it still had is now CARRIED OVER from that answer (yellow); never otherwise
+                        carried = {str(o.get("candidate_id") or o.get("value_id"))
+                                   for o in [*b2["candidates"], *b2["missing_values"]]
+                                   if (o.get("fill") or {}).get("rule_id") in B.CARRY_RULES}
+                        decided = {str((d.get("target") or {}).get("id")) for d in b2["scientist_decisions"]}
+                        rest = {t["id"] for t in q["targets"]} - decided
+                        assert rest and rest <= carried, f"partly answered {q['question_id']} lost its id"
     return set(buckets)
 
 

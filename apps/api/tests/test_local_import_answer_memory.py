@@ -61,6 +61,17 @@ ROOT = Path(__file__).resolve().parents[3]
 
 
 @pytest.fixture(scope="module", autouse=True)
+def _carry_over_off():
+    """1.24.0 (DEC-102): this module pins the earlier-answer HINTS beside questions, on samples ZZ1..ZZ3 (one label
+    family) where one sample's answer leaves the others asked: the carry-over rules are off here (the earlier-answer
+    FILL and the in-beamtime carries are pinned in ``test_local_import_carry_over.py``)."""
+    from tests_support_records import without_carry_over
+
+    with without_carry_over():
+        yield
+
+
+@pytest.fixture(scope="module", autouse=True)
 def _vendored_schema_basis(tmp_path_factory):
     """The vendored schema basis (no portal validator), as CI runs, so the question set is the one pinned here."""
     d = tmp_path_factory.mktemp("no-validator")

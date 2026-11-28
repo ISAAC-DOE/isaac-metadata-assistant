@@ -195,8 +195,11 @@ def test_an_older_builds_eligibility_under_the_website_list_is_rederived_and_log
     stored = M.load(b)
     errors, stale = B.validate_allowing_stale(stored)
     assert not errors
-    moved = {(s["id"], s["eligible_before"], s["eligible_now"]) for s in stale}
+    moved = {(s["id"], s["eligible_before"], s["eligible_now"]) for s in stale if not s.get("fill_moved")}
     assert moved == {(tech["candidate_id"], False, True), (form["value_id"], True, False)}
+    # 1.24.0 (DEC-102): the copies of the off-list form carried to the other samples move with it (no longer filled)
+    carried = {s["id"] for s in stale if s.get("fill_moved")}
+    assert carried and all(s["value_state"] == B.STATE_MISSING for s in stale if s.get("fill_moved"))
     assert cli.main(["bundle", "check", str(b)]) == cli.EXIT_INVALID  # STALE (no exit code of its own), not INVALID
     out = capsys.readouterr().out
     assert out.startswith("STALE:") and "format stays the same" in out and "upgraded from" not in out
@@ -205,8 +208,9 @@ def test_an_older_builds_eligibility_under_the_website_list_is_rederived_and_log
     M.decide(b, target_ids=[env["value_id"]], decision="correct", value="ex_situ", **BY)
     after = M.load(b)
     assert not B.validate_bundle(after)
-    logged = {(r["id"], r["eligible_now"]) for r in after["eligibility_rederived"]}
+    logged = {(r["id"], r["eligible_now"]) for r in after["eligibility_rederived"] if r["id"] not in carried}
     assert logged == {(tech["candidate_id"], True), (form["value_id"], False)}
+    assert carried <= {r["id"] for r in after["eligibility_rederived"]}  # each carried copy that moved, logged too
     now = {o.get("candidate_id") or o.get("value_id"): o for o in after["candidates"] + after["missing_values"]}
     assert now[tech["candidate_id"]]["eligibility_for_official_record"]["eligible"] is True
     assert now[form["value_id"]]["eligibility_for_official_record"]["eligible"] is False

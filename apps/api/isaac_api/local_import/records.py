@@ -433,6 +433,12 @@ GUESS_BASIS = ("guessed from a Claude reading of the files that infers the value
                "word); the quote was checked against the file the import read; no scientist decided it. It is a guess: "
                "the scientist checks it in the end review or says to send it as it is in the final check, and any "
                "decision replaces it")
+#: 1.24.0 (DEC-102): the basis of a value CARRIED OVER from an answer or a value given elsewhere (bundle.CARRY_RULES)
+CARRY_BASIS = ("carried over from {source}; no scientist decided it for this value. It is yellow: the scientist checks "
+               "it in the end review or says to send it as it is in the final check, and any decision replaces it")
+#: 1.24.0: what a file line of a candidate says beside a carried value that is not the value it reads
+CARRY_WITNESS_NOTE = ("the file states another value here (for a sample's material, its own label); the value of record "
+                      "is carried over from an answer given elsewhere")
 
 
 #: 1.23.0 (DEC-101): the two items of a record that are no field: its grouping and its processed curve, each coloured
@@ -521,7 +527,18 @@ def fill_derivation(obj: Mapping, id_key: str, note: str | None = None, index: M
             entry["basis"] = ("filled from a Claude reading of the files whose quote was checked against the file the "
                               "import read; no scientist decided it. The scientist reviews it at the end, and any "
                               "decision replaces it")
-    if rule_id in B.GUESS_RULES:
+    if rule_id in B.CARRY_RULES:
+        # 1.24.0 (DEC-102): where it came from (the sample's other run, the sibling sample's answer, the earlier
+        # beamtime), in the record's evidence and in words
+        from .carry_over import source_words
+
+        carried = fill.get(B.CARRIED_FROM_KEY) or {}
+        entry[B.CARRIED_FROM_KEY] = dict(carried)
+        entry["source"] = source_words(carried)
+        entry["basis"] = CARRY_BASIS.format(source=entry["source"] or "an answer given elsewhere")
+        if rule_id in B.GUESS_RULES or carried.get("source") == "guess":
+            entry["guess"] = True  # review minor 3: a guess carried within its sample stays a guess
+    elif rule_id in B.GUESS_RULES:
         entry["guess"] = True
         entry["basis"] = GUESS_BASIS
         first = next((i for iid in fill.get("readings") or ()
@@ -1010,7 +1027,13 @@ def compose_group(bundle: Mapping, group: Mapping, bundle_dir: Path, index: dict
             # 1.21.0 (DEC-99): a fill the END REVIEW confirmed keeps the same witnesses and derivation, plus the
             # scientist's review as its confirmation, and composes as a confirmed value does (`verified`)
             value = B.fill_value(c)
-            witnesses = _witnesses(c, value, None, zone_confirmed) + reading_witnesses(c, index)
+            carried_over = (c.get("fill") or {}).get("rule_id") in B.CARRY_RULES and not same_value(path, value, c.get("value"))
+            witnesses = _witnesses(c, value, {"decision": "carried"} if carried_over else None, zone_confirmed) + \
+                reading_witnesses(c, index)
+            if carried_over:  # 1.24.0: a file line of another value is never shown as support for the carried one
+                for w in witnesses:
+                    if w.get("relation") == "contradicts":
+                        w["note"] = CARRY_WITNESS_NOTE
             entries = witnesses + [fill_derivation(c, "candidate_id", index=index)]
             if B.is_reviewed_fill(c):
                 entries.append(_review_confirmation(c, value, index))

@@ -45,6 +45,17 @@ def _name_deductions_off():
 
 
 @pytest.fixture(scope="module", autouse=True)
+def _carry_over_off():
+    """1.24.0 (DEC-102): this module pins how ONE sample question is built and answered, on samples ZZ1..ZZ3 (one label
+    family) where answering one sample leaves the others asked: the carry-over rules are off here (they are pinned in
+    ``test_local_import_carry_over.py``, where one answer reaches the sample's other runs and its siblings)."""
+    from tests_support_records import without_carry_over
+
+    with without_carry_over():
+        yield
+
+
+@pytest.fixture(scope="module", autouse=True)
 def _vendored_schema_basis(tmp_path_factory):
     """Pin the VENDORED schema basis (no portal validator installed, as in CI), so the question set is the same on
     every machine."""

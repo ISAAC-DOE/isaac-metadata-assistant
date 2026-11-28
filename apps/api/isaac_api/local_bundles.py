@@ -458,6 +458,11 @@ def read_bundle(bundle_dir: Path) -> tuple[str, dict]:
     # 1.17.0: the exposures a read recorded beside bundle.json (`mutations.PENDING_EXPOSURES_FILE`), as `mutations.load`
     # reads them; the version stays the stored bytes' hash, which no read moves
     M.merge_pending_exposures(data, Path(bundle_dir))
+    # 1.24.0 (review minor 1): earlier answers kept while the answer memory was on fill nothing once it is off
+    from .local_import.carry_over import drop_earlier_answers_when_off
+
+    if isinstance(data.get("candidates"), list):
+        drop_earlier_answers_when_off(data)
     version = "sha256:" + hashlib.sha256(raw).hexdigest()
     # how many values THIS read held in memory, by the version read: `check_status` says so as `bundle check` does
     _held_memo[version] = len(held)

@@ -121,7 +121,7 @@ def _result(b: dict, rid: str) -> dict:
 
 
 def test_the_format_is_1_23_0_with_two_taking_rules_and_the_fill_rule_set_unchanged():
-    assert B.FORMAT_VERSION == "1.23.0" == B._VERSION_ORDER[-1] and B.FILL_RULE_SET == 4
+    assert B.FORMAT_VERSION == "1.24.0" == B._VERSION_ORDER[-1] and B.FILL_RULE_SET == 5  # 1.24.0 (DEC-102)
     assert "1.23.0" in B.CHANGES_ADDED_IN and "DEC-101" in B.CHANGES_ADDED_IN["1.23.0"]
     assert set(B.TAKEN_RULES) == {B.GROUP_CLEAN_RULE_ID, B.CURVE_CLEAN_RULE_ID}
     assert set(B.TAKEN_RULES.values()) == {B.COLOUR_YELLOW}  # a choice the skill made: never green
@@ -571,8 +571,8 @@ def test_an_older_bundle_is_stale_until_its_next_write_takes_the_clean_group(cle
     assert "older version of the skill" in RP.visible_text(_page(bdir))
     out = R.build_records(bdir)  # its write raises the label and takes the clean group
     saved = M.load(bdir)
-    assert saved["format_version"] == "1.23.0" and [d["group_id"] for d in out["drafts"]] == [gid]
-    assert any("1.23.0" in (u.get("to_format_version") or "") for u in saved.get("format_upgrades") or ())
+    assert saved["format_version"] == B.FORMAT_VERSION and [d["group_id"] for d in out["drafts"]] == [gid]
+    assert any(B.FORMAT_VERSION in (u.get("to_format_version") or "") for u in saved.get("format_upgrades") or ())
 
 
 # --- asked once for the beamtime, in words (item 10) ---------------------------------------------------------------------

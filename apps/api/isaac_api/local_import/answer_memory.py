@@ -106,6 +106,10 @@ SCOPE_BEAMLINE = "beamline"
 SCOPE_FINGERPRINT = "spec_fingerprint"
 SCOPE_ORGANIZATION = "organization"
 SCOPE_RESEARCH_GROUP = "research_group"
+#: 1.24.0 (DEC-102): the PI the beamtime folder's name writes, a scope key of the people facts (never a class of its own)
+SCOPE_PI = "pi"
+#: 1.24.0 (review I1): the facility the beamtime folder's name writes, kept beside the PI (a PI match needs both)
+SCOPE_PI_FACILITY = "pi_facility"
 
 GROUP_PATH = "attribution.produced_by.group"
 ORGANIZATION_PATH = "attribution.produced_by.organization"
@@ -451,7 +455,7 @@ class Context:
     """What one bundle holds that scopes an answer: run -> live group -> sample identity, the confirmed facility and
     beamline, research group and organization, and the SPEC fingerprint."""
 
-    def __init__(self, bundle: Mapping, values: Sequence[Mapping] | None = None):
+    def __init__(self, bundle: Mapping, values: Sequence[Mapping] | None = None, *, read_fills: bool = False):
         from . import questions as Q
 
         values = person_values(bundle) if values is None else values
@@ -469,10 +473,22 @@ class Context:
             return _unique(v["value"] for v in values if v["field"] == path)
 
         facility, beamline = confirmed(FACILITY_PATH), confirmed(BEAMLINE_PATH)
+        if read_fills and not (facility and beamline):
+            # 1.24.0 (DEC-102): for the earlier-answer FILL, the facility and beamline this beamtime's files READ (the
+            # folder name and the SPEC headers agreeing, a green fill) count as this beamtime's, as a confirmed one does
+            facility = facility or _read_from_files(bundle, FACILITY_PATH)
+            beamline = beamline or _read_from_files(bundle, BEAMLINE_PATH)
         self.beamline = {"facility": facility, "beamline": beamline} if facility and beamline else None
         self.research_group = confirmed(GROUP_PATH)
         self.organization = confirmed(ORGANIZATION_PATH)
         self.fingerprint = _fingerprint(bundle)
+        # 1.24.0 (DEC-102): the PI the folder's name writes (<FACILITY>_<BEAMLINE>_<YYYY-MM>_<Surname>_<project>): the
+        # people facts (the group, the organization) are matched by it too
+        pi = B.folder_pi(bundle)
+        self.pi = _norm(pi["surname"]) if pi and pi.get("surname") else None
+        # review I1: a PI match also needs the same facility (the folder's facility word): two PIs sharing a surname at
+        # different facilities are never one group
+        self.pi_facility = _folder_facility(bundle) if self.pi else None
 
     def sample_of_run(self, run_id: Any) -> dict | None:
         g = self.group_of_run.get(run_id) if run_id else None
@@ -494,16 +510,46 @@ class Context:
                 return None
             return {"sample": dict(sample),
                     **({"research_group": self.research_group} if self.research_group else {}),
-                    **({"organization": self.organization} if self.organization else {})}
+                    **({"organization": self.organization} if self.organization else {}),
+                    **self._pi_keys()}
         if scope_class == SCOPE_BEAMLINE:
             return {"beamline": dict(self.beamline)} if self.beamline else None
         if scope_class == SCOPE_FINGERPRINT:
             return {"spec_fingerprint": dict(self.fingerprint)} if self.fingerprint else None
-        if scope_class == SCOPE_ORGANIZATION:
-            return {"organization": self.organization} if self.organization else None
-        if scope_class == SCOPE_RESEARCH_GROUP:
-            return {"research_group": self.research_group} if self.research_group else None
+        if scope_class in (SCOPE_ORGANIZATION, SCOPE_RESEARCH_GROUP):
+            # 1.24.0 (DEC-102): the people facts are scoped by the confirmed group / organization, and by the folder's PI
+            key = self.organization if scope_class == SCOPE_ORGANIZATION else self.research_group
+            out = {**({scope_class: key} if key else {}), **self._pi_keys()}
+            if self.pi:
+                # review I1: with a PI, the confirmed group and organization too, so a disagreement refuses the PI match
+                out.update({k: v for k, v in (("research_group", self.research_group),
+                                              ("organization", self.organization)) if v})
+            return out or None
         return None
+
+    def _pi_keys(self) -> dict:
+        if not self.pi:
+            return {}
+        return {SCOPE_PI: self.pi, **({SCOPE_PI_FACILITY: self.pi_facility} if self.pi_facility else {})}
+
+
+def _folder_facility(bundle: Mapping) -> str | None:
+    """The facility word of a ``<FACILITY>_<BEAMLINE>_<YYYY-MM>_<Surname>_<project>`` folder name, else ``None``."""
+    from .template import _DASHES, join_split_beamline
+
+    label = str((bundle.get("source_root") or {}).get("label") or "")
+    m = B._PI_FOLDER.match(join_split_beamline(_DASHES.sub("-", label.strip())))
+    return _norm(m.group("facility")) if m else None
+
+
+def _read_from_files(bundle: Mapping, path: str) -> str | None:
+    """The one value a rule that READS the files (a green fill, ``bundle.value_colour``) gives ``path``, else ``None``."""
+    seen = {_norm(B.fill_value(o)): B.fill_value(o)
+            for o in [*(bundle.get("candidates") or ()), *(bundle.get("missing_values") or ())]
+            if o.get("target_field_path") == path and o.get("value_state") == B.STATE_FILLED
+            and B.value_colour(B.STATE_FILLED, (o.get("fill") or {}).get("rule_id")) == B.COLOUR_GREEN
+            and _scalar(B.fill_value(o))}
+    return str(next(iter(seen.values()))).strip() if len(seen) == 1 else None
 
 
 def scope_class_of(field: str | None) -> str | None:
@@ -705,7 +751,8 @@ def _scope_said(entry: Mapping) -> str:
     if "sample" in sc:
         s = sc["sample"]
         who = "".join(f", {label} {sc[k]}" for k, label in (("research_group", "research group"),
-                                                            ("organization", "organization")) if sc.get(k))
+                                                            ("organization", "organization"), (SCOPE_PI, "PI"))
+                      if sc.get(k))
         return (f"same sample {s.get('sample_name')}"
                 + (f", {s['loading_or_thickness']}" if s.get("loading_or_thickness") else "") + who)
     if "beamline" in sc:
@@ -717,6 +764,8 @@ def _scope_said(entry: Mapping) -> str:
         return f"same organization {sc['organization']}"
     if "research_group" in sc:
         return f"same research group {sc['research_group']}"
+    if SCOPE_PI in sc:
+        return f"same PI {sc[SCOPE_PI]} in the beamtime folder's name"
     return "not offered yet: this beamtime's facility, beamline or research group is not confirmed"
 
 
@@ -743,7 +792,10 @@ def _matches(entry: Mapping, want: Mapping) -> bool:
         # offered to a beamtime where only U is confirmed: another group at U could own a different "S1".
         # Symmetric: a key confirmed on EITHER side must be confirmed on both and equal.
         keys = [k for k in ("research_group", "organization") if have.get(k) or want.get(k)]
-        return bool(keys) and all(have.get(k) and want.get(k) and _norm(have[k]) == _norm(want[k]) for k in keys)
+        if bool(keys) and all(have.get(k) and want.get(k) and _norm(have[k]) == _norm(want[k]) for k in keys):
+            return True
+        # 1.24.0 (DEC-102): or the same PI the two beamtime folders' names write (the same group's sample)
+        return _same_pi(have, want)
     if cls == SCOPE_BEAMLINE:
         a, b = have.get("beamline") or {}, want.get("beamline") or {}
         ka, kb = beamline_key(a.get("beamline")), beamline_key(b.get("beamline"))
@@ -752,8 +804,22 @@ def _matches(entry: Mapping, want: Mapping) -> bool:
         a = (have.get("spec_fingerprint") or {}).get("fingerprint_id")
         return a is not None and a == (want.get("spec_fingerprint") or {}).get("fingerprint_id")
     if cls in (SCOPE_ORGANIZATION, SCOPE_RESEARCH_GROUP):
-        return bool(have.get(cls)) and bool(want.get(cls)) and _norm(have[cls]) == _norm(want[cls])
+        if bool(have.get(cls)) and bool(want.get(cls)) and _norm(have[cls]) == _norm(want[cls]):
+            return True
+        # 1.24.0 (DEC-102): or the same PI the two beamtime folders' names write
+        return _same_pi(have, want)
     return False
+
+
+def _same_pi(have: Mapping, want: Mapping) -> bool:
+    """1.24.0 (DEC-102, review I1): the same PI in both beamtime folders' names, at the same facility, and no confirmed
+    research group or organization on the two sides that disagrees (two PIs sharing a surname, or another group's
+    "S1", are never matched by the surname alone)."""
+    for k in (SCOPE_PI, SCOPE_PI_FACILITY):
+        if not (have.get(k) and want.get(k) and _norm(have[k]) == _norm(want[k])):
+            return False
+    return not any(have.get(k) and want.get(k) and _norm(have[k]) != _norm(want[k])
+                   for k in ("research_group", "organization"))
 
 
 def _fits(field: str, value: Any) -> bool:
@@ -859,6 +925,65 @@ def annotate(questions: Sequence[Mapping], bundle: Mapping, *, entries: Sequence
         hints = question_hints(q, entries, ctx)
         out.append({**q, "earlier_answers": hints, "earlier_answers_statement": statement_of(hints)} if hints else q)
     return out
+
+
+def memory_on() -> bool:
+    """1.24.0 (review minor 1): whether the scientist has the memory ON here (configured, allowed, enabled)."""
+    path = memory_path()
+    if path is None or location_problem(path) is not None:
+        return False
+    return is_enabled(path)
+
+
+def active_entries() -> list[dict]:
+    """1.24.0 (DEC-102): the memory's entries when the scientist turned it ON (``[]`` when it is off, absent, not
+    configured or unreadable): what an earlier-answer FILL may rest on."""
+    path = memory_path()
+    if path is None or location_problem(path) is not None:
+        return []
+    try:
+        data = load(path)
+    except MemoryRefused:
+        return []
+    if not data.get("enabled"):
+        return []
+    return [e for e in data.get("entries") or () if isinstance(e, Mapping)]
+
+
+#: the keys of a memory entry a bundle keeps (:func:`matching_entries`)
+KEPT_ENTRY_KEYS = ("entry_id", "field", "scope_class", "value", "by", "decided_utc", "beamtime", "bundle_id", "decision",
+                   "scope")
+
+
+def matching_entries(bundle: Mapping, entries: Sequence[Mapping]) -> list[dict]:
+    """1.24.0 (DEC-102): the entries an earlier-answer fill of ``bundle`` could rest on: for each field and each target
+    of it, the newest entry per distinct value :func:`earlier_answers_for` matches (so a fill read from these alone is
+    the fill the whole memory gives; data minimisation: nothing else of the memory is copied into the bundle). Sorted."""
+    ctx = Context(bundle, read_fills=True)
+    by_field: dict[str, list[Mapping]] = {}
+    for e in entries:
+        if scope_class_of(e.get("field")) is not None and e.get("bundle_id") != ctx.bundle_id:
+            by_field.setdefault(str(e.get("field")), []).append(e)
+    if not by_field:
+        return []
+    keep: dict[str, dict] = {}
+    seen_runs: set[tuple[str, Any]] = set()
+    of_id = {e.get("entry_id"): e for es in by_field.values() for e in es}
+    for o in [*(bundle.get("candidates") or ()), *(bundle.get("missing_values") or ())]:
+        path = o.get("target_field_path")
+        if path not in by_field:
+            continue
+        rid = o.get("run_id")
+        probe = (path, ctx.sample_of_run(rid) and json.dumps(ctx.sample_of_run(rid), sort_keys=True)
+                 if scope_class_of(path) == SCOPE_SAMPLE else None)
+        if probe in seen_runs:
+            continue
+        seen_runs.add(probe)
+        for h in earlier_answers_for(by_field[path], ctx, path, [[rid] if rid else []]):
+            e = of_id.get(h["entry_id"])
+            if e is not None:
+                keep[str(e["entry_id"])] = {k: copy.deepcopy(e.get(k)) for k in KEPT_ENTRY_KEYS}
+    return [keep[k] for k in sorted(keep)]
 
 
 def exposures(questions: Sequence[Mapping]) -> list[tuple[str, str]]:

@@ -64,10 +64,10 @@ def _portal(record):
 
 
 def test_the_state_the_rule_and_the_decision_are_registered_at_1_22_0_rule_set_4():
-    assert B.FORMAT_VERSION == "1.23.0" == B._VERSION_ORDER[-1] and B.FILL_RULE_SET == 4  # 1.23.0: no rule set change
+    assert B.FORMAT_VERSION == "1.24.0" == B._VERSION_ORDER[-1] and B.FILL_RULE_SET == 5  # 1.24.0: answers carry over (rule set 5)
     assert B.STATE_GUESSED == "guessed" and B.STATE_GUESSED in B.VALUE_STATES and B.STATE_GUESSED not in B.PARSER_STATES
     assert B.FILL_STATES == {B.STATE_FILLED, B.STATE_GUESSED}
-    assert B.GUESS_RULES == {B.FILL_READING_INFERRED_RULE_ID} <= set(B.FILL_RULES)
+    assert B.GUESS_RULES == {B.FILL_READING_INFERRED_RULE_ID, B.FILL_SIBLING_ANSWER_RULE_ID} <= set(B.FILL_RULES)  # 1.24.0
     text = B.FILL_RULES[B.FILL_READING_INFERRED_RULE_ID]
     assert text.startswith(B.FILL_READING_INFERRED_RULE_ID + ": ") and ". " not in text
     schema = B.bundle_schema()
@@ -95,7 +95,8 @@ def test_every_rule_has_exactly_one_colour_and_the_table_is_the_owners():
     green = {B.FILL_PARSER_EXACT_RULE_ID, B.FILL_READING_STATED_RULE_ID, B.FILL_FACILITY_RULE_ID, B.FILL_DOMAIN_RULE_ID,
              B.FILL_STORED_CONVENTION_RULE_ID}
     yellow = {B.FILL_READING_INFERRED_RULE_ID, B.FILL_GROUP_RULE_ID, B.FILL_ORGANIZATION_RULE_ID,
-              B.FILL_ENVIRONMENT_RULE_ID, B.FILL_SETPOINT_NAME_RULE_ID, B.FILL_CONTROL_MODE_RULE_ID}
+              B.FILL_ENVIRONMENT_RULE_ID, B.FILL_SETPOINT_NAME_RULE_ID, B.FILL_CONTROL_MODE_RULE_ID,
+              B.FILL_SAME_SAMPLE_RULE_ID, B.FILL_SIBLING_ANSWER_RULE_ID, B.FILL_EARLIER_ANSWER_RULE_ID}  # 1.24.0
     assert {r for r, c in B.FILL_RULE_COLOURS.items() if c == B.COLOUR_GREEN} == green
     assert {r for r, c in B.FILL_RULE_COLOURS.items() if c == B.COLOUR_YELLOW} == yellow
     assert B.DEDUCTION_RULES == yellow - B.GUESS_RULES
@@ -170,7 +171,10 @@ def test_an_inferred_checked_reading_fills_as_a_guess_and_is_not_asked(bdir, src
     [i] = _readings_of(b, m)
     assert m["fill"]["readings"] == [i["interpretation_id"]] and i["strength"] == INFERRED
     assert B.is_yellow(m) and B.value_colour(m["value_state"], m["fill"]["rule_id"]) == "yellow"
-    assert b["counts"]["guessed"] == 1 and B.validate_bundle(b) == []
+    # 1.24.0 (DEC-102): the guess also reaches the sample's other runs, as guesses (carried within the sample)
+    spread = [o for o in b["missing_values"] if (o.get("fill") or {}).get("rule_id") == B.FILL_SAME_SAMPLE_RULE_ID]
+    assert all(o["value_state"] == B.STATE_GUESSED for o in spread)
+    assert b["counts"]["guessed"] == 1 + len(spread) and B.validate_bundle(b) == []
     assert m["value_id"] not in _targets(Q.consolidate(b))  # left out of the questions like a fill
     assert m["value_id"] in _targets(Q.consolidate(b, include_answered=True))  # ...and still addressable
 
@@ -284,7 +288,7 @@ def test_a_rule_set_3_bundle_is_stale_and_its_next_write_re_derives_the_guess(bd
     assert cli.main(["bundle", "check", str(bdir)]) == 1 and capsys.readouterr().out.startswith("STALE:")
     M.record_consent(bdir, by=WHO)
     saved = json.loads((bdir / "bundle.json").read_text())
-    assert saved["fill_rule_set"] == 4 and saved["format_version"] == "1.23.0" and B.validate_bundle(saved) == []
+    assert saved["fill_rule_set"] == 5 and saved["format_version"] == "1.24.0" and B.validate_bundle(saved) == []
     assert _guess(_value(saved, FORM))
     assert _value(saved, FORM)["value_id"] in {r["id"] for r in saved["eligibility_rederived"]}
 

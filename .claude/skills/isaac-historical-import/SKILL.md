@@ -33,7 +33,7 @@ ISAAC's own code reads the files on this computer. You read only what code canno
 3. **A printed command with `<placeholders>` is a template.** Fill it from their answer; never run it as it is.
 4. **Ask only what is missing, conflicting, or a judgment call:** the potential scale when nothing states it, the
    environment convention, the dose question, an absorber with two possible edges, anything deferred. What a rule
-   filled or guessed is not asked: it goes to the review. Never default a temperature, a reaction, an electrolyte or a name.
+   filled, guessed or carried over is not asked: it goes to the review. Never default a temperature, a reaction, an electrolyte or a name.
 5. **A reading is evidence; mark its strength honestly.** A stated reading whose quote checks fills its field green; an
    inferred one fills it as a yellow guess ("my reading of the files suggests", never "the files say"), shown apart in
    the review and before upload. Calling an inference `stated` makes a guess look certain. No reading settles a conflict.
@@ -178,7 +178,7 @@ If processing is not installed, say what that costs (no curves, records stay inc
 ## Step 7 · Questions: only what remains
 
 Read `reference/questions-and-decisions.md`. Use `<isaac> bundle questions <bundle> --blocking-only --limit 10`, never the raw list.
-What a rule filled or guessed is not in it: it waits for the review (Step 10). Each question has `ask`, `answer` (its options),
+What a rule filled, guessed or carried over is not in it: it waits for the review (Step 10). Each question has `ask`, `answer` (its options),
 `suggested` (in plain words), the full `text`, `hints`, a `context` (the lines, values and plots to show with it; never
 the answer) and an `answer_command` template; the page has `minimum_for_one_group` and the counts. Work from the JSON, not `--plain`.
 
@@ -195,14 +195,14 @@ the answer) and an `answer_command` template; the page has `minimum_for_one_grou
 4. **The rest, only if they want it:** optional questions; the template for facts that differ from run to run.
 
 - **Closed lists.** Map their words to one allowed value, say it back ("in situ → `in_situ`, right?"), record on their yes.
-  **"I don't know" on a required field:** first say what it costs ("without it, these N records cannot be exported")
-  and offer the template or a colleague who knows. If they still don't know: `defer`. Do not re-ask a deferred question.
+  **"I don't know" on a required field:** first say what it costs ("without it, these N records cannot be exported") and offer the template or a colleague who knows. If they still don't know: `defer`. Do not re-ask a deferred question.
 - **Absorber:** say the element and edge back; record only on a clear yes. **Clock zone:** never suggest one.
 - **A word that is not on the list**, and they keep it: `reference/vocabulary-requests.md`. **An earlier beamtime's answer** shown on a question: `reference/earlier-answers.md`.
   **A filled sheet or workbook:** `reference/template-and-own-sheet.md`, `reference/workbook-answers.md`.
 - **A few at a time, on a phone:** `reference/question-site.md` (`isaac bundle site export`, then `isaac bundle site import`, preview first).
 - Not asked: `informational` and `covered_by` questions, and conflicts with `affects_record: false`. Give their count once. The same list holds the record-completeness tier (`--distinguishing-only`) and the beam-damage question (`dose_reading`, Step 6).
-- They may also answer on the local *Local Imports* page. Run `bundle questions` again after.
+- **One answer can settle many** (yellow, still their call): it reaches the sample's other runs, is offered to sibling samples (the same line, or labels like ZZ-A1/ZZ-A2, the label swapped), and with the answer memory on an earlier beamtime's answer fills. Several answers, one write:
+  `<isaac> bundle decide <bundle> --answers <file> --decision correct --by "<name>"`. Or the *Local Imports* page. Run `bundle questions` again after.
 
 ## Step 8 · Build and validate
 
@@ -246,5 +246,5 @@ Read `reference/records-and-validation.md` ("The end review"). After `build-reco
 
 ## Step 11 · Final summary
 
-Close with a short plain summary: records exported (count, names), records blocked and why; what was filled by rule (how many, by field), what the scientist answered, what they reviewed, and the guesses they chose to send unconfirmed;
+Close with a short plain summary: records exported (count, names), records blocked and why; what was filled by rule or carried over (how many, by field), what the scientist answered, what they reviewed, and the guesses they chose to send unconfirmed;
 - what was not checked (high-value items not cross-checked, files nobody could read, processing still a draft); where the files are, and the one next action.

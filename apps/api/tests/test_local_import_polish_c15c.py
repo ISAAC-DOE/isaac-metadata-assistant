@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import time
 
+from isaac_api.local_import import bundle as B
 from isaac_api.local_import import mutations as M
 from isaac_api.local_import import questions as Q
 from isaac_api.local_import import records as R
@@ -315,7 +316,9 @@ def test_a_two_run_conflict_is_covered_only_when_its_runs_decisions_agree(bdir):
     assert "covered_by_decisions" not in q and q["affects_record"] is True  # the runs were decided differently
     M.decide(bdir, target_ids=[conflicts[UNRULED]["candidate_id"]], decision="correct", value="HERFD-XAS", **BY)
     q = _conflict_q(Q.consolidate(M.load(bdir)), RULED)
-    assert len(q["covered_by_decisions"]) == 2 and q["affects_record"] is False
+    # 1.24.0 (DEC-102): a sample-mate carrying the answer over (yellow) covers its run as well
+    assert len([c for c in q["covered_by_decisions"] if not c.startswith("fill:")]) == 2 and q["affects_record"] is False
+    assert set(c for c in q["covered_by_decisions"] if c.startswith("fill:")) <= {"fill:" + B.FILL_SAME_SAMPLE_RULE_ID}
     assert q["why"].startswith("Already decided: each of its runs holds")
 
 

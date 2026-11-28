@@ -44,7 +44,7 @@ Krish (28 Nov), the owner's direction this design implements:
    curve's plot when there is one, plus the scan keep/drop reasons. A summary at the top: counts per colour, the red
    items first. Plain colleague wording, no ids. Changes are made by telling Claude (the skill turns them into
    decisions) and the page is regenerated.
-4. **Answers carry over.**
+4. **Answers carry over.** *(Built in slice 5c, 1.24.0, DEC-102.)*
    - Same beamtime: an answer already covers every target in its scope. New: an answer about one sample is offered
      as a yellow guess to sibling samples whose evidence is the same (the same describing logbook line, or the
      same label family), never as green.
@@ -72,7 +72,11 @@ Krish (28 Nov), the owner's direction this design implements:
   review page, `bundle review --html`), the record-groups half of goal 6 (`isaac.group.proposed_clean.v1`), clean curves
   taken by rule (`isaac.processing.clean_curve.v1`, the owner's 28 Nov direction), red meaning what blocks (grey for an
   optional field nothing states), condition conflicts marking a group needs_care, and the beamtime-wide wording.
-- Later: goal 4 (answers carry over).
+- **5c — built** as bundle format **1.24.0**, fill rule set 5 (`DEC-102`; contract §9 "What 1.24.0 added"): goal 4 (answers
+  carry over, yellow: within the sample `isaac.fill.same_sample.v1`, to sibling samples `isaac.fill.sibling_answer.v1`
+  with the label replaced, from earlier beamtimes with the opt-in memory `isaac.fill.earlier_answer.v1`, the people
+  facts matched by the folder's PI), and several answers recorded with one write of the bundle (`decide --answers`,
+  `bundle answers import`, the question site's import).
 
 ## Non-goals
 

@@ -809,7 +809,61 @@ user".)*
   records folder).
 - **The truth plane is unchanged.** A taken curve's evidence is a derivation entry naming its rule, a shape
   `draft_validator` already accepts.
-- **Not decided here:** answers carried over to siblings and later beamtimes (design goal 4).
+- **Not decided here:** ~~answers carried over to siblings and later beamtimes (design goal 4)~~ — decided in `DEC-102`.
+
+### DEC-102
+*(2026-11-28; slice 5c of `docs/guesses-and-review-page-design-2026-11-28.md`, goal 4. The project owner's direction
+of 2026-11-28, in his words: "a pretty good managed library memory system where… if a scientist does answer, then…
+you're able to build and use that memory for future… within that experiment and other files… if he answers to one
+question… if that answer applies to other questions, then it should all be autofilled too". Autofilled values are
+yellow — a value the scientist can confirm or change — never green, and any answer beats them.)*
+
+**Answers carry over, yellow; several answers are recorded with one write; local bundle format 1.24.0, fill rule set 5.**
+Extends `DEC-96`–`DEC-101`; every supersession they list stands. Contract: §9 "What 1.24.0 added".
+
+- **Within the sample** (`isaac.fill.same_sample.v1`, yellow): a sample-level value (the material's name, formula and
+  provenance, the sample form — the fields the sample question asks once per sample) that one run of a sample holds — the
+  scientist's answer, a fill or a guess — reaches every other run of the same sample (the grouping's stated sample
+  identity, the electrode number aside) that has no value of its own, when every such value of the sample agrees. Green
+  stays green only for the run it was read or answered for. Never over a decision (a defer included), a conflict, another
+  reading of the field for that run, or another rule's fill; never chained from a carried value.
+- **To sibling samples** (`isaac.fill.sibling_answer.v1`, a yellow GUESS): the scientist's ANSWER for one sample is
+  offered to every other sample with no value of its own whose evidence for the field is the same — the same describing
+  line of the files, or a label of the same family (labels that differ only by a trailing number: ZZ-A1, ZZ-A2, ZZ-A3)
+  with no evidence of its own pointing elsewhere. Where the answer writes the source sample's own label, the sibling's
+  replaces it ("ZzTestCat beads (ZZ-A1)" → "ZzTestCat beads (ZZ-A2)"); otherwise it is copied. Never where two
+  siblings' answers would give it different values, never where one run of the sibling holds something of its own (the
+  sample is then asked as a whole). The review page says "From your answer for sample ZZ-A1".
+- **From earlier beamtimes** (`isaac.fill.earlier_answer.v1`, yellow): with the opt-in answer memory ON, an answer the
+  scientist confirmed on an earlier beamtime FILLS instead of only hinting, matched by the existing scopes — the facility
+  and beamline (confirmed, or read from the files by the green folder-and-header rule), the same sample name with the same
+  group, and the people facts (the group's full name, the organization) by the folder's PI token, added as a scope key
+  (`answer_memory.SCOPE_PI`). Its evidence names the earlier beamtime, who answered and the date. This beamtime's own files
+  win: a reading of the field that differs, a parser value, a conflict or a decision means no fill, and the question stays
+  asked with the earlier answer beside it; earlier answers that disagree fill nothing. The one replacement of another
+  rule's fill: an earlier answer that names the folder's PI replaces the group deduction "Quillfeather group" with the full
+  name "Firstname Quillfeather group" (both yellow). Opt-in is unchanged; processing-method answers still never go into
+  the memory. The matching entries are kept in the bundle (`earlier_answers`, refreshed by every write while the memory
+  is on, removed while it is off) so the validator re-derives the fills from the bundle alone; only matching entries
+  are copied.
+- **Seen everywhere with their source.** `bundle status` counts them ("Carried over from your answers"), the review
+  listing gives each its source ("from your answer for another measurement of sample ZZ1", "from beamtime <folder>,
+  <date>"), the review page labels them "Carried over", and the final check lists them with the same words. The record
+  carries no mark (the truth plane is unchanged): the derivation entry names the rule and `carried_from`.
+- **Several answers, one write** (design item 5): `decide --answers <file>`, `bundle answers import --apply` and the
+  question site's import record every answer with ONE write of the bundle (`mutations.one_write`). Each answer is
+  recorded and re-derived exactly as it is alone — no narrower re-derivation was found provably equivalent, so the full
+  one is kept — and only the validation and the atomic write wait for the end, under the same lock. A step that fails,
+  or a final validation that refuses, replays every answer one by one with its own write, so a refusal is never
+  half-applied. The result is the same bundle, byte for byte apart from the times. Measured on synthetic bundles (99 and
+  198 runs, contract §9). The end review's accept already wrote once; it no longer reads the bundle back.
+- **Open choices taken by the builder:** the sibling offer is a guess (`guessed`), the two other carries are fills
+  (`filled`), all three yellow; a scientist's answer that writes a sample's own label is carried with the label (the
+  label-as-material refusal is for a rule reading a label, not for the scientist's words); the environment convention and
+  the potential scale are not carried from earlier beamtimes, because the memory does not record them (only the fields of
+  `answer_memory.FIELD_SCOPES` and the sample facts).
+- **The truth plane is unchanged.** A carried value composes as `inferred` with a derivation entry naming its rule.
+- **Review fix round (28 Nov 2026, independent review I1, I2 and minors):** a PI match needs the same facility word in both folder names and no confirmed group or organization that disagrees (`answer_memory._same_pi`); a sibling is a SAMPLE group on both sides (never a reference, alignment or standard), a label family is never a generic stem (S, sample, spot, electrode, pellet, film, one letter) or a chemical formula (Co3O4), and an answer that is only the sample's label is never offered as the sibling's label; a label followed by a decimal (ZZ1.5) is another token; a guess carried within its sample stays a guess (`guessed`); and with the memory turned off a READ drops the kept earlier answers in memory and re-derives (`carry_over.drop_earlier_answers_when_off`, in `mutations.load` and `local_bundles.read_bundle`), so the review, the page and an export never fill from them.
 
 ### What `DEC-76`…`DEC-84` do NOT change
 - **The website's truth plane.** `schema/` and the `src/isaac_records` validators and export are unedited. *(True for `DEC-76`…`DEC-84`; `DEC-95` later re-vendored `schema/` and edited the truth plane, disclosed there.)* The only change in `src/isaac_records/cli.py` is the additive `import` / `bundle` dispatch.
