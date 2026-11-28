@@ -555,7 +555,9 @@ def test_a_failing_series_pass_is_recorded_and_never_fails_processing(tmp_path, 
 
     monkeypatch.setattr(RUN, "scan_selection_series", boom)
     payload = T.run_process(bdir, source_root=root)
-    assert "SYN injected failure" in payload[RUN.SCAN_SERIES_KEY]["error"]
+    err = payload[RUN.SCAN_SERIES_KEY]["error"]
+    assert "software error" in err and "processing_diagnostics.log" in err and "SYN injected failure" not in err
+    assert "SYN injected failure" in (bdir / "processing" / "processing_diagnostics.log").read_text()
     for r in _by_stem(payload).values():
         sel = r[RUN.SCAN_SELECTION_KEY]
         assert sel["status"] == "not_evaluated" and "series pass failed" in sel["detail"]
@@ -574,9 +576,12 @@ def test_a_failing_proposal_or_sentence_is_recorded_and_never_fails_processing(t
         with monkeypatch.context() as m:
             m.setattr(mod, target, boom)
             got = _by_stem(T.run_process(bdir, source_root=root))
+        assert "SYN injected failure" in (bdir / "processing" / "processing_diagnostics.log").read_text(), target
         for k, r in got.items():
             sel = r[RUN.SCAN_SELECTION_KEY]
-            assert sel["status"] == "not_evaluated" and "SYN injected failure" in sel["detail"], target
+            assert sel["status"] == "not_evaluated", target
+            assert "software error" in sel["detail"] and "processing_diagnostics.log" in sel["detail"], target
+            assert "SYN injected failure" not in sel["detail"], target
             assert r["result_id"] == clean[k] and RUN.SCAN_SELECTION_FLAG not in r["review_flags"]
 
 
