@@ -1487,3 +1487,29 @@ def test_the_export_writes_the_header(base, tmp_path):
     data = json.loads((out / "data" / "site-data.json").read_text())
     assert data["beamtime"]["folder"] == data["title"] == "SYN_BL00_2100-01_Synthetic"
     assert set(data["beamtime"]) == {"folder", "read_as", "edges", "facts"}
+
+
+def test_rules_on_smoke_the_site_exports_with_the_name_deductions_on(tmp_path):
+    """Item 11 of the 5a re-review: this module runs with the name deductions OFF; one smoke test with them ON. The
+    bundle is imported inside the block, so every derivation is the rules-on one."""
+    from isaac_api.local_import import bundle as B
+    from tests_support_records import name_deductions_on
+
+    with name_deductions_on():
+        src = tmp_path / FOLDER
+        shutil.copytree(SEMANTICS, src)
+        bdir = tmp_path / "bundle"
+        assert cli.main(["import", str(src), "--out", str(bdir)]) == 0
+        M.group(bdir)
+        b = M.load(bdir)
+        deduced = {c["candidate_id"] for c in b["candidates"]
+                   if (c.get("fill") or {}).get("rule_id") == B.FILL_SETPOINT_NAME_RULE_ID}
+        assert deduced and B.validate_bundle(b) == []
+        S.export_site(bdir, tmp_path / "site", site_template=tmp_path / "no-template")
+        data = json.loads((tmp_path / "site" / "data" / "site-data.json").read_text())
+        assert data["cards"]
+        # a set-point the rule deduced is not asked on the site: it waits for the review, yellow
+        asked = {q for c in data["cards"] for cover in c.get("covers") or () for q in cover.get("questions") or ()}
+        open_targets = {t["id"] for q in Q.consolidate(M.load(bdir))["questions"] if q["question_id"] in asked
+                        for t in q.get("targets") or ()}
+        assert not deduced & open_targets

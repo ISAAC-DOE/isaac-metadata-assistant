@@ -61,7 +61,10 @@ def corpus(tmp_path_factory):
 
 @pytest.fixture(scope="module")
 def grouped_base(corpus, tmp_path_factory):
-    bdir = tmp_path_factory.mktemp("adopt") / "b"
+    return _make_grouped(corpus, tmp_path_factory.mktemp("adopt") / "b")
+
+
+def _make_grouped(corpus, bdir):
     assert cli.main(["import", str(corpus), "--out", str(bdir)]) == 0
     M.group(bdir)
     b = M.load(bdir)
@@ -454,3 +457,19 @@ def test_the_adopt_summary_puts_every_row_in_exactly_one_bucket(grouped, tmp_pat
     assert f"{rb['outside_live_groups_only']} row(s) name only runs in no live record group" in line
     assert f"{rb['shared_runs_only']} row(s) name only runs another of your rows also names" in line
     assert "1 row(s) matched no run" in line and "rejected" not in line
+
+
+def test_rules_on_smoke_their_sheet_is_adopted_with_the_name_deductions_on(corpus, tmp_path, capsys):
+    """Item 11 of the 5a re-review: one smoke test with the name deductions ON (this module runs with them off); the
+    bundle is made inside the block."""
+    from tests_support_records import name_deductions_on
+
+    with name_deductions_on():
+        bdir = _make_grouped(corpus, tmp_path / "b")
+        theirs = _their_sheet(bdir, tmp_path / THEIRS)
+        out = tmp_path / "adopted.xlsx"
+        _adopt_json(bdir, theirs, out, capsys)
+        fl = openpyxl.load_workbook(out)["File List"]
+        r1 = _row_of(out, "run-001")
+        assert fl[f"{_col('Sample Form')}{r1}"].value == "powder"
+        assert fl[f"{_col('Potential (V)')}{r1}"].value == 0.1  # agrees with the 100mV the name states

@@ -68,8 +68,11 @@ Krish (28 Nov), the owner's direction this design implements:
   final check use it), goal 5 (the final check in `bundle upload --dry-run`, `--guesses-ok <digest>`, the
   `submit_with_guesses` decision), and the potential-scale half of goal 6. The official schema has no record-level note,
   so the final check says the portal copy will not show which values were guesses.
-- Later: goal 3 (the review page, `bundle review --html`), goal 4 (answers carry over), and the record-groups half of
-  goal 6.
+- **5b — built** as bundle format **1.23.0**, fill rule set 4 (`DEC-101`; contract §9 "What 1.23.0 added"): goal 3 (the
+  review page, `bundle review --html`), the record-groups half of goal 6 (`isaac.group.proposed_clean.v1`), clean curves
+  taken by rule (`isaac.processing.clean_curve.v1`, the owner's 28 Nov direction), red meaning what blocks (grey for an
+  optional field nothing states), condition conflicts marking a group needs_care, and the beamtime-wide wording.
+- Later: goal 4 (answers carry over).
 
 ## Non-goals
 

@@ -1161,7 +1161,8 @@ def progress(bundle_dir: Path, bundle: Mapping, check: Mapping) -> dict:
         not_measured = Q.not_a_measurement_groups(bundle, reports=reports or None)
         cannot = {gid: why for gid, why in Q.cannot_export_reasons(bundle, not_measured).items() if gid in live_ids}
     unconfirmed = [g for g in bundle.get("record_groups") or ()
-                   if (g.get("status") or "?") == "proposed" and g["group_id"] not in cannot]
+                   if (g.get("status") or "?") == "proposed" and g["group_id"] not in cannot
+                   and not B.group_builds_record(g)]  # 1.23.0 (DEC-101): a clean group the rule took is not waiting
     if unconfirmed:
         blocks.append(f"{len(unconfirmed)} record group(s) are proposed, not confirmed (a group is confirmed with "
                       "`isaac bundle decide --target <group> --decision confirm`).")

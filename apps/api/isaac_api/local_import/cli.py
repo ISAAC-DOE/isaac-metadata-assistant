@@ -891,6 +891,7 @@ def group_list_extras(bundle: Mapping) -> dict[str, dict]:
     """``{group_id: fields}`` a ``bundle list <dir> groups`` row adds: a few member FILE NAMES (the run's stem,
     the name a scientist recognises), the scan count, the reader (the runs' source type) and, when known,
     ``cannot_export_reason``. File names and counts only — no parser value, so no exposure."""
+    from . import bundle as B
     from . import grouping as G
     from . import questions as Q
 
@@ -915,6 +916,8 @@ def group_list_extras(bundle: Mapping) -> dict[str, dict]:
             row["exported_file_note"] = "the scientist's exported/processed file of a run: context, its data not merged"
         care = [sr.get("condition") for sr in g.get("split_reasons") or ()
                 if isinstance(sr, Mapping) and sr.get("code") == "conflicting_condition"]
+        # 1.23.0 (DEC-101): an open disagreement of the sources about a condition of one of its runs, too
+        care += [c["condition"] for c in B.group_condition_conflicts(bundle, g)]
         if care:
             # r8 MED 6: the group merges scans its files read at different conditions (no reading printed here)
             row["needs_care"] = {"code": "conflicting_condition", "conditions": sorted({str(c) for c in care}),
@@ -934,6 +937,15 @@ def group_list_extras(bundle: Mapping) -> dict[str, dict]:
                                     "note": G.NAME_ROLE_NOTE}
         elif basis.get("basis") == "scientist_decision":
             row["role_set_by_scientist"] = {"role": g.get("role"), "decision_id": basis.get("decision_id")}
+        if g.get("status") == "proposed":
+            # 1.23.0 (DEC-101): a clean group is TAKEN as the grouping (yellow, the scientist may still change it);
+            # a group with a problem is asked, and the row says why
+            if B.taken_rule(g) == B.GROUP_CLEAN_RULE_ID:
+                row["taken_by_rule"] = {"rule_id": B.GROUP_CLEAN_RULE_ID, "colour": B.COLOUR_YELLOW,
+                                        "note": "taken as proposed: no problem found; a confirm, split, merge or reject "
+                                                "replaces it"}
+            else:
+                row["asked_because"] = B.group_problems(bundle, g)
         reason = reasons.get(g["group_id"])
         if reason is not None:
             row["cannot_export_reason"] = reason
@@ -2608,6 +2620,28 @@ def cmd_bundle_review(args) -> int:
     if (args.apply or args.by or args.version or args.listing) and not args.accept:
         _err("--apply, --by, --listing and --version go with --accept. Nothing was recorded.")
         return EXIT_USAGE
+    if args.out and not args.html:
+        _err("--out goes with --html. Nothing was written.")
+        return EXIT_USAGE
+    if args.html:
+        if args.accept or args.field or args.limit is not None:
+            _err("--html writes the whole page; it does not take --accept, --field or --limit. Nothing was written.")
+            return EXIT_USAGE
+        from . import review_page as RP
+
+        try:
+            out = RP.write_page(bundle_dir, Path(args.out).expanduser() if args.out else None)
+        except RV.ReviewRefused as exc:
+            _err(str(exc))
+            return exc.code
+        except M.MutationRefused as exc:
+            _err(str(exc))
+            return exc.code
+        if args.json:
+            _print(out)
+        else:
+            print(out["statement"])
+        return EXIT_OK
     try:
         if args.accept:
             out = RV.accept(bundle_dir, by=args.by, orcid=args.orcid, note=args.note, fields=args.field,
@@ -3383,6 +3417,10 @@ def build_parser(prog: str = "isaac") -> argparse.ArgumentParser:
                                      "refused if the values changed since they were shown)")
     q.add_argument("--version", help="with --accept: the bundle_version the listing printed; refused if the bundle "
                                      "changed since")
+    q.add_argument("--html", action="store_true",
+                   help="write the review page: one self-contained file with every field of every record, coloured "
+                        "(default <bundle_dir>/review/index.html; open it for the scientist)")
+    q.add_argument("--out", help="with --html: where to write the page")
     q.set_defaults(func=cmd_bundle_review)
 
     q = bsub.add_parser("validate", help="validate drafts: draft, export dry-run, official, exactness, offline portal")

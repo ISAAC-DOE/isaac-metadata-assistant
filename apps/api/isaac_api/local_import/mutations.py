@@ -1301,6 +1301,19 @@ BULK_APPROVE_REVIEW = (("glitch_points_from_one_scan", "one scan's glitch on the
                        ("absev_missing_beamline_unconfirmed", "scans read without an absev column while the beamline "
                                                               "is not confirmed"))
 
+#: 1.23.0 (slice 5b): the words for a result whose spot rule asked ONE spot as a whole (``spots.asked_as_a_whole``, the
+#: engine's ``spot_may_differ_as_a_whole`` outcome), not an even split of the spots
+SPOT_AS_A_WHOLE_WORDS = "one spot may differ from the others as a whole; nothing was dropped — please look at it"
+
+
+def spots_judged_as_a_whole(obj: Mapping) -> bool:
+    """Whether the result's spot rule asked one spot as a whole (the other spots agree), rather than finding the spots
+    split evenly with no majority."""
+    spots = obj.get("spots") if isinstance(obj, Mapping) else None
+    return isinstance(spots, Mapping) and (bool(spots.get("asked_as_a_whole"))
+                                           or spots.get("outcome") == "spot_may_differ_as_a_whole")
+
+
 #: the statement that says a BULK_APPROVE_REVIEW key's sentence, when it is not the key itself
 _BULK_SENTENCE_KEY = {"scan_selection_proposed": "scan_selection"}
 #: ``processing.run.SCAN_SELECTION_KEY`` and the proposals it names (not imported: processing is an optional extra)
@@ -1349,6 +1362,10 @@ def bulk_approve_problem(obj: Mapping) -> str | None:
     flags = set(obj.get("review_flags") or ()) | set(qc.get("reasons") or ())
     for key, what in BULK_APPROVE_REVIEW:
         if key in said or key in flags or (key == "outlier_scans" and "outlier_scans_flagged" in flags):
+            if key == "spots_disagree" and spots_judged_as_a_whole(obj):
+                # 1.23.0 (slice 5b): ONE spot may differ from the others as a whole (the engine asked it, the other
+                # spots agree): "no majority, every spot kept" would be false here
+                what = SPOT_AS_A_WHOLE_WORDS
             sentence = said.get(_BULK_SENTENCE_KEY.get(key, key))
             sentence = sentence if isinstance(sentence, str) else ""
             return f"{B.processing_id(obj)} carries {what}" + (f": {sentence}" if sentence else ".")

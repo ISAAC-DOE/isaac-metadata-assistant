@@ -85,6 +85,7 @@ Decisions by target:
 | Purpose | Command |
 |---|---|
 | Compose drafts | `<isaac> bundle build-records <bundle> [--full]` |
+| The review page (after `build-records`) | `<isaac> bundle review <bundle> --html [--out <path>]` (one self-contained file, default `<bundle>/review/index.html`; open it for the scientist) |
 | The end review (Step 10) | `<isaac> bundle review <bundle> [--field <path> ...] [--limit N] [--json]` (reads only) · `<isaac> bundle review <bundle> [--field <path> ...] --accept --by "<name>" --listing <digest> [--orcid <id>] [--note "<their words>"] [--version <bundle_version>] [--apply]` (preview unless `--apply`) |
 | Every check, per draft | `<isaac> bundle validate <bundle> [--full]` |
 | Write the passing records | `<isaac> bundle export <bundle> --out <records> [--full] [--allow-indistinguishable --by "<name>"]` |

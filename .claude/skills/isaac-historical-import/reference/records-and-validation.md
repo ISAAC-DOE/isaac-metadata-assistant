@@ -11,7 +11,17 @@ Read this at Step 8. The section "Reading summary.md" is for Step 2.
 
 ## Build and validate
 
-`<isaac> bundle build-records <bundle>` writes one draft per confirmed group and lists every required value nobody supplied.
+`<isaac> bundle build-records <bundle>` writes one draft per confirmed group, and per group taken as proposed by rule
+(`taken_by_rule`, yellow), and lists every required value nobody supplied.
+
+**Then the review page.** `<isaac> bundle review <bundle> --html` writes ONE file (default `<bundle>/review/index.html`;
+`--out <path>` elsewhere) and prints where: open it for the scientist (`open <path>` on macOS). It works opened from
+disk, sends nothing, and prints. It shows the counts per colour, what needs them first (each red item and question with
+its one-line ask), the guesses to glance at, then every record (sample, conditions, how many measurements) with every
+field: a colour marker with its words ("From your files", "Your answer", "My guess", "Worked out", "Needs you", "Not
+stated — optional"), the value, and where it came from; and the processed curve's plot with the scans kept and left out.
+Red is only what the record needs and nobody knows; grey is optional and not stated, nothing needed. Changes are made by
+telling you in the chat: record the answer, build the records again, and write the page again.
 `<isaac> bundle validate <bundle>` runs every check on each draft: the draft checks, an export dry run, the official
 schema, and the offline portal check.
 
@@ -105,6 +115,10 @@ Read this at Step 10. The owner's direction: the scientist reviews the final rec
   convention reaches) or `read` (green). `values_by_kind` counts them.
 - `scan_decisions[]`: per record, the scans the processing rule kept and dropped, each drop with its reasons, and the
   curve's plot file. Read from the stored results; open a plot with Read if they ask.
+- `groupings[]` and `curves[]`: the groups taken as proposed and the curves taken into their records by rule ("Grouping
+  I chose", "Curves I processed", both yellow). **The same yes covers them:** `--accept --apply` also confirms each
+  grouping and approves each curve listed with QC status valid (their word: say so when you ask), bound by the same
+  digest. A curve with a warning is never listed: it is asked on its own (Step 6.7).
 - `reviewed_earlier`, `reviewed_changed_since`: values reviewed before, and reviewed values whose value, rule or
   evidence changed since: `listed_again` (filled again, in the listing), `filled_outside_records` (filled again, in no
   built record yet) and `now_asked` (no rule fills them any more: they are back among the questions). An old review
@@ -187,7 +201,7 @@ for exportable drafts only.
 
 **The final check comes first.** When any record carries a yellow value (a guess, or a value a rule worked out from
 others, such as the group from the folder's PI or the organization from the facility, that the scientist has not
-confirmed), the dry run lists them, by field and value, with how many records carry each and the quote or rule it rests
+confirmed; a grouping or a curve taken by rule counts too), the dry run lists them, by field and value, with how many records carry each and the quote or rule it rests
 on, and sends nothing (exit 1, `sent: false`). Ask ONE plain question, its `question`: "These N values are my guesses
 from your files or worked out by a rule (G guesses, D worked out by a rule). Send them as they are, or check them
 first?" A record with no readable evidence file is listed too ("I cannot tell"): what it holds cannot be told.

@@ -51,6 +51,33 @@ def without_name_deductions():
         yield
 
 
+#: the three deduction hooks as this build defines them, read when this helper module is first imported (before any
+#: module's ``without_name_deductions`` fixture replaces them)
+_NAME_DEDUCTION_HOOKS = ("setpoint_from_name_applies", "control_mode_fill_for", "open_circuit_mode_applies")
+
+
+def _original_hooks() -> dict:
+    from isaac_api.local_import import bundle as B
+
+    return {name: getattr(B, name) for name in _NAME_DEDUCTION_HOOKS}
+
+
+_ORIGINAL_HOOKS = _original_hooks()
+
+
+@contextlib.contextmanager
+def name_deductions_on():
+    """1.23.0 (item 11 of the 5a re-review): the two name deductions switched back ON inside a module whose autouse
+    fixture switched them off, for ONE rules-on smoke test. Everything the test reads or writes must be made inside
+    the block: a bundle saved with the rules off would be re-derived differently here."""
+    from isaac_api.local_import import bundle as B
+
+    with pytest.MonkeyPatch.context() as mp:
+        for name, fn in _ORIGINAL_HOOKS.items():
+            mp.setattr(B, name, fn)
+        yield
+
+
 @pytest.fixture(scope="module")
 def name_deductions_off():
     """:func:`without_name_deductions` for a whole module (``pytestmark = pytest.mark.usefixtures(...)`` or an autouse

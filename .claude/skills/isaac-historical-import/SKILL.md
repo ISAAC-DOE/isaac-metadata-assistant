@@ -40,8 +40,8 @@ ISAAC's own code reads the files on this computer. You read only what code canno
 6. **Never pick a side in a conflict.** Show each reading with its source and ask.
 7. **A record is one result:** one sample, one measurement type, one set of conditions. Repeats and spots at one
    condition are scans of ONE record. A different condition is a different record. When unsure, split and ask.
-   What belongs in a record: the pinned clone's `data/record_contract.json` under
-   `~/.cache/isaac/portal-validator/<sha>/src/` and the wiki page "What an ISAAC record is". Quote it.
+   What belongs in a record: `vendor/isaac-portal-validator/a1cb1c8/data/record_contract.json` in the ISAAC folder
+   and the wiki page "What an ISAAC record is". Quote it.
 8. **Who produced the data:** the group may be filled from the folder when a second source agrees (the code checks). Otherwise ask once, with the folder's name as the suggestion.
 9. **End with the review.** Before the final summary the scientist reviews the values filled in the built records, guesses first, and answers the final check (Step 10).
 10. **Never open by hand:** `bundle.json`, `runs.json`, `reading.full.json`, the groups file, `processing_results.json`. Use `isaac bundle list/show` pages and `summary.md`. Never paste a large file.
@@ -68,7 +68,7 @@ What its lines mean:
   No, or refused (exit 3): continue, and say the version in use. Update check `[skipped]` → fine; say its reason.
 - command `[missing]` → the one fix is `scripts/setup_isaac_local.sh` (then `--install-skill` if there was no `checkout-path.txt`). Stop.
 - processing or portal check `[missing]` → say what it costs and continue: "curves and quality checks need
-  `scripts/setup_isaac_local.sh --with-processing`"; "no record can become *exportable* without `scripts/install_portal_validator.sh`".
+  `scripts/setup_isaac_local.sh --with-processing`"; "no record can become *exportable* without `scripts/setup_isaac_local.sh`".
 
 ## Step 1 · Permission and their name, BEFORE reading anything
 
@@ -140,12 +140,10 @@ Read `reference/grouping-and-processing.md` (every command of Steps 5 and 6 is t
    when grouping asks it. Ask it before any group is confirmed: a regroup keeps decided groups. Record the answer, say what it
    would join (`regroup_preview.statement`), then `<isaac> bundle group <bundle> --regroup`. No counter question: no regroup.
 3. **Load the findings file again** (`annotate --from-readings`, preview then `--apply`), now and after every later regroup.
-4. **Triage; do not walk every group.** Page the groups and the merge candidates.
-   - Needs a look: a row with `needs_care`, `role_proposed`, `exported_file` or `cannot_export_reason`; a group of several runs with a care flag;
-     a group with an open disagreement about a condition that defines it (filter, potential, history); every merge candidate. All others are "as proposed".
-5. **One message:** "N groups. M are as proposed (short table: sample, what tells them apart, how many). K need a look. Confirm the M together?"
-   - On yes: one `--targets-file` confirm. Never include a group that needs a look. Offer to list any group in full.
-6. **Then the K**, a few per message, each with why it needs a look. Confirm, split, merge, or leave out (`reject`: never exported).
+4. **A group with no problem is taken as proposed, by rule** (`taken_by_rule`, yellow): it becomes a record without a
+   confirmation and stays the scientist's to change. Page the groups; ask only those with `asked_because`, `needs_care`
+   (a condition the files read two ways), `role_proposed`, `exported_file` or `cannot_export_reason`, and every merge candidate.
+5. **One message:** "N groups. M I took as proposed (short table: sample, what tells them apart, how many); tell me if one is wrong. K need a look." Then the K, a few per message, each with why: confirm, split, merge, or leave out (`reject`: never exported).
    - A group with a `cannot_export_reason` can never be a record: say why; offer `reject` or leaving it unconfirmed.
    - A merge needs a yes to "same sample AND same conditions? the names differ in: …". `pristine`/`cycled` are conditions. Spots of one sample at one condition merge; potential steps never merge.
 
@@ -161,13 +159,13 @@ Keep `reference/grouping-and-processing.md` open ("Processing"). Athena is never
    then `process --source <folder> --group <id>` and show the new result. The review (Step 10) lists these decisions again.
 4. **The dose question, before any approval.** When results carry `dose_reading_question`: show two or three of them with their plots and ask ONCE for the beamtime: beam damage, the first scan still settling, or neither.
    Record `decide --target experiment --decision set_dose_reading --value <their pick> --by "<name>"`, then re-process.
-5. **Triage; do not walk every curve.** Page `<isaac> bundle list <bundle> processing-results --state needs_review --limit 200`.
-   - Passed: verdict `pass` and no flag that needs a look. Needs a look: `warn`, `fail`, a flag a bulk approval refuses, or a
-     legacy result (`engine_fallback` on the row: read `reference/legacy-processing.md`; with `glitch_check_few_scans`, say its sentence).
+5. **A curve with no warning goes into its record by rule** (`taken_by_rule`, yellow: processed by the skill's documented
+   protocol, not yet approved; no QC status until the review's yes). Page `<isaac> bundle list <bundle> processing-results --state needs_review --limit 200`; needs a look:
+   `warn`, `fail`, a flag a bulk approval refuses, or a legacy result (`engine_fallback`: `reference/legacy-processing.md`;
+   with `glitch_check_few_scans`, say its sentence).
    - Not for approval: `not_applicable` (not a fail: "no ISAAC processing protocol covers this data yet"), no curve, or a `fail` for `no_edge`, `edge_step_implausible` or `post_edge_not_at_1`. Offer reject or `needs_changes`.
-6. **One message for the passed curves.** Say how many. Give a table: sample and condition, scans kept and dropped (with why), edge position, edge step. Open two or three plots with Read as examples. Say "name any other and I'll open it".
-   - Ask: approve them together, and with which QC status (`--qc-status valid|compromised|failed|pending`)?
-   - Map their words to one status, say it back, record on yes. Never derive it from the verdict. Then one `--targets-file` approve.
+6. **The curves taken, in one message:** how many, a short table (sample and condition, scans kept and dropped with why, edge
+   position), two or three plots opened with Read. Approve only if they ask (`--qc-status`: their word said back, never the verdict).
 7. **Then each curve that needs a look, with its plot.** Say the reason in the result's own sentence, the energy reference, and each dropped scan with why. Ask approve / reject / needs changes. A `warn` is theirs to accept.
 8. **Their quick beamtime merge** (`scientist_quick_merges`): a ROUGH reference only, never the answer key.
 9. **A calibration shift** (`approve_calibration --element --edge`; legacy results only): before asking the element and edge,
@@ -208,7 +206,9 @@ the answer) and an `answer_command` template; the page has `minimum_for_one_grou
 
 ## Step 8 · Build and validate
 
-`<isaac> bundle build-records <bundle>`, then `<isaac> bundle validate <bundle>`. Read `reference/records-and-validation.md`.
+`<isaac> bundle build-records <bundle>`, then `<isaac> bundle review <bundle> --html` and open the page it names for them
+(`open <path>` on macOS): every field of every record, green certain, yellow my guess or worked out, red needs you, grey
+optional and not stated. Then `<isaac> bundle validate <bundle>`. Read `reference/records-and-validation.md`.
 
 - `nothing_validated`: no group is confirmed yet: back to Step 5. Explain the verdicts from `by_reason`, `missing_required_by_field` and `not_exportable_first`, in plain words, with
   the exact fix. Then go back to the step that fixes it (a `processing_fix` means the curve needs approval: Step 6).
@@ -231,15 +231,15 @@ Read `reference/records-and-validation.md` ("The end review"). After `build-reco
 
 1. `<isaac> bundle review <bundle> --json`: every value a rule filled in the built records, by field, with how many
    values and records, why (the rule in plain words) and a witness; the convention answer and how many measurements
-   it reached; and the scans kept and dropped, with why. Show ALL of it in ONE message, by field, no ids. **Guesses
-   first** (`kind: guess`), each with its quote: your best reading, not what the files state.
-2. Ask: "Does all of this look right, or what should change?" On their yes: run its `next` command (`--accept --by
-   "<name>" --listing <digest>`, a preview), then the same with `--apply`; it is refused if the values changed since you
+   it reached; the groupings and curves taken by rule (`groupings`, `curves`); the scans kept and dropped, with why. Show
+   ALL of it in ONE message, by field, no ids, the page beside it. **Guesses first**, each with its quote.
+2. Ask: "Does all of this look right, or what should change? Your yes also approves these curves (QC status valid) and
+   these groupings." On their yes: run its `next` command (`--accept --by "<name>" --listing <digest>`, a preview), then the same with `--apply`; it is refused if the values changed since you
    showed them. Yes to some fields only: `bundle review --field <each>` (repeatable) and accept that listing. A value to change: `decide` it. A scan to
    keep or drop instead: Step 6.3 (`set_scan_decision`, re-process, approve the new curve on their yes).
-3. Then `build-records` (and `bundle review` again for what is left), `validate` and `export`, so the records carry it.
-4. **The final check.** `<isaac> bundle upload <records> --dry-run --bundle <bundle>`. It lists the guesses and deductions
-   (exit 1, nothing sent). Ask its `question`, in one line ("These N values are my guesses from your files or worked out by
+3. Then `build-records` (and `bundle review` again, `--html` too), `validate` and `export`, so the records carry it.
+4. **The final check.** `<isaac> bundle upload <records> --dry-run --bundle <bundle>`. It lists the guesses, deductions,
+   and any grouping still taken by rule (exit 1, nothing sent). Ask its `question`, in one line ("These N values are my guesses from your files or worked out by
    a rule (G guesses, D worked out by a rule). Send them as they are, or check them first?"). Send: the same with
    `--guesses-ok <digest> --by "<name>"`; check: item 1. "Older than your answers": build-records and export again first.
    Say it only records their yes: **this build sends nothing**; they upload the records folder through the ISAAC portal, which never runs this check.
