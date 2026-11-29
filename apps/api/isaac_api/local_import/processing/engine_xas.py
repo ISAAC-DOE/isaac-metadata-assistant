@@ -418,6 +418,13 @@ def read_group(g: Mapping, ctx) -> dict:
     v1_recs: list[dict] = []
     for k, (entry, table, sa, code) in enumerate(attempts):
         code = code or C.unusable_reason(sa)
+        motor = motor_scan_reason(table, choice, sa, code)
+        if motor is not None:
+            # slice 5d (finding 14): a motor / alignment scan stored inside a run file is not an energy scan, whatever
+            # its point count: said as such (never "too_few_points") and not counted toward most_scans_dropped
+            entry["skip_reason"] = R.NOT_ENERGY_SCAN
+            entry[R.NOT_ENERGY_SCAN] = motor
+            continue
         if code:
             entry["skip_reason"] = code
             continue
@@ -435,6 +442,8 @@ def read_group(g: Mapping, ctx) -> dict:
         axis = R.energy_axis_problem(rec["E"], params)
         if not R._is_energy_scan(rec["template"], choice.energy) or axis:
             entry["skip_reason"] = axis[0] if axis else "not_an_energy_scan"
+            if entry["skip_reason"] == R.NOT_ENERGY_SCAN:
+                entry[R.NOT_ENERGY_SCAN] = axis[1] if axis else motor_scan_reason(table, choice, sa, None)
             continue
         v1_recs.append(rec)
     if standard_in_transmission:
@@ -448,6 +457,48 @@ def read_group(g: Mapping, ctx) -> dict:
         out["scope"] = "no usable energy scan (v0 says why)"
         return out
     return out
+
+
+#: MOTOR / ALIGNMENT SCANS INSIDE A RUN FILE (slice 5d, finding 14; a fresh session on a real beamtime, 28 Nov 2026: a
+#: run file's sample-motor alignment scans were dropped as "not usable: too_few_points" and set most_scans_dropped).
+#: The rule, conservative: a scan is a motor / alignment scan only when (1) its own SPEC ``#S`` line names a scan that
+#: is not an energy scan (``run._is_energy_scan``: ``ascan Sz``, ``dscan samx``, ``a2scan``, ``loopscan``, an ``ascan
+#: mono`` beside an ``absev`` energy column), or (2) it has no such line, read at least ``core.MIN_SCAN_POINTS`` points,
+#: and its energy column holds fewer than ``core.MIN_SCAN_POINTS`` distinct values (another motor stepped at a fixed
+#: energy; v0 says the same in ``run._too_few_points_statement``). Only a scan whose reason would otherwise be one of
+#: :data:`MOTOR_SCAN_REPLACES` (or none) is re-said; an unreadable file or an exclusion keeps its own reason.
+#: the skip reason of such a scan (``run.NOT_ENERGY_SCAN``, the same string)
+NOT_ENERGY_SCAN = "not_an_energy_scan"
+MOTOR_SCAN_REPLACES = (None, "too_few_points", "scan_lacks_chosen_columns", "signal_not_finite", "signal_all_zero")
+
+
+def motor_scan_reason(table, choice, sa, code) -> str | None:
+    """The plain sentence saying this scan is a motor / alignment scan (the rule above), or ``None``."""
+    from . import run as R
+
+    if code not in MOTOR_SCAN_REPLACES:
+        return None
+    template = R._scan_template(getattr(table, "header_lines", ()) or ())
+    if template is not None:
+        if R._is_energy_scan(template, getattr(choice, "energy", None)):
+            return None
+        return (f"not an energy scan (a motor/alignment scan): its #S line is `{template[0]} {template[1]}`, a scan "
+                f"of {template[1]}, not of the energy")
+    if code != "too_few_points" or sa is None:
+        return None
+    read = int((sa.get("diagnostics") or {}).get("points_read") or 0)
+    distinct = int(getattr(sa.get("energy"), "size", 0) or 0)
+    if read >= C.MIN_SCAN_POINTS and distinct < C.MIN_SCAN_POINTS:
+        return (f"not an energy scan (a motor/alignment scan): its energy column holds {distinct} distinct "
+                f"value{'' if distinct == 1 else 's'} over {read} points, so another motor was scanned")
+    return None
+
+
+def is_motor_scan_row(row: Mapping) -> bool:
+    """A decision-table row of a motor / alignment scan (:func:`motor_scan_reason`): never counted as a dropped scan
+    of the spectrum (``most_scans_dropped``)."""
+    return row.get("decided_by") == "rule" and row.get("decision") == "drop" and any(
+        str(r.get("code")) == NOT_ENERGY_SCAN for r in row.get("reasons") or ())
 
 
 #: A STANDARD'S MEASUREMENT MODE IS MEASURED (28 Nov 2026, N1 / I6). The channel choice orders transmission first for
@@ -2579,7 +2630,10 @@ def decide_scans(recs, screen_flags, stability, notes, overrides, inputs, target
             rows.append({"scan_id": sid, "file": sid, "run": None, "scan": e.get("scan"), "decision": "drop",
                          "decided_by": "rule", "rule_decision": "drop",
                          "reasons": [{"source": "params_file" if e.get("excluded_as") else "input",
-                                      "code": e["skip_reason"], "said": f"not usable: {e['skip_reason']}"}],
+                                      "code": e["skip_reason"],
+                                      # slice 5d (finding 14): a motor / alignment scan says what it is
+                                      "said": (e.get(NOT_ENERGY_SCAN) or "not an energy scan (a motor/alignment scan)")
+                                      if e["skip_reason"] == NOT_ENERGY_SCAN else f"not usable: {e['skip_reason']}"}],
                          "notes": [], "shift_eV": None, "anchor_route": None, "merged": False})
     # an override naming no scan of the group as it is now (after a regroup or a split): said, never silently lost
     stale = []
@@ -3985,7 +4039,8 @@ def _qc(res, recs, kept, table, nm, E, y, e0, absorber, bt, np):
     if route0 == "none":
         reasons_warn.append(NO_REFERENCE_FLAG)
         st[NO_REFERENCE_FLAG] = (bt.get("routes") or [{}])[0].get("statement")
-    if table["counts"]["dropped"] > table["counts"]["kept"]:
+    # slice 5d (finding 14): a motor / alignment scan in a run file is not a dropped scan of this spectrum
+    if table["counts"]["dropped"] - sum(1 for x in table["rows"] if is_motor_scan_row(x)) > table["counts"]["kept"]:
         reasons_warn.append("most_scans_dropped")
     if table["counts"].get("kept_not_merged"):
         reasons_warn.append("kept_scan_not_merged")

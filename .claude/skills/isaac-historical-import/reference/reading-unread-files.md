@@ -26,6 +26,13 @@ files in this order, and tell the scientist which you are on.
   anything cut. Read each text file it names (the path is printed as it opens); open images with Read.
   The blocks themselves are not printed (they are the text file); `--blocks` prints them inline too.
   An `--out` inside `--root`, inside the file's own folder, or inside a bundle is refused (exit 3).
+- **A Word file keeps its colours and its headers.** Highlighting, shading and font colour come through as
+  markers around the words: `«highlight:green»0.1 M KOH«/highlight»`, `«colour:#0000FF blue»Scientist A - Blue«/colour»`.
+  So a colour key and what each colour marks can be read from the text file; tell the scientist what a colour
+  means only when the document says it (a key line), never guess it. Headers and footers are their own blocks,
+  `[header 1]` at the top of the text file and `[footer 1]` at the end; cite them as `header 1` / `footer 1`.
+  Write a quote WITHOUT the markers (the check takes them out); paragraph numbers are not changed by them.
+  Footnotes, endnotes and comments are still not read (counted in `truncation.parts_not_read`).
 - **A cut sheet is not read; page it.** A sheet past the preview bound has `preview_rows_not_returned`
   and a `read_rest` with the exact command for the next page (it starts with the interpreter that ran it):
   `<python> -m isaac_api.local_import.extract <file> --root <folder> --out <dir> --sheet "<name>" --rows-offset 50 --rows-limit 50`.
@@ -45,20 +52,35 @@ A logbook holds what no parser reads: the electrolyte per sample, each potential
 reference electrode, and which scans to leave out. A skim misses them. So:
 
 - **Every line, never a skim.** Split a long logbook into sections of a few hundred lines and read each
-  in full (Read with offset/limit). For a very long one (over ~800 lines) start one parallel reader per
-  section (a subagent), each given its line range, these rules and the run list; merge their findings
-  into the ONE findings file and check it (below).
+  in full (Read with offset/limit). Judge its size by what it SAYS, not by its line count: a 2,000-line
+  table export that is mostly empty cells is short. Count the characters of its non-empty text (blank
+  lines and empty `|` cells left out); over ~60 KB, start one parallel reader per section (a subagent),
+  each given its line range, these rules and the run list; merge their findings into the ONE findings
+  file and check it (below).
 - **Link a step table to runs by its file number.** A logbook's step table often has a "File Number"
   column: that number is the run folder's leading number (`27` is run `27_...`). Link a sample section to
   runs by the sample token in the run names. Check each link from the text itself; a table with no file
   numbers links by step order only, and every such finding is `inferred`, with the order in `reasoning`.
 - **Scope a statement to what it is about.** A sentence about one sample is a `runs` finding for that
-  sample's runs. A general sentence ("In ALL experiments we used 0.1 M KOH") that a sample section
-  contradicts: write both findings (the general one for the runs it covers, the section's for its runs)
-  and tell the scientist they disagree. Never pick one.
-- **One written step, never more.** A section that says only "vs reference", in a logbook that names
-  exactly ONE reference electrode elsewhere, gives that electrode as `inferred`, with both lines in
-  `reasoning`. Two named electrodes, or none: no finding. Never infer from what labs usually do.
+  sample's runs. A sample section's own statement wins for that section's runs. A general statement ("In
+  ALL experiments we used 0.1 M KOH") covers every run that no section contradicts: write it as a `runs`
+  finding naming those runs (or `experiment` when no section says otherwise), never over a section that
+  states something else. When a section contradicts it (that section says 1 M HClO4), that is a
+  disagreement, never a silent scoping: write the general finding for the runs it covers AND the
+  section's finding for its runs, and tell the scientist the two lines disagree. Never pick one.
+- **One written step, never more.** A section that names its reference electrode ("vs Ag/AgCl") gives it
+  for THAT section's runs only. A section that says only "vs reference" gets no electrode from another
+  section, nor from the rest of the logbook: an electrode named in two later sections is not the earlier
+  runs' electrode. Write no finding for it and tell the scientist which runs say only "vs reference".
+  Never infer from what labs usually do. (An inferred reading now fills as a yellow guess, so a guess
+  made across sections would reach records.)
+- **A file a script made from the folder names is derived, not evidence.** A helper table in the folder
+  (`runs.csv`, a sample list a script wrote from the folder names) can lose what the names say: a minus
+  sign (`m800mV` written as `0.8`), a unit. Read the folder and file names themselves and cite them; never
+  cite the helper file for what the names state. When you cite a `.csv`/`.tsv` whose rows name run folders and
+  hold nothing else the names do not (every other cell can be rebuilt from the name), the loader says it MAY BE
+  derived (`derived_files` in its report): its readings are suggestions only and fill nothing. Ask the scientist
+  whether a script wrote it. A run sheet with a column of its own (`100 mV vs RHE`, `fresh electrode`) is not flagged.
 - **Curation notes are scan notes.** "Discard the first scan", "start from scan #5", "only scans 1-8
   usable", "ignore scan 8 (went to open circuit)", "the potentiostat jumped to 2.5 V": write each as a
   `scan_note` finding (below). Processing applies them when it decides which scans to keep.
@@ -91,20 +113,37 @@ Write every finding to ONE JSON file (`isaac.reading_findings`) in a working fol
    "applies_to": {"scope": "runs", "runs": ["<the run's stem, as `bundle list <bundle> runs` prints it>"]},
    "source": {"path": "<relative to the imported folder>", "locator": "line 65"},
    "quote": "<verbatim, at most 25 words, from that line>",
-   "strength": "stated | inferred",
+   "strength": "stated | inferred | contradicts_locator",
    "reasoning": "<why the quote supports the value; the one inference step, if any>"}]}
 ```
 
 - `stated`: the quote states the value word for word (the number with its unit, the list member, every word of
-  the name). `inferred`: ONE written step from what it says ("100 mV" for `0.1` V is one step). Nothing from what a
+  the name). A number is written as a JSON number (`13`, not `"13"`); one written as plain text is read as the
+  number and the report says so. `inferred`: ONE written step from what it says ("100 mV" for `0.1` V is one step). Nothing from what a
   lab "usually" does. A name in a file or folder name is evidence; say it is a name.
 - A checked `stated` finding can FILL its field green (the code decides, by its rule). A checked `inferred` one fills
   it as a GUESS, yellow: listed apart in the end review and named in the final check before upload, so the scientist
   sees it was your reading, not the file's words. So never mark a finding `stated` to make it green: an honest
   `inferred` is what keeps green meaning certain. A guess is never made of a sample's own code as its material, of the
   environment (the convention question settles it), or where two readings disagree.
+  A reading whose value is only the sample's label (`IrO2` where the file names write `01_IrO2_…`) is never offered
+  as its material; from a logbook it still counts as a reading (a formula label can be the material) and the
+  question says it is also the label.
 - The environment: write what the logbook STATES (a line that says "operando" or "in situ"). Never infer one from a
-  potential or a cell: the beamtime's convention question settles those runs.
+  potential or a cell: the beamtime's convention question settles those runs. A file's word for a list term is
+  mapped, not a disagreement: `NoElectrolyte`, "no electrolyte", "without electrolyte" or "dry" is `ex_situ` ("as is"
+  and "as received" are not: they say the sample's history, not where it was measured).
+  Write the term (`ex_situ`), strength `inferred` (one written step), with the file's word in `reasoning`; a
+  finding that writes the file's word instead is refused and its reason names the term. In the spot check,
+  `reveal` compares such a word as its term (`compared_as: vocabulary term`): say "agrees (vocabulary mapping)".
+- **A parser value its own line does not support.** When `bundle show` cites a line for a parser value (a cell
+  type read from an unrelated note line, say) and that line does not state it, write a finding with strength
+  `contradicts_locator`: the parser's file in `source.path`, its line in `source.locator` (`line 13`), the
+  line's words as the `quote`, the parser's value as `value` (optional; leave the key out if unsure) and why in
+  `reasoning`. It names no
+  value of its own, so it fills nothing; the value read there is no longer filled from that line and is asked,
+  with your note beside its question (`locator_contradicted`). It reaches only parser values read at that
+  file and line on the runs it names. Tell the scientist which and why.
 - **The quote is checked when the file is loaded.** Copy at least 3 words (or 12 characters), or a
   whole short line ("Ar sat") cited by its own `line N`, exactly from the file (spacing, quote marks and dashes may differ; letters and case may not). Cite the file
   itself, by its path inside the imported folder, never the extractor's output in `<bundle>-notes/`.
@@ -133,7 +172,10 @@ Write every finding to ONE JSON file (`isaac.reading_findings`) in a working fol
   `system.facility.endstation`, the site `system.facility.site`, the facility's organization
   `system.facility.organization`; who produced the data is `attribution.produced_by.group` and
   `attribution.produced_by.organization`. A short path (`facility.beamline`) is skipped, and the skip
-  names the path it most likely meant (`did_you_mean`): fix the file and load it again.
+  names the path it most likely meant (`did_you_mean`, only a path of the same block, never another
+  concept): fix the file and load it again. **Before you write the file**, list the paths this bundle
+  can take: `<isaac> bundle fields <bundle>` (paths, plain names and how many runs each reaches; no
+  values, so it is safe before the spot check). A field it does not list has no target here.
 - Vocabulary fields take one allowed value (see `bundle questions` → `allowed_values`).
 - For `context.electrochemistry.electrolyte` give the whole statement ("0.1 M KOH"); it is
   offered on both the name and the concentration for the scientist to split.
@@ -199,6 +241,11 @@ reaches and every finding it could NOT place (no such field in this bundle): fix
 scientist.
 A checked, stated reading whose quote states the value fills its field (rule `isaac.fill.reading_stated.v1`, green);
 a checked inferred one fills it as a guess (rule `isaac.fill.reading_inferred.v1`, yellow); both go to the end review.
+The fill happens when the file is loaded, not at build time: the `--apply` report's `after_loading` says, per
+field, how many values are now filled from a reading, guessed, or still asked (and why: no reading ever fills the
+potential scale, the control mode or a time; they are asked with the reading as their suggestion). Say it to the
+scientist in those words ("pH filled from your logbook reading; the scale is asked, with your logbook's RHE as
+the suggestion").
 Every other reading is a suggestion with its citation, shown beside its question, and the scientist's answer is what
 counts. Loading the same file again adds nothing. Never present a reading as confirmed.
 

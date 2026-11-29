@@ -591,6 +591,9 @@ def review(bundle_dir: Path, *, fields: Sequence[str] | str | None = None, limit
     if not _drafts_built(bundle_dir):
         raise ReviewRefused(_not_built(bundle, d), code=1)
     out = _listing(bundle_dir, bundle, fields=wanted)
+    if not out["records"]:
+        # slice 5d (finding 16): build-records ran and built no record: refused, exit 1, saying plainly why
+        raise ReviewRefused(_not_built(bundle, d, built=True), code=1)
     shown = out["fields"] if limit is None else out["fields"][:limit]
     shown_ids = {t for f in shown for v in f["values"] for t in v["target_ids"]}
     exposed = [(t["target"]["kind"], t["target"]["id"]) for t in out["items"] if t["target"]["id"] in shown_ids]
@@ -619,12 +622,30 @@ def review(bundle_dir: Path, *, fields: Sequence[str] | str | None = None, limit
     }
 
 
-def _not_built(bundle: Mapping, d: str) -> str:
-    """Why there is nothing to review before any record is built (review 19), and the step that builds one."""
+def _not_built(bundle: Mapping, d: str, *, built: bool = False) -> str:
+    """Why there is nothing to review: before any record is built (review 19), or (slice 5d, finding 16) after a
+    ``build-records`` that built none (``built``): the groups and curves still waiting, and the step that builds one."""
     q = shlex.quote(d)
     if not any(B.group_builds_record(g) for g in bundle.get("record_groups") or ()):
-        return _next({"records": 0, "groups_live": _live_groups(bundle)}, d, None)
+        said = _next({"records": 0, "groups_live": _live_groups(bundle)}, d, None)
+        if not built:
+            return said
+        waiting = _curves_waiting(bundle)
+        return ("Nothing to review: `build-records` ran and built no record. " + said
+                + (f" {waiting} processed curve(s) also wait for a look (`isaac bundle list {q} processing-results "
+                   "--state needs_review`)." if waiting else ""))
+    if built:
+        return (f"Nothing to review: no record is built from the groups as they are now. Run `isaac bundle "
+                f"build-records {q}` again, then review.")
     return f"No record is built yet, so there is nothing to review. Run `isaac bundle build-records {q}` first."
+
+
+def _curves_waiting(bundle: Mapping) -> int:
+    """How many live groups' latest undecided curves wait for a look (a warning: not taken by rule)."""
+    live = {g["group_id"] for g in bundle.get("record_groups") or () if g.get("status") in B.LIVE_GROUP_STATUSES}
+    return sum(1 for r in bundle.get("processing_results") or ()
+               if r.get("group_id") in live and r.get("state") in B.PROCESSING_UNDECIDED_STATES
+               and not B.processing_not_applicable(r) and not B.taken_rule(r))
 
 
 def _field_args(fields: Sequence[str] | None) -> str:
@@ -684,7 +705,7 @@ def accept(bundle_dir: Path, *, by: str, orcid: str | None = None, note: str | N
             raise ReviewRefused(_not_built(bundle, d) + " Nothing was recorded.", code=1)
         out = _listing(bundle_dir, bundle, fields=wanted)
         if not out["records"]:
-            raise ReviewRefused(_next(out, d, wanted) + " Nothing was recorded.", code=1)
+            raise ReviewRefused(_not_built(bundle, d, built=True) + " Nothing was recorded.", code=1)
         if out["records_stale"]:
             raise ReviewRefused(f"The records changed since they were built ({len(out['records_stale'])} record(s)), so "
                                 f"the review would not be of what the scientist saw: run `isaac bundle build-records {d}` "

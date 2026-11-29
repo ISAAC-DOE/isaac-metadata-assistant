@@ -87,7 +87,8 @@ def _from_card(card: Mapping, q: Mapping, answer: Mapping | None = None, detail:
 
 #: What a proposed label's ONE yes cannot tell, said where the label is asked (copy of the question's own caution).
 _LABEL_CAUTION = {
-    "history": "It only splits the file-name number into words; it does not say whether the number is millivolts or cycles.",
+    "history": ("It splits the file-name token into words and names a unit only where the token itself writes one; "
+                "for a bare number it does not say whether it is millivolts or cycles."),
     "sample_id": "A sample ID names one physical object and must be the same on every record of it.",
 }
 _MAX_PROPOSED = 12

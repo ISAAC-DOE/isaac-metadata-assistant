@@ -44,7 +44,11 @@ It asks which positions of the file name hold a running counter, not sample iden
   command the reply prints.
 - "I don't know": `<isaac> bundle decide <bundle> --target experiment --decision defer --by "<name>"`. Grouping stays as it is.
 - Never guess a position.
-- **No counter question in the list:** skip this step. Ask nothing and do not regroup.
+- Two names that differ only in the asked tokens TOGETHER (never one alone) are shown as "Together, these tokens are
+  the only difference between …": show that pair.
+- **No counter question in the list, or one marked `informational` (`nothing_to_regroup`: no two names differ only
+  in its tokens, so no answer can join or free a group):** skip this step. Ask nothing and do not regroup.
+  `bundle status` "Next:" names the counter question first only while an answer could still act on it.
 
 ### Triage: the plain groups are taken as proposed, the rest get a look
 
@@ -183,6 +187,7 @@ A scan is dropped only for one of these reasons. Say the reason in these words:
 | `anchor`, `no_energy_reference`, `reference_fit_failed` | it could not be aligned (say the row's own words) |
 | `shape` | its shape differs from the other scans, beyond their noise |
 | `spot_differs_as_a_whole` | one scan at that spot was off-shape and the spot's other scans (two or more) differ the same way: the whole spot is left out |
+| `not_an_energy_scan` | "not an energy scan (a motor/alignment scan)": a sample-motor or alignment scan stored in the run file (its `#S` line scans a motor, or its energy column holds one value). Not part of the spectrum: never counted toward `most_scans_dropped`; say how many, once, never as a dropped scan |
 
 A note `spot_may_differ_as_a_whole` (flag `spots_disagree`) is a question, not a drop: the spot may differ, but one kept
 scan, or a spot that is also the first scans of the run, is too little to decide. Show the spots and ask.
@@ -318,7 +323,8 @@ Ask: approve (with a QC status), reject, or needs changes.
   (`needs_changes` the same way).
 - One approved result per group. Approving a second is refused: withdraw the first (`reject` or `defer` on it), then approve the other.
 
-**Their quick beamtime merge** (block `scientist_quick_merges`, row `quick_merge_agreement`): a ROUGH reference only.
+**Their quick beamtime merge** (block `scientist_quick_merges`, line `quick_merge_agreement`, in the normal
+`show processing-result` view, the `list processing-results` row and the review page's curve section): a ROUGH reference only.
 The scientists said those merges may not be rigorous. Say its verdict ("your quick merge at the beamline differs
 from ISAAC's by …"). Never call it the answer key, never say ISAAC's curve is wrong because it differs, never offer to approve it.
 

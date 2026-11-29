@@ -1756,6 +1756,9 @@ def _processing_result_view(bundle: Mapping, r: Mapping, *, full: bool = False) 
         "channel": {k: channel.get(k) for k in ("mode", "signal_name", "energy", "i0") if channel.get(k) is not None} or None,
         "inputs": {"listed": len(inputs), "used": sum(1 for i in inputs if i.get("used")), "skipped": skipped},
         "scans": _scans_line(r),
+        # slice 5d (finding 15): the agreement with the scientists' quick beamtime merges (a ROUGH reference) in one
+        # line in the normal view, as `list processing-results` gives it (the blocks are `scientist_quick_merges`)
+        **({"quick_merge_agreement": qm} if (qm := quick_merge_agreement(r)) else {}),
         **({"scans_note": note} if note else {}),
         **({"calibration": calibration} if calibration else {}),
         "steps": [{"step": s.get("step"), "flags": list(s.get("flags") or ()), "outcome": s.get("outcome"),
@@ -2588,6 +2591,20 @@ def cmd_bundle_crosscheck_plan(args) -> int:
     return _mutation(run)
 
 
+def cmd_bundle_fields(args) -> int:
+    """``isaac bundle fields <dir>`` (slice 5d, finding 9): the field paths a findings file may name in this bundle,
+    with their plain names and how many runs each reaches. Reads only; prints no value."""
+    from . import mutations as M
+    from . import suggestions as S
+
+    def run():
+        with M.locked(Path(args.bundle_dir)):
+            bundle = M.load(Path(args.bundle_dir))
+        return S.loadable_fields(bundle)
+
+    return _mutation(run)
+
+
 def cmd_bundle_excerpt(args) -> int:
     from . import mutations as M
 
@@ -3277,6 +3294,10 @@ def build_parser(prog: str = "isaac") -> argparse.ArgumentParser:
     q.add_argument("--blind", action="store_true")
     q.add_argument("--rationale")
     q.set_defaults(func=cmd_bundle_annotate)
+
+    q = bsub.add_parser("fields", help="the field paths a findings file may name in this bundle, with plain names (reads only, no values)")
+    q.add_argument("bundle_dir")
+    q.set_defaults(func=cmd_bundle_fields)
 
     q = bsub.add_parser("check-readings", help="check every quote of a findings file against the file it cites (reads only)")
     q.add_argument("bundle_dir")

@@ -124,7 +124,7 @@ def _result(b: dict, rid: str) -> dict:
 
 
 def test_the_format_is_1_23_0_with_two_taking_rules_and_the_fill_rule_set_unchanged():
-    assert B.FORMAT_VERSION == "1.24.0" == B._VERSION_ORDER[-1] and B.FILL_RULE_SET == 5  # 1.24.0 (DEC-102)
+    assert B.FORMAT_VERSION == "1.25.0" == B._VERSION_ORDER[-1] and B.FILL_RULE_SET == 6  # 1.24.0 (DEC-102)
     assert "1.23.0" in B.CHANGES_ADDED_IN and "DEC-101" in B.CHANGES_ADDED_IN["1.23.0"]
     assert set(B.TAKEN_RULES) == {B.GROUP_CLEAN_RULE_ID, B.CURVE_CLEAN_RULE_ID}
     assert set(B.TAKEN_RULES.values()) == {B.COLOUR_YELLOW}  # a choice the skill made: never green

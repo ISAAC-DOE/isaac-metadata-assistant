@@ -40,9 +40,19 @@ code error can be caught instead of echoed. It is a spot check, never a verifica
    reading that names a zone or offset. An EPOCH target (a SPEC `#E` line, a `*_utc` field) holds a UTC
    value: write the UTC instant (`2021-11-15T10:17:30Z`) or the local time with its zone
    (`2021-11-15T02:17:30-08:00`); a time with no zone is "not comparable" (`comparison_note` says so), never a
-   difference. Agreement, difference or not
+   difference. Any other reading that is a date and time is compared with what the file writes there as a time
+   too, never as text (`2025-04-11T19:42:05` IS `Fri Apr 11 19:42:05 2025`; `compared_as: local clock time`), and a
+   zoned reading beside a time with no zone is "not comparable". The file's own word for a list term (`NoElectrolyte`
+   or "dry" for `ex_situ`) is compared as that term (`compared_as: vocabulary term`): say "agrees (vocabulary mapping)", never
+   "contradicts". Agreement, difference or not
    comparable — say which, in plain words. A difference is a question for the scientist, never
    something you settle.
+7. **A spot-check reading is a check, never a suggestion.** A blind reading (`annotate --target --blind`) is held
+   against the parser by `reveal` and is left out of every question's suggestions, so the scientist never sees it as
+   an "AI suggestion". One that differs from the files' value stops the fill and is shown apart, in the question's
+   hints and text ("a spot-check reading read X here"), so the difference reaches the scientist. Write what the excerpt shows: for a file-name token that is the sample's label, that label
+   (`ZZ1`). A sample's own label is never offered as its material, by any reading. The material, if a file states
+   it, goes in the findings file (Step 4).
 
 ## Honesty rules
 

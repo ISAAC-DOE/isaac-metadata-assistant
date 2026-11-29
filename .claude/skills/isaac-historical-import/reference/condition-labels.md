@@ -22,7 +22,10 @@ Rules:
   One electrode's own id: add `--only group:<id>`.
 - **Filter.** Never invent a material such as "Al". If they type a value the files contradict, it is recorded and the
   reply names the contradiction: say it.
-- **History.** Never say what the number means (mV or cycles). Ask, and record their sentence.
+- **History.** A unit is named only when the file-name token itself writes it (`after1500mVCycling` → "after cycling
+  up to 1500 mV"). A bare number (`after1500Cycling`) keeps the token's words ("after 1500 cycling"): never say
+  yourself whether it is mV or cycles. When the question's reason shows another file name or a logbook line that
+  writes the number with a unit, show that line and ask which. Record their sentence.
 - **Follows.** Read every pair back. A chain ISAAC could not order is listed with its reason (`not_proposed`); two
   stages that share a run number are held, because the files do not say which came first. The link is written only
   when both records carry the same sample id.

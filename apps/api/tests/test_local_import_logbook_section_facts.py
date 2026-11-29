@@ -12,8 +12,9 @@ Each is a GENERAL rule, tested here on SYNTHETIC files only (every name is ZZ*/Y
    runs whose file names carry that sample's number (and its name, when the heading gives one), and its statement
    overrides a beamtime-wide line written before any section.
 4. The number in a cycling token (``after1200Cycling``) is worded as the cycling's upper potential limit in mV where the
-   files say so (the token itself, another file name of the beamtime, or the logbook), never as a cycle count; where
-   the logbook says cycles it is worded as cycles, and where nothing says which, the wording stays neutral.
+   token itself writes the unit; where another file name of the beamtime or the logbook writes the number with mV or as
+   cycles, the wording stays the token's own and the question shows that line (slice 5d, finding 12; before, C6
+   put the unit into the words); where nothing says which, the wording stays neutral.
 """
 
 from __future__ import annotations
@@ -460,18 +461,24 @@ def test_a_token_that_writes_mV_is_worded_as_a_potential_limit(imported):
     assert {i["value"] for i in p["items"]} == {"after cycling up to 1200 mV"}
 
 
-def test_a_bare_number_another_file_name_writes_in_mV_is_worded_in_mV_too(imported):
+def test_a_bare_number_another_file_name_writes_in_mV_keeps_its_words_and_shows_where(imported):
+    """Slice 5d (finding 12) INVERTS the C6 wording: a unit goes into the words only where the token itself writes it.
+    The other file name that writes 1200 with mV is shown in the question, and the scientist says which."""
     _, b = imported
     p = _history(b)["after1200cycling"]
-    assert {i["value"] for i in p["items"]} == {"after cycling up to 1200 mV"}
+    assert {i["value"] for i in p["items"]} == {"after 1200 cycling"}
     q = next(x for x in L.label_questions(b) if x["question_id"] == p["question_id"])
-    assert "upper potential limit" in q["text"] and "not a cycle count" in q["text"]
+    assert "upper potential limit" in q["text"] and "say which" in q["text"]
     assert "after1200mVCycling" in q["text"]   # says where the unit is written
 
 
-def test_a_bare_number_the_logbook_calls_cycles_is_worded_as_cycles(imported):
+def test_a_bare_number_the_logbook_calls_cycles_keeps_its_words_and_shows_where(imported):
+    """Slice 5d (finding 12): as above, for a logbook note that writes the number as cycles."""
     _, b = imported
-    assert {i["value"] for i in _history(b)["after500cycling"]["items"]} == {"after 500 cycles"}
+    p = _history(b)["after500cycling"]
+    assert {i["value"] for i in p["items"]} == {"after 500 cycling"}
+    q = next(x for x in L.label_questions(b) if x["question_id"] == p["question_id"])
+    assert "500 cycles" in q["text"] and "say which" in q["text"]
 
 
 def test_a_bare_number_nothing_explains_stays_neutral(imported):

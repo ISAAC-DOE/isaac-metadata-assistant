@@ -195,7 +195,14 @@ FORMAT_ID = "isaac.local-import-bundle"
 #: entries kept in the optional section :data:`EARLIER_ANSWERS_KEY` so the validator re-derives it. Each fill block
 #: names where it came from (``carried_from``). A 1.23.0 validator refuses the rules, the block key and the section,
 #: hence the version; :data:`FILL_RULE_SET` 5: a rule set 4 bundle is STALE where a value moves.
-FORMAT_VERSION = "1.24.0"
+#: 1.25.0 (slice 5d, the skill-friction findings of 28 Nov 2026, DEC-103): a reading's ``strength`` may be
+#: :data:`CONTRADICTS_LOCATOR` — the reader says the PARSER's locator does not support the value read there. It names no
+#: value of its own, fills nothing, blocks the fill of the value it names and is shown beside its question. A 1.24.0
+#: validator refuses the strength, hence the version. :data:`FILL_RULE_SET` 6: a reading that is only a sample's own
+#: label no longer stops a fill (:func:`bare_label_reading`), so a rule set 5 bundle is STALE where a value moves. The
+#: taken block is re-derived under a narrower counter gate (``naming_question_open(regroup_only=True)``), so it is
+#: checked only on a 1.25.0+ label (:data:`TAKEN_REVISED_AT`): an older label's next write re-derives it.
+FORMAT_VERSION = "1.25.0"
 #: The electrochemical control mode. Its allowed values are the official schema's enum (read at
 #: runtime by :func:`value_problem`); the schema's conditional rules key the set-point a record
 #: requires on it (:func:`required_record_paths`). Never defaulted, never derived.
@@ -221,7 +228,7 @@ VALUE_IDS_APPEND_FROM = "1.5.0"
 IMPORT_RULES_ADDED_IN: Mapping[str, tuple] = {
     "1.4.0": (("generic:ssrl_xdc_v1", "ssrl_xdc_scan_start_v1"),),
 }
-_VERSION_ORDER = ("1.0.0", "1.1.0", "1.2.0", "1.3.0", "1.4.0", "1.5.0", "1.6.0", "1.7.0", "1.8.0", "1.9.0", "1.10.0", "1.11.0", "1.12.0", "1.13.0", "1.14.0", "1.15.0", "1.16.0", "1.17.0", "1.18.0", "1.19.0", "1.20.0", "1.21.0", "1.22.0", "1.23.0", "1.24.0")
+_VERSION_ORDER = ("1.0.0", "1.1.0", "1.2.0", "1.3.0", "1.4.0", "1.5.0", "1.6.0", "1.7.0", "1.8.0", "1.9.0", "1.10.0", "1.11.0", "1.12.0", "1.13.0", "1.14.0", "1.15.0", "1.16.0", "1.17.0", "1.18.0", "1.19.0", "1.20.0", "1.21.0", "1.22.0", "1.23.0", "1.24.0", "1.25.0")
 #: A change a format version made that moves no eligibility and adds no import rule, but that the
 #: first save by a newer build still DISCLOSES in its ``format_upgrades`` entry (never silently).
 CHANGES_ADDED_IN: Mapping[str, str] = {
@@ -288,6 +295,8 @@ CHANGES_ADDED_IN: Mapping[str, str] = {
                "decision wins"),
     "1.24.0": ("1.24.0 carries answers over, yellow (DEC-102): within a sample, to sibling samples, and from earlier "
                "beamtimes with the answer memory on; any answer beats them"),
+    # kept short: an older bundle's upgrade note appends every later note, within format_upgrades' 6000 characters
+    "1.25.0": "1.25.0: strength contradicts_locator; a bare label no longer stops a fill (DEC-103)",
 }
 #: A field composed into a draft only beside another of the SAME run (interim decision for the
 #: set-point, pending domain-owner review; ``records.compose_group`` applies it). The CURRENT
@@ -910,6 +919,10 @@ TAKEN_RULES: Mapping[str, str] = {GROUP_CLEAN_RULE_ID: COLOUR_YELLOW, CURVE_CLEA
 TAKEN_RULE_TEXT: Mapping[str, str] = {GROUP_CLEAN_RULE_ID: GROUP_CLEAN_RULE, CURVE_CLEAN_RULE_ID: CURVE_CLEAN_RULE}
 #: The format a bundle STORES the taken block at (:data:`TAKEN_KEY`).
 TAKEN_FROM_FORMAT = "1.23.0"
+#: 1.25.0 (slice 5d, finding 13): the format whose taken rule this build derives (a counter question no answer can act
+#: on no longer holds a group). A 1.23.0/1.24.0 label's stored blocks were derived by the older gate: the validator
+#: does not hold them to this build's (STALE, never INVALID), and the next write, which raises the label, re-derives.
+TAKEN_REVISED_AT = "1.25.0"
 #: The QC status the END REVIEW's yes states for each clean curve it listed (the scientist's word, bound by the
 #: listing's digest: ``review.accept``); never written by the rule itself.
 CURVE_REVIEW_QC_STATUS = "valid"
@@ -1057,7 +1070,7 @@ def group_problems(bundle: Mapping, group: Mapping, *, counter_open: bool | None
     if group_condition_conflicts(bundle, group):
         out.append("the sources disagree about a condition of one of its runs")
     if counter_open is None:
-        counter_open = naming_question_open(bundle)
+        counter_open = naming_question_open(bundle, regroup_only=True)
     if counter_open:
         out.append("the file-name counter question is not answered yet")
     if open_merges is None:
@@ -1133,7 +1146,8 @@ def _derive_taken(bundle: dict, status_of: Mapping, state_of: Mapping) -> None:
         for o in [*groups, *results]:
             o.pop(TAKEN_KEY, None)
         return
-    counter_open = naming_question_open(bundle)
+    # slice 5d (finding 13): a group waits on the counter question only while an answer could still join or free it
+    counter_open = naming_question_open(bundle, regroup_only=True)
     merges = open_merge_counts(bundle)
     for g in groups:
         decided = status_of.get(("record_group", g["group_id"])) is not None
@@ -1167,7 +1181,9 @@ def _derive_taken(bundle: dict, status_of: Mapping, state_of: Mapping) -> None:
 #: organization from the facility and the group from the folder's PI (:data:`FOLDER_FILL_RULES`).
 #: 4: slice 5a (DEC-100, format 1.22.0): an inferred reading fills as a guess (:data:`FILL_READING_INFERRED_RULE_ID`).
 #: 5: slice 5c (DEC-102, format 1.24.0): answers carry over (:data:`CARRY_RULES`).
-FILL_RULE_SET = 5
+#: 6: slice 5d (DEC-103, format 1.25.0): a reading that is only a sample's own label no longer dissents
+#: (:func:`bare_label_reading`), and a ``contradicts_locator`` reading dissents (:data:`CONTRADICTS_LOCATOR`).
+FILL_RULE_SET = 6
 #: The format a bundle STORES fills at. A 1.2.0-1.17.0 bundle (one the next save raises to this build's version) is
 #: derived with fills too, so its stored states disagree with this build's: STALE, not INVALID (:func:`stale_eligibility`).
 FILLS_FROM_FORMAT = "1.18.0"
@@ -2872,14 +2888,20 @@ def fill_stored_at(version: str | None) -> bool:
     return _VERSION_ORDER.index(version) >= _VERSION_ORDER.index(FILLS_FROM_FORMAT)
 
 
-def naming_question_open(bundle: Mapping) -> bool:
+def naming_question_open(bundle: Mapping, *, regroup_only: bool = False) -> bool:
     """Whether this beamtime's naming question (the grouping step's ``naming_counter_positions`` question, stored in
     ``grouping_questions``) still has a position no scientist ruled on (a counter, ``set_counter_positions``, or not
     one, ``set_not_counter_positions``). Read from the grouping step's own question and the decisions only — never
     from ``questions.consolidate`` — with the same "open position" rule the consolidated question uses. While it is
     open, a value read from a file-name token is never filled: a misread naming convention would fill every run
-    wrongly."""
-    from .grouping import LAST_POSITION, last_token_positions
+    wrongly.
+
+    ``regroup_only`` (slice 5d, finding 13): only an open position an answer could ACT ON in the grouping — two names
+    that differ only there, as grouping compares them (:func:`grouping.counter_answer_pair`). With none, no answer can
+    join or free a group, so the counter question is not asked (questions.consolidate marks it informational) and no
+    group waits on it; the default (the fill gate) is unchanged, because a number read from that token by position
+    (an electrode number) is still wrong if the token is a counter."""
+    from .grouping import LAST_POSITION, counter_answer_acts, last_token_positions
 
     said_counter: set = set()
     for d in bundle.get("scientist_decisions") or ():
@@ -2899,7 +2921,8 @@ def naming_question_open(bundle: Mapping) -> bool:
             asked = [p for p in asked if p != LAST_POSITION]
         last_at = last_token_positions(bundle) if LAST_POSITION in asked else []
         open_last = [p for p in last_at if p not in ruled]
-        if [p for p in asked if p not in ruled and not (p == LAST_POSITION and last_at and not open_last)]:
+        still = [p for p in asked if p not in ruled and not (p == LAST_POSITION and last_at and not open_last)]
+        if still and (not regroup_only or counter_answer_acts(bundle, gq, still, said_counter)):
             return True
     return False
 
@@ -3001,10 +3024,18 @@ def fill_context(bundle: Mapping, decision_of: Mapping | None = None) -> dict:
     if decision_of is None:
         decision_of = _decisions_by_target(bundle.get("scientist_decisions") or ())
     ai: dict[tuple[str, str], list] = {}
+    where = _target_place_index(bundle)
+    labels_by_run = _sample_labels_by_run(bundle)
     for i in bundle.get("ai_interpretations") or ():
         target = i.get("target") if isinstance(i, Mapping) else None
         if isinstance(target, Mapping):
-            ai.setdefault((str(target.get("kind")), str(target.get("id"))), []).append(i.get("proposed_value"))
+            key = (str(target.get("kind")), str(target.get("id")))
+            rid, path = where.get(key, (None, None))
+            if label_reading_no_dissent(i, path, rid, labels_by_run):
+                continue  # slice 5d (finding 2, review I4): the name token's label, read as such, is no dissent
+            # slice 5d (finding 3): a reading that says the parser's locator does not support the value dissents
+            # from that value (``None`` states no value: it blocks the fill, ``_ai_disagrees``)
+            ai.setdefault(key, []).append(None if i.get("strength") == CONTRADICTS_LOCATOR else i.get("proposed_value"))
     apply = fills_apply(bundle)
     source_of = {src.get("source_id"): src for src in bundle.get("sources") or () if isinstance(src, Mapping)}
     ctx = {
@@ -3019,11 +3050,11 @@ def fill_context(bundle: Mapping, decision_of: Mapping | None = None) -> dict:
         "domain_stated": {c.get("value") for c in bundle.get("candidates") or ()
                           if c.get("target_field_path") == DOMAIN_PATH and c.get("value") is not None},
         # 1.19.0 (DEC-97): the readings a reading fill may rest on, and every reading of a field for a run
-        **(_reading_context(bundle, source_of) if apply else {"checked": {}, "checked_inferred": {}, "ai_field": {},
+        **(_reading_context(bundle, source_of, labels_by_run) if apply else {"checked": {}, "checked_inferred": {}, "ai_field": {},
                                                              "run_sources": {}, "target_of": {}}),
         "source_of": source_of,
         # D3 / D5: each run's own sample labels, and whether the beamtime has exactly one sample
-        "sample_labels": _sample_labels_by_run(bundle) if apply else {},
+        "sample_labels": labels_by_run if apply else {},
         "one_sample": apply and _one_sample(bundle),
     }
     # D6: a beamtime finding one of whose targets dissents fills none of them
@@ -3148,7 +3179,7 @@ def quote_check_errors(i: Mapping, source_of: Mapping) -> list[str]:
     return out
 
 
-def _reading_context(bundle: Mapping, source_of: Mapping) -> dict:
+def _reading_context(bundle: Mapping, source_of: Mapping, labels_by_run: Mapping | None = None) -> dict:
     """1.19.0: ``checked`` — ``(kind, id) -> [reading]`` for every AI reading of a candidate or missing value whose stored
     quote check holds (:func:`reading_quote_problem`) and whose strength is ``stated``; ``ai_field`` —
     ``(run_id, path) -> [(target, value)]`` for EVERY AI reading of a candidate or missing value (checked or not: an
@@ -3163,6 +3194,8 @@ def _reading_context(bundle: Mapping, source_of: Mapping) -> dict:
     checked: dict[tuple[str, str], list] = {}
     checked_inferred: dict[tuple[str, str], list] = {}  # 1.22.0 (DEC-100): what a guess may rest on
     ai_field: dict[tuple, list] = {}
+    if labels_by_run is None:
+        labels_by_run = _sample_labels_by_run(bundle)
     for i in bundle.get("ai_interpretations") or ():
         t = i.get("target") if isinstance(i, Mapping) else None
         if not isinstance(t, Mapping):
@@ -3171,7 +3204,11 @@ def _reading_context(bundle: Mapping, source_of: Mapping) -> dict:
         if key not in where:
             continue
         rid, path = where[key]
-        if path:
+        if i.get("strength") == CONTRADICTS_LOCATOR:
+            continue  # slice 5d: a locator contradiction speaks of ITS target only (fill_context), and fills nothing
+        # slice 5d (finding 2, review I4): the name token's label read as such is no dissent (it stays in the checked
+        # pools, where fill_value_problem refuses it and says why); a label read from anywhere else still dissents
+        if path and not label_reading_no_dissent(i, path, rid, labels_by_run):
             ai_field.setdefault((rid, path), []).append((key, i.get("proposed_value")))
         if i.get("strength") == "stated" and reading_quote_problem(i, source_of) is None:
             checked.setdefault(key, []).append(i)
@@ -3490,6 +3527,66 @@ def sample_labels(run_id: str | None, ctx: Mapping) -> set[str]:
     if run_id is None:
         return set().union(*labels.values()) if labels else set()
     return set(labels.get(run_id, ()))
+
+
+def bare_label_reading(path: str | None, value: Any, run_id: str | None, labels_by_run: Mapping[str, set[str]]) -> bool:
+    """Slice 5d (finding 2): whether an AI reading of a ``sample.material.*`` field is only a sample's own LABEL (the
+    whole value, without case or punctuation, is the run's file-name sample token, sample id or heading code: ``ZZ1``).
+    A bare label is no reading of the material: it is never a suggestion, never a value and never a dissent (a run of
+    ``None``: any run's label). A value of which the label is one word (``ZZ1 film``) is not bare."""
+    from .reading_tie import label_key
+
+    if not (path and path.startswith("sample.material.") and isinstance(value, str)):
+        return False
+    key = label_key(value)
+    if not key:
+        return False
+    labels = set().union(*labels_by_run.values()) if run_id is None and labels_by_run else set(labels_by_run.get(run_id, ()))
+    return key in labels
+
+
+def _cites_file_name(i: Mapping) -> bool:
+    """An AI reading that cites a FILE NAME (its locator ``filename …`` / ``file name …``)."""
+    ref = (i.get("source_refs") or [{}])[0] if isinstance(i.get("source_refs"), list) else {}
+    loc = str(i.get("excerpt_locator") or (ref or {}).get("locator") or "").strip().casefold()
+    return loc.startswith(("filename", "file name"))
+
+
+def label_reading_no_dissent(i: Mapping, path: str | None, run_id: str | None,
+                             labels_by_run: Mapping[str, set[str]]) -> bool:
+    """Slice 5d (finding 2, reviews I4 and minor 5): a reading that is only the run's own label
+    (:func:`bare_label_reading`) made blind by the spot check AND from the file name: the honest reading of the name
+    token, no reading of the material, so no dissent. Any other label reading (a logbook writing ``IrO2``, which is
+    also the label; a blind reading of a logbook line) still dissents: a formula label can be the material."""
+    return bare_label_reading(path, i.get("proposed_value"), run_id, labels_by_run) and (
+        spot_check_reading(i) and _cites_file_name(i))
+
+
+def sample_labels_by_run(bundle: Mapping) -> dict[str, set[str]]:
+    """The public name of :func:`_sample_labels_by_run` (``questions`` reads it for :func:`bare_label_reading`)."""
+    return _sample_labels_by_run(bundle)
+
+
+def spot_check_reading(i: Mapping) -> bool:
+    """Slice 5d (finding 2): an AI reading made BLIND, one target at a time, for the spot check (``annotate --target
+    --blind``: no finding id, ``blind`` true). It is a check of the parser, never a suggestion or a value for the
+    question: it is held against the parser by ``reveal`` and left out of every hint."""
+    return isinstance(i, Mapping) and i.get("blind") is True and not i.get("finding_id")
+
+
+#: Slice 5d (finding 3, format 1.25.0): the strength of a reading that says the PARSER's locator does not support the
+#: value read there (the line a cell type was read from is an unrelated note). Never a value: it blocks a fill of
+#: the target it names (a dissent), is shown beside its question, and fills nothing.
+CONTRADICTS_LOCATOR = "contradicts_locator"
+
+
+def _target_place_index(bundle: Mapping) -> dict[tuple[str, str], tuple[str | None, str | None]]:
+    """``(kind, id) -> (run_id, target_field_path)`` of every candidate and missing value."""
+    where = {("candidate", str(c.get("candidate_id"))): (c.get("run_id"), c.get("target_field_path"))
+             for c in bundle.get("candidates") or ()}
+    where.update({("missing_value", str(m.get("value_id"))): (m.get("run_id"), m.get("target_field_path"))
+                  for m in bundle.get("missing_values") or ()})
+    return where
 
 
 def _sample_labels_by_run(bundle: Mapping) -> dict[str, set[str]]:
@@ -10674,7 +10771,9 @@ def validate_bundle(bundle: Any, *, max_errors: int = 50, encoded: bytes | None 
     older_merged = set(older_build_merged_groups(bundle, expected))
     # 1.23.0: only a 1.23.0+ label stores the taken block; on an older label the block is not derived, and one found
     # there is no older build's (none wrote it): the next write, which raises the label, re-derives it
-    taken_checked = taken_stored_at(bundle.get("format_version"))
+    taken_checked = taken_stored_at(bundle.get("format_version")) and not (
+        bundle.get("format_version") in _VERSION_ORDER
+        and _VERSION_ORDER.index(bundle["format_version"]) < _VERSION_ORDER.index(TAKEN_REVISED_AT))
     for g, e in zip(bundle.get("record_groups") or (), expected.get("record_groups") or ()):
         if g["status"] != e["status"] and g["group_id"] not in older_merged:
             errors.append(f"state: record group {g['group_id']} is {g['status']} but only {e['status']} is supported")

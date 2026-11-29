@@ -76,7 +76,7 @@ def _accept(bdir: Path, **kw) -> dict:
 
 
 def test_the_format_is_1_21_0_and_the_rule_set_is_unchanged():
-    assert B.FORMAT_VERSION == "1.24.0" == B._VERSION_ORDER[-1] and B.FILL_RULE_SET == 5  # 1.22.0: guesses (DEC-100)
+    assert B.FORMAT_VERSION == "1.25.0" == B._VERSION_ORDER[-1] and B.FILL_RULE_SET == 6  # 1.22.0: guesses (DEC-100)
     assert "1.21.0" in B.CHANGES_ADDED_IN and "review" in B.CHANGES_ADDED_IN["1.21.0"]
     assert B.REVIEW_DECISION in B.DECISIONS_BY_KIND["experiment"]
     # every registered rule has its plain words (1.23.0: the rules that take a group or a curve too, DEC-101)
@@ -695,9 +695,14 @@ def test_no_confirmed_group_says_no_record_is_built_and_points_to_the_groups(imp
     with pytest.raises(RV.ReviewRefused, match="no record group is confirmed"):
         RV.review(bdir)
     R.build_records(bdir)  # builds nothing
-    out = RV.review(bdir)
-    assert out["records"] == 0 and "no record group is confirmed" in out["next"] and "build-records" in out["next"]
-    assert "No record is built yet" in RV.render(out) and "Nothing filled is waiting" not in RV.render(out)
+    # slice 5d (finding 16; inverts the old pin, which returned an empty listing with exit 0): refused, exit 1, why said
+    with pytest.raises(RV.ReviewRefused, match="built no record") as refused:
+        RV.review(bdir)
+    assert refused.value.code == 1
+    said = str(refused.value)
+    assert "no record group is confirmed" in said and "build-records" in said and "Nothing filled is waiting" not in said
+    assert cli.main(["bundle", "review", str(bdir)]) == 1
+    assert "built no record" in capsys.readouterr().err
 
 
 # --- round 2: a witness is always OF the value shown ---------------------------------------------------------------------

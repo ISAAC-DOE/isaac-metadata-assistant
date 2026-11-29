@@ -217,6 +217,10 @@ def status(bundle_dir: Path, *, shown_as: str | None = None) -> dict:
         # once it is settled (bundle.naming_check: not_grouped / counter_question_open / grouped_no_counter_question /
         # decided)
         "naming": B.naming_check(bundle),
+        # slice 5d (finding 13): the counter question is asked FIRST (SKILL Step 5): a regroup keeps decided groups,
+        # so "Next:" names it before any other question while an answer could still join or free a group and it is
+        # not deferred (a question no answer can act on is not asked: naming_question_open(regroup_only=True))
+        "counter_question_first": B.naming_question_open(bundle, regroup_only=True) and not Q.counter_deferral(bundle),
         "processing": {"last_utc": _last_processing(bundle_dir), "live_results_by_state": dict(sorted(by_state.items())),
                        # 1.23.0 (DEC-101): curves with no warning the rule took into their records (yellow)
                        "curves_taken_by_rule": sum(1 for r in results if r.get("group_id") in live_ids
@@ -244,6 +248,11 @@ def _next_step(f: Mapping, shown_as: str) -> str:
                 "themselves.")
     if not g["live"]:
         return f"Propose the record groups: `isaac bundle group {d}`."
+    if f.get("counter_question_first"):
+        # slice 5d (finding 13): before any group is confirmed, and before the blocking questions
+        return (f"Ask the file-name counter question first, before any group is confirmed (a regroup keeps decided "
+                f"groups): `isaac bundle questions {d} --scope experiment` shows it (naming_counter_positions); record "
+                f"the answer, then `isaac bundle group {d} --regroup`.")
     if q.get("blocking"):
         return f"Answer the blocking questions, a few at a time: `isaac bundle questions {d} --blocking-only --limit 10`."
     p = f["processing"]

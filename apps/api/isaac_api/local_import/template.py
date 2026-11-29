@@ -964,6 +964,8 @@ class _Suggester:
         self.run_of_candidate = {c["candidate_id"]: c["run_id"] for c in bundle["candidates"]}
         self.ai_of: dict[tuple[str, str], list[dict]] = {}
         for i in bundle.get("ai_interpretations") or ():
+            if B.spot_check_reading(i) or i.get("strength") == B.CONTRADICTS_LOCATOR:
+                continue  # slice 5d (findings 2, 3): a spot-check reading or a locator contradiction is no suggestion
             t = i.get("target") or {}
             self.ai_of.setdefault((str(t.get("kind")), str(t.get("id"))), []).append(i)
 
@@ -4197,6 +4199,8 @@ class _Adopter:
         self.runs = {r["run_id"]: r for r in bundle["runs"]}
         self.ai_of: dict[tuple[str, str], list[dict]] = {}
         for i in bundle.get("ai_interpretations") or ():
+            if B.spot_check_reading(i) or i.get("strength") == B.CONTRADICTS_LOCATOR:
+                continue  # slice 5d (findings 2, 3): a spot-check reading or a locator contradiction is no suggestion
             t = i.get("target") or {}
             self.ai_of.setdefault((str(t.get("kind")), str(t.get("id"))), []).append(i)
         self.exposed: list[tuple[str, str]] = []

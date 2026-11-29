@@ -427,6 +427,85 @@ class ReadingsRefused(ValueError):
     pass
 
 
+#: Slice 5d (finding 4): the words a file uses for a vocabulary term, per field (compared without case, spaces or
+#: punctuation). ONE written step from the file's word to the term: a file name's ``NoElectrolyte`` (or "dry") says the sample was measured with no electrolyte, which the environment list calls ``ex_situ``. Used
+#: to compare a reading with a parser value (``reveal``) and to name the term when a finding writes the file's word.
+VOCABULARY_SYNONYMS: Mapping[str, Mapping[str, str]] = {
+    "context.environment": {
+        # (review minor: "as is" / "as received" say the sample's HISTORY, not where it was measured: not mapped)
+        "exsitu": "ex_situ", "noelectrolyte": "ex_situ", "dry": "ex_situ", "withoutelectrolyte": "ex_situ",
+        "insitu": "in_situ", "operando": "operando",
+    },
+}
+
+
+_MARKS = re.compile("\u00ab/?(?:highlight|shading|colour)(?::[^\u00bb]{0,40})?\u00bb")
+
+
+def _without_marks(text: str) -> str:
+    """``text`` with the extractor's highlight / shading / colour markers taken out (``extract.strip_marks``)."""
+    return _MARKS.sub("", text)
+
+
+def _term_key(text: Any) -> str:
+    return re.sub(r"[^a-z0-9]", "", str(text).casefold())
+
+
+def vocabulary_term(path: str | None, value: Any) -> str | None:
+    """The allowed term ``value`` (a file's own word) maps to for ``path`` by :data:`VOCABULARY_SYNONYMS`, when that
+    term is on the field's list; else ``None``. A value already on the list maps to itself."""
+    if not path or not isinstance(value, str):
+        return None
+    term = (VOCABULARY_SYNONYMS.get(path) or {}).get(_term_key(value))
+    allowed = B.allowed_values(path)
+    if term is None or (allowed is not None and term not in allowed):
+        return None
+    return term
+
+
+def _number_written_as_text(members: Sequence[str], value: Any) -> int | float | None:
+    """Slice 5d (finding 10): ``value`` as the number it writes when it is a plain number written as text (``"13"``,
+    ``"-0.8"``: no unit, nothing else) and every field it lands on is a number field; else ``None``."""
+    if not isinstance(value, str) or not re.fullmatch(r"\s*[-+]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][-+]?\d+)?\s*", value):
+        return None
+    for m in members:
+        declared = (B._schema_node(m) or {}).get("type")
+        types = set(declared if isinstance(declared, list) else [declared])
+        if not types & {"number", "integer"}:
+            return None
+    text = value.strip()
+    number = float(text)
+    return int(number) if re.fullmatch(r"[-+]?\d+", text) else number
+
+
+def _locator_key(text: Any) -> str:
+    return " ".join(str(text or "").casefold().split())
+
+
+_LEADING_LINE = re.compile(r"^lines?\s+(\d+)\b")
+
+
+def _same_locator(parser: Any, cited: Any) -> bool:
+    """The parser's locator and the cited one name the same place: the same text, or the same leading line (the
+    parser's ``line 13 (in `Sample 1 ...`) cell type statement`` is the cited ``line 13``)."""
+    a, b = _locator_key(parser), _locator_key(cited)
+    if a == b:
+        return True
+    ma, mb = _LEADING_LINE.match(a), _LEADING_LINE.match(b)
+    return bool(ma and mb and ma.group(1) == mb.group(1))
+
+
+def _read_at(candidate: Mapping, rel: str, locator: str, value: Any) -> bool:
+    """Slice 5d (finding 3): whether a parser witness of ``candidate`` was read from file ``rel`` at ``locator`` (and,
+    when ``value`` is given, whether the candidate's value is it)."""
+    from .records import same_value
+
+    if value not in (None, "") and not same_value(candidate.get("target_field_path"), candidate.get("value"), value):
+        return False
+    return any(e.get("method") != "ai_interpretation" and e.get("relative_path") == rel
+               and _same_locator(e.get("locator"), locator) for e in candidate.get("evidence") or ())
+
+
 def _cited_path_ok(rel: str) -> bool:
     """Relative to the imported folder, or ONE leading ``../`` for a document beside it."""
     if not rel or rel.startswith(("/", "\\")) or re.match(r"^[A-Za-z]:", rel) or "\x00" in rel:
@@ -474,20 +553,103 @@ _FACILITY_PREFIXES = ("system.facility.", "attribution.produced_by.")
 
 
 def nearest_field_paths(path: str, paths: Iterable[str], *, n: int = 3) -> list[str]:
-    """The field paths of this bundle a finding's unknown ``path`` most likely meant: those it is the tail
-    of (``facility.beamline`` -> ``system.facility.beamline``), else those with its last segment
-    (``sample.form`` -> ``sample.sample_form``), else the closest spellings. A suggestion, never applied."""
+    """The field paths of this bundle a finding's unknown ``path`` most likely meant, a suggestion never applied.
+    Slice 5d (finding 9, reviews I3 and minor 1-2): case aside, and ``.`` and ``_`` read alike for a WHOLE-path match
+    only (``…electrolyte_name`` IS ``…electrolyte.name``, ``…ph`` IS ``…pH``); then the paths it is the tail of
+    (``facility.beamline``); else, inside its own block (its real dotted parent, or a parent ending with it), the
+    field whose last segment it is, spelt without ``_`` (``celltype``), or without a unit suffix
+    (``potential_setpoint`` / ``…_mV`` for ``potential_setpoint_V``, ``concentration`` for ``concentration_M``), or the
+    closest spelling; else the same inside the one block its parent misspells by one segment of about the same length
+    (``electrochemisty``, never ``electrode`` for ``electrolyte``). Never a path of another block."""
     import difflib
 
+    def norm(x: str) -> str:
+        return re.sub(r"[._]+", ".", str(x).casefold()).strip(".")
+
+    def split(x: str) -> tuple[str, str]:
+        return (x.rsplit(".", 1)[0], x.rsplit(".", 1)[1]) if "." in x else ("", x)
+
+    def flat(seg: str) -> str:
+        return seg.casefold().replace("_", "")
+
+    def base(seg: str) -> str:
+        return flat(seg.rsplit("_", 1)[0]) if "_" in seg else flat(seg)
+
     held = sorted({p for p in paths if p})
-    tail = [p for p in held if p.endswith("." + path)]
+    want = norm(path)
+    same = [p for p in held if norm(p) == want]
+    if same:
+        return same[:n]
+    tail = [p for p in held if norm(p).endswith("." + want)]
     if tail:
         return tail[:n]
-    last = path.rsplit(".", 1)[-1]
-    same_last = [p for p in held if p.rsplit(".", 1)[-1] == last or p.rsplit(".", 1)[-1].endswith("_" + last)]
-    if same_last:
-        return same_last[:n]
-    return difflib.get_close_matches(path, held, n=n, cutoff=0.75)
+    parent, last = split(str(path).casefold())
+
+    def in_block(block: str) -> list[str]:
+        return [p for p in held if (pp := split(p.casefold())[0]) == block or (bool(block) and pp.endswith("." + block))]
+
+    pool = in_block(parent)
+    if not pool and parent:
+        segs = parent.split(".")
+        for block in sorted({split(p.casefold())[0] for p in held}):
+            other = block.split(".")
+            if len(other) != len(segs):
+                continue
+            differ = [(a, b) for a, b in zip(segs, other) if a != b]
+            if len(differ) == 1 and abs(len(differ[0][0]) - len(differ[0][1])) <= 1 and difflib.SequenceMatcher(
+                    None, *differ[0]).ratio() >= 0.85:
+                pool = [p for p in held if split(p.casefold())[0] == block]
+                break
+    for test in (lambda seg: flat(seg) == flat(last), lambda seg: base(seg) == base(last) or base(seg) == flat(last)):
+        hit = [p for p in pool if test(split(p)[1])]
+        if hit:
+            return hit[:n]
+    lasts: dict[str, list[str]] = {}
+    for p in pool:
+        lasts.setdefault(flat(split(p)[1]), []).append(p)
+    close = difflib.get_close_matches(flat(last), list(lasts), n=n, cutoff=0.75)
+    return [p for c in close for p in lasts[c]][:n]
+
+
+def loadable_fields(bundle: Mapping) -> dict:
+    """Slice 5d (finding 9): every field a findings file may name in THIS bundle (``isaac bundle fields``), with its
+    plain name, how many runs have a target for it (and whether the beamtime has one), its allowed list's size, and
+    how a finding of it lands. No value is printed (it can run before the spot check)."""
+    from .plain_questions import field_label
+
+    live = _live_run_ids(bundle)
+    runs_of: dict[str, set] = {}
+    beamtime: set[str] = set()
+    for rows in (bundle.get("missing_values") or (), bundle.get("candidates") or ()):
+        for o in rows:
+            p = o.get("target_field_path")
+            if not p:
+                continue
+            if o.get("run_id") is None:
+                beamtime.add(p)
+            elif o["run_id"] in live:
+                runs_of.setdefault(p, set()).add(o["run_id"])
+    paths = sorted(set(runs_of) | beamtime)
+    out = []
+    for p in paths:
+        allowed = B.allowed_values(p)
+        row = {"field_path": p, "name": field_label(p), "runs": len(runs_of.get(p, ())), "beamtime": p in beamtime}
+        if allowed is not None:
+            row["allowed_values"] = len(allowed)
+        out.append(row)
+    for whole, members in FIELD_EXPANSIONS.items():
+        held = [m for m in members if m in paths]
+        if held:
+            out.append({"field_path": whole, "name": field_label(whole), "lands_on": held,
+                        "note": "give the whole statement; it is offered on each part, for the scientist to split"})
+    for p, half in ABSORBER_FIELDS.items():
+        out.append({"field_path": p, "name": f"absorbing {half}", "lands_on": "record groups",
+                    "note": "recorded on the record groups holding the named runs (load again after `bundle group`)"})
+    aliases = {a: t for a, t in FIELD_ALIASES.items() if t in paths or t in ABSORBER_FIELDS}
+    return {"fields": out, "total": len(out), "aliases": aliases,
+            "statement": ("The field paths a findings file may name in this bundle (`field_path`, written in full), with "
+                          "how many runs each reaches. A finding naming another path is skipped. A `scan_note` finding "
+                          "names no field. Allowed values: `isaac bundle questions` (`allowed_values`).")}
 
 
 def unknown_field_reason(path: str, paths: Iterable[str], near: list[str]) -> str:
@@ -501,7 +663,8 @@ def unknown_field_reason(path: str, paths: Iterable[str], near: list[str]) -> st
         facility = sorted(p for p in set(paths) if p and p.startswith(_FACILITY_PREFIXES))
         if facility:
             reason += f" The facility and producer fields here are: {', '.join(facility)}."
-    return reason + " Kept in the findings file only: fix field_path and load the file again."
+    return reason + (" Kept in the findings file only: fix field_path and load the file again (`isaac bundle fields "
+                     "<bundle>` lists every field a finding may name here).")
 
 
 #: r6 I4: words a reading uses to say the files state NO value. Such a reading is no value: shown to the scientist it
@@ -531,7 +694,8 @@ def nothing_stated_reason(value: Any, path: str | None) -> str | None:
 
 
 def readings_to_interpretations(bundle: Mapping, findings: Mapping, *, model_id: str,
-                                quote_results: Mapping[str, Mapping] | None = None) -> dict:
+                                quote_results: Mapping[str, Mapping] | None = None,
+                                derived_files: Mapping[str, str] | None = None) -> dict:
     """Plan the AI interpretations for one findings file. Pure: writes nothing.
 
     ``{"planned": [(target, entry_fields)], "scan_notes": [entry], "skipped": [{finding, reason}]}``.
@@ -556,6 +720,7 @@ def readings_to_interpretations(bundle: Mapping, findings: Mapping, *, model_id:
     for m in bundle["missing_values"]:
         missing.setdefault((m["run_id"], m["target_field_path"]), []).append(m["value_id"])
     cands: dict[tuple[str | None, str], list[str]] = {}
+    cand_of = {c["candidate_id"]: c for c in bundle["candidates"]}
     for c in bundle["candidates"]:
         if c["target_field_path"]:
             cands.setdefault((c["run_id"], c["target_field_path"]), []).append(c["candidate_id"])
@@ -590,10 +755,23 @@ def readings_to_interpretations(bundle: Mapping, findings: Mapping, *, model_id:
         path = FIELD_ALIASES.get(str(f.get("field_path") or ""), str(f.get("field_path") or ""))
         source = f.get("source") if isinstance(f.get("source"), Mapping) else {}
         quote = f.get("quote")
-        if not path or f.get("value") in (None, "") or not source.get("path") or not source.get("locator") or not quote:
-            skipped.append({"finding": fid, "field_path": path, "reason": "a finding needs field_path, value, source.path, source.locator and quote"})
+        # slice 5d (finding 3): a finding that says the PARSER's locator does not support its value names no value of
+        # its own (``value``, when given, is the parser's value it disputes)
+        against = f.get("strength") == B.CONTRADICTS_LOCATOR
+        if not path or (f.get("value") in (None, "") and not against) or not source.get("path") or not source.get("locator") or not quote:
+            skipped.append({"finding": fid, "field_path": path, "reason": "a finding needs field_path, value, source.path, source.locator and quote"
+                            + (" (a contradicts_locator finding needs no value)" if not against else "")})
             continue
-        if (nothing := nothing_stated_reason(f.get("value"), path)) is not None:
+        if f.get("strength") not in (None, "stated", "inferred", B.CONTRADICTS_LOCATOR):
+            skipped.append({"finding": fid, "field_path": path, "reason": (
+                f"strength must be `stated`, `inferred` or `{B.CONTRADICTS_LOCATOR}` (the parser's locator does not "
+                f"support its value), not {str(f.get('strength'))[:40]!r}")})
+            continue
+        if against and path in ABSORBER_FIELDS:
+            skipped.append({"finding": fid, "field_path": path, "reason": (
+                f"a {B.CONTRADICTS_LOCATOR} finding is about a value a parser read; no parser reads the absorber")})
+            continue
+        if not against and (nothing := nothing_stated_reason(f.get("value"), path)) is not None:
             # r6 review M3: as `annotate --target` refuses it (mutations.nothing_stated_refusal), never a suggestion
             skipped.append({"finding": fid, "field_path": path, "reason": nothing})
             continue
@@ -624,8 +802,19 @@ def readings_to_interpretations(bundle: Mapping, findings: Mapping, *, model_id:
                 skipped.append({"finding": fid, "field_path": path, "did_you_mean": near,
                                 "reason": unknown_field_reason(path, paths, near)})
                 continue
-            off_list = [(m, allowed) for m in members if (allowed := B.allowed_values(m)) is not None and f["value"] not in allowed]
-            if off_list:
+            if (number := _number_written_as_text(members, f.get("value"))) is not None:
+                # slice 5d (finding 10): a number written as text ("13" for a pH) is read as the number it writes, and
+                # said, so a stated reading of it can tie and fill (before: kept as text, it never filled, unsaid)
+                path_note += f"The value was written as text ({f['value']!r}) and is read as the number {number!r}. "
+                f = {**f, "value": number}
+            off_list = [(m, allowed) for m in members if (allowed := B.allowed_values(m)) is not None and f.get("value") not in allowed]
+            if off_list and not against and (term := vocabulary_term(path, f["value"])) is not None:
+                skipped.append({"finding": fid, "field_path": path, "refused": "not_allowed_value", "mapped_term": term,
+                                "reason": (f"{f['value']!r} is not one of the allowed values for {path}; the vocabulary "
+                                           f"term for it is {term!r} (one written step: write {term!r}, strength "
+                                           "`inferred`, and the file's word in the reasoning)")})
+                continue
+            if off_list and not against:
                 m, allowed = off_list[0]
                 near = [a for a in allowed if str(a).casefold() == str(f["value"]).strip().casefold()]
                 skipped.append({"finding": fid, "field_path": path, "refused": "not_allowed_value", "reason": (
@@ -708,6 +897,20 @@ def readings_to_interpretations(bundle: Mapping, findings: Mapping, *, model_id:
                 id_of = {r["run_key"]: r["run_id"] for r in bundle["runs"]}
                 for g in groups:
                     group_runs[g["group_id"]] = sorted(id_of[k] for k in g.get("member_run_keys") or () if k in named_keys and k in id_of)
+        elif against:
+            # slice 5d (finding 3): only the parser values of this field on the named runs read AT the cited locator
+            rel_cited = str((checked or {}).get("canonical_path") or source["path"])
+            for rid in run_ids:
+                for member in members:
+                    targets += [{"kind": "candidate", "id": c} for c in cands.get((rid, member), ())
+                                if _read_at(cand_of[c], rel_cited, str(source["locator"]), f.get("value"))]
+            if not targets:
+                skipped.append({"finding": fid, "field_path": path, "reason": (
+                    f"no parser value of {path} on the runs it names was read from {rel_cited} @ {source['locator']}"
+                    + (f" as {f.get('value')!r}" if f.get("value") not in (None, "") else "")
+                    + f": a {B.CONTRADICTS_LOCATOR} finding cites the parser's own file and locator, as `isaac bundle "
+                    "show <bundle> candidate <id>` prints them")})
+                continue
         else:
             for rid in run_ids:
                 for member in members:
@@ -723,21 +926,29 @@ def readings_to_interpretations(bundle: Mapping, findings: Mapping, *, model_id:
                             "reason": "source.path must be relative to the imported folder (one leading ../ for a document beside it), never absolute"})
             continue
         source_id = src_by_path.get(rel)
-        strength = f.get("strength") if f.get("strength") in ("stated", "inferred") else None
+        strength = f.get("strength") if f.get("strength") in ("stated", "inferred", B.CONTRADICTS_LOCATOR) else None
+        if strength in ("stated", "inferred") and rel in (derived_files or {}):
+            # slice 5d (finding 17): a file a script made in the folder from the folder's own names is DERIVED, not
+            # evidence (it can drop a minus sign: m800mV -> +0.8 V): its reading is a suggestion only, never a fill
+            strength = None
+            path_note = (f"{rel} MAY BE DERIVED from the folder's own names ({derived_files[rel]}): ask the scientist "
+                         "whether a script wrote it; read the names themselves. Loaded as a suggestion only, never "
+                         "filled. ") + path_note
         # STALE_COMMENT_RULE_ID: a reading of the potential from a comment line flagged as possibly left over from an
         # earlier run is never loaded as "stated": it is an inference, and the suggestion says why
         cited = re.search(r"\d+", str(source["locator"]))
         stale = stale_lines.get((rel, int(cited.group(0)))) if path in STALE_FIELDS and cited else None
-        if stale is not None:
+        if stale is not None and strength in ("stated", "inferred"):
             strength = "inferred"
             path_note = f"The line cited is possibly stale: {stale} Loaded as an inference, never as stated. " + path_note
         fields = {
-            "proposed_value": f["value"],
+            "proposed_value": f.get("value"),  # slice 5d: a contradicts_locator finding may name none
             "rationale": (sample_note + path_note + str(f.get("reasoning") or ""))[:1000],
             "source_refs": [{"source_id": source_id, "locator": str(source["locator"])[:300]}],
             "excerpt_locator": str(source["locator"])[:300],
             "source_path": rel[:500],
-            "quote": str(quote)[:300],
+            # review minor: the extractor's «highlight…» markers are no words of the file: never stored in a quote
+            "quote": _without_marks(str(quote))[:300],
             "strength": strength,
             "finding_id": fid,
             # A group target does not say which field it reads; a value target does.

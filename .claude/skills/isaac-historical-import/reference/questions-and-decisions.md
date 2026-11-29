@@ -184,7 +184,9 @@ A potential goes into a record only beside its scale. Without the scale, the rec
   `<isaac> bundle decide <bundle> --question <that group's Q> --field context.electrochemistry.potential_scale --decision correct --value <scale> --by "<name>"`
 - Never record it on an open-circuit, dry or reference group.
 - Groups whose own AI readings of the scale agree share a batch (`same_reading_by_field`): then one call with
-  `--same-reading` answers them.
+  `--same-reading` answers them. The beamtime question's text says which: "nothing in the files suggests one", or
+  "an AI reading of <file> suggests <scale> (a suggestion to check, not file evidence)". Show that reading with its
+  quote, and record the scale only on their answer.
 - Once a set-point is confirmed and the scale is not, the scale question blocks that group.
 
 ## Recording

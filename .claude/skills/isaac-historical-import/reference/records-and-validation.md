@@ -127,7 +127,9 @@ Read this at Step 10. The owner's direction: the scientist reviews the final rec
   never confirms a changed value.
 - `records_built_since_last_change: false`: the records changed since `build-records`. Build again first.
 - `listing`: the digest of exactly what is listed. The accept command in `next` carries it.
-- No record built yet (no group confirmed): `next` says to confirm groups and run `build-records` first.
+- No record built (before `build-records`, or a `build-records` that built none because no group is confirmed or taken
+  as proposed): refused, exit 1, and the message says why ("Nothing to review: `build-records` ran and built no record",
+  the groups waiting, any curves waiting) and the step that builds one. Say it in words; go back to Step 5.
 
 Show it in ONE message, by field, as a short list: "Environment: operando, in 12 records (you said such measurements
 are operando; it reached 40 measurements)". **The guesses first, under their own heading** ("Guesses: my best reading
