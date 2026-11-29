@@ -1115,17 +1115,17 @@ def test_5g_review_new_fields_are_escaped_and_the_html_keeps_block_content_out_o
 def test_5g_review_the_sample_reads_as_the_files_write_it_name_first():
     from isaac_api.local_import import data_checks as DC
 
-    cands = {"c1": {"evidence": [{"literal_value": "IrTiO2", "locator": "filename token 3"}]},
-             "c2": {"evidence": [{"literal_value": "0p5nm", "locator": "filename token 2"}]},
+    cands = {"c1": {"evidence": [{"literal_value": "ZzOx2", "locator": "filename token 3"}]},
+             "c2": {"evidence": [{"literal_value": "0p7nm", "locator": "filename token 2"}]},
              "c3": {"evidence": [{"literal_value": "07", "locator": "filename token 4"}]},
              "c4": {"evidence": [{"literal_value": "800mV", "locator": "filename token 6"}]},
              "c5": {"evidence": [{"literal_value": "10", "locator": "line 4 header #P0 key `filter` (field 3)"}]}}
     g = {"basis": {"sample": {"sample_name": {"value": "irtio2", "kind": "literal", "candidate_ids": ["c1"]},
-                              "loading_or_thickness": {"value": "0p5nm", "kind": "literal", "candidate_ids": ["c2"]},
+                              "loading_or_thickness": {"value": "0p7nm", "kind": "literal", "candidate_ids": ["c2"]},
                               "sample_or_electrode_number": {"value": "07", "kind": "literal", "candidate_ids": ["c3"]}},
                    "conditions": {"potential_magnitude": {"value": 0.8, "kind": "value", "candidate_ids": ["c4"]},
                                   "filter": {"value": 10, "kind": "value", "candidate_ids": ["c5"]}}}}
-    assert DC.sample_said(g, cands) == "IrTiO2, 0p5nm, electrode 07"
+    assert DC.sample_said(g, cands) == "ZzOx2, 0p7nm, electrode 07"
     assert DC.conditions_said(g, cands) == ["800mV", "filter 10"]
 
 

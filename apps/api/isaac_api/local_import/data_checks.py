@@ -186,12 +186,12 @@ def _usable_parts(g: Mapping, cat: str) -> list[tuple[str, Mapping]]:
             if isinstance(part, Mapping) and part.get("kind") != "conflicting" and part.get("value") is not None]
 
 
-#: the sample readings said first and last ("IrTiO2, 0p5nm, electrode 07": the name, then the rest, the number last)
+#: the sample readings said first and last ("ZzOx2, 0p7nm, electrode 07": the name, then the rest, the number last)
 _SAMPLE_FIRST, _SAMPLE_LAST = ("sample_name",), ("sample_or_electrode_number",)
 
 
 def sample_said(g: Mapping, candidates: Mapping[str, Mapping] | None = None) -> str | None:
-    """slice 5g: the sample a group measures AS THE FILES WRITE IT ("JK2, electrode 03"; "IrTiO2, 0p5nm, electrode
+    """slice 5g: the sample a group measures AS THE FILES WRITE IT ("ZZ2, electrode 03"; "ZzOx2, 0p7nm, electrode
     07"): each sample reading's literal from its candidates' evidence, the name first, the electrode or specimen number
     last and said as such. Words only: nothing reads this as a value."""
     parts = _usable_parts(g, "sample")
