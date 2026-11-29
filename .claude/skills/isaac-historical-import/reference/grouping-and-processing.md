@@ -162,6 +162,27 @@ A standard is reduced in the mode it was measured in (the engine's own test, `me
 never in transmission only because it is a standard.
 Athena is never used: Athena project files are listed as files and nothing is read from them.
 
+**What the measured data checks or adds** (DEC-104; information, never a decision). Each result also carries, beside
+its curve: each scan's header filter, emission setting, I0 gain and I0 count rate (`acquisition.scans`), the I0 gain
+(`acquisition.i0_gain`; a change inside the group is said), the emission setting and its detuning from the tabulated
+line (`acquisition.emission`), each aligned scan's E0 and white line (`measured_per_scan`), the white line of the
+merged curve (`white_line`: L3 edges only; never at a K edge, never when the maximum sits on the window's edge) and
+E0's sigma (`e0.uncertainty`: grid step and scan spread). Across the beamtime (`data_checks`), shown on the review
+page under "What the measured data shows" and in `bundle review`, never as something that needs them:
+
+- A filter disagreement between a run's name and its headers: the run's I0 rate against the rate this beamtime's
+  other scans read at each filter, each scan against its own header's filter. It is shown beside the conflict question
+  as a measured witness ("the rate matches filter 20, the reading of the scan headers"; "each scan's rate matches its
+  own header's filter (it changed within the run)"; "cannot be excluded" when no other scan is at that filter). Say
+  it as evidence; the scientist still answers the conflict.
+- An I0 gain change within one sample's records (the raw edge step scales with it; the normalised curve does not).
+- A standard measured more than once: its E0 and white-line spread against its own noise.
+- A logbook note saying a sample did not work, or that the first scans were still changing, beside what the data
+  measured. Evidence beside the logbook, never over it.
+- Each series' edge step, last over first, gain-corrected where stated. Say no cause.
+- A series that barely changes across its named potentials: ask it as their question ("The spectrum barely changes
+  across these potentials; is that expected?"), never as an error.
+
 ### Before you process
 
 Step 4 must be done first. Its closing message says one of the lines below. If it did not, say one now, before you

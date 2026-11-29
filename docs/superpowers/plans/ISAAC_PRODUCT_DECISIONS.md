@@ -907,6 +907,66 @@ brief, from the project owner's standing direction to make the skill usable end 
 - **Not changed:** the potential scale is still never filled by a reading (it is asked, a stated reading named as such
   beside it); the truth plane (`schema/`, `src/isaac_records`) is unedited; question ids are unchanged.
 
+### DEC-104
+*(2026-11-28; slice 5e: what the measured data itself can check or add. The orchestrator's brief, from a read-only
+study of that day's processing of six real beamtimes; the numbers below are that study's, and no real data, file or
+name is in the repository.)*
+
+**What the measured data checks or adds: measured, defined quantities and consistency evidence, never an
+interpretation; no format bump.** Extends `DEC-101`–`DEC-103`. Contract: §30.
+
+- **The attenuator from the I0 count rate.** Each processed scan keeps its header's filter, emission setting and I0
+  gain and its I0 count rate per second (`acquisition.scans`). The rate each filter reads is derived per beamtime from
+  the data (never written in); when a run's file name and headers disagree about its filter, the run's rate is set
+  beside that ladder and shown on the conflict's question and the review page as a measured witness. *Basis:* at the
+  beamline measured the filter sat before I0, and I0's rate separated filters 0, 10, 20 and 35 by large factors (about
+  3e5, 1.8e5, 5e4 and 8e3 per s); on one beamtime 34 scans in 4 groups disagreed with their names, all real. Each scan
+  is judged against the rung of its OWN header's filter: when a run's headers change filter within it, the witness
+  says whether each scan's rate matches its own header (`changed_within_run`); only with one header value is the run
+  judged as a whole, file name against header (`matches`, `cannot_exclude` when the other reading has no rung in the
+  beamtime, `cannot_tell`). The scientist still answers the conflict.
+- **An I0 gain change** inside a group or between one sample's records is shown and said in the record's notes; it
+  scales the raw edge step, not the normalised curve. Rates at another stated gain are scaled before they are
+  compared. The gain is read from the scan's `i0gain` DATA column (median per scan) first, as the real files carry
+  it; a zero or negative `#P` value (`srs0g=0`, `I0gain=0`) is no gain, and an `srs*g` key is never read (a nonzero
+  one may be a sensitivity code). Every scaling says its assumption: the gain is an A/V sensitivity, so the I0
+  reading scales as one over it. *Basis:* one sample's series changed gain once (the edge step doubled), real, the logbook agreed.
+- **White-line energy and intensity descriptors, L3 edges only**: the sub-grid parabola vertex of the merged
+  normalised curve in −5…+20 eV of the tabulated edge, and its normalised height; sigma from the scan-to-scan scatter
+  (`reported`, or `not_reported` below two scans), the normalisation-window spread in the notes, "no self-absorption
+  correction" in the definition. Never at a K edge and never when the maximum sits on the window's edge. *Basis:*
+  valid on 334 of 334 Ir and Pt L3 groups; the window fails at a Ti K edge in 21 of 28 groups.
+- **`edge_shift` relative to the beamtime's own standard**: E0 of the curve minus E0 of the one reference group of
+  the same absorber and edge in the same bundle with a curve in its records (`relative_to` its label); any emission
+  or filter difference between them is said in the definition; with none, or several, no shift is written, nor when
+  either curve has no per-scan energy alignment (route `none`, an untrusted glitch, `no_energy_reference`): the
+  reason is recorded instead. Never across beamtimes.
+- **E0's uncertainty** from the grid step at E0 (step / √12) and the kept scans' own E0 spread (sd / √n), in
+  quadrature, instead of `not_reported` where computable.
+- **The emission analyser setting** and its detuning from the absorber's tabulated line, as
+  `measurement.series[].conditions` (no correction). *Basis:* a 0.4 eV detuning explained part of one cross-beamtime
+  white-line offset.
+- **Review-page and review-listing information, never a value or a block:** a standard repeated within the
+  beamtime (E0 and white-line spread against its noise); a logbook "did not work" note beside the measured evidence
+  (once per note, distinct potentials and records counted apart), a "still evolving" note beside every scan's own
+  white line, the scans it left out included (marked so; a scan aligned on the screening grid is interpolated onto
+  the merge grid for this); each series' edge step, last over first, gain-corrected, no cause stated; a series whose spectrum
+  barely changes across its named potentials, asked as a plain question. *Basis:* the repeated standards were real;
+  one "bad" sample's white line was flat (0.30 eV range against 0.77–1.93 eV for the others); 8 of 31 series showed no
+  response and only one was confirmed bad, so it is never an error.
+- **Not done:** a cross-beamtime energy note. Nothing the bundle or the answer memory keeps holds another beamtime's
+  measured value, so there is nothing to compare with; the review page says so.
+- **Open choices taken by the builder:** the white-line intensity is the curve's grid maximum (the value the engine's
+  window-spread is measured on), its energy the vertex; sigma is the standard error (sd / √n) of the kept scans' own
+  values, each scan mapped onto the merged curve's normalisation by one scale and offset; an `edge_shift` uses E0 (the
+  vocabulary has no white-line-shift name) and names its standard by label, not record id (the standard's record id
+  is minted at export); the potential-response question fires within 3× the series' own noise or below half the
+  median range of the beamtime's other series; the rate ladder matches within 1.5× and needs the other reading 2×
+  away and two rungs 2× apart.
+- **Not changed:** the truth plane (`schema/`, `src/isaac_records`), question ids, the bundle format (1.25.0), the
+  protocol version (the new blocks sit outside every hashed file, so no run id moves), and the rule that nothing here
+  corrects, interprets or drops a scan.
+
 ### What `DEC-76`…`DEC-84` do NOT change
 - **The website's truth plane.** `schema/` and the `src/isaac_records` validators and export are unedited. *(True for `DEC-76`…`DEC-84`; `DEC-95` later re-vendored `schema/` and edited the truth plane, disclosed there.)* The only change in `src/isaac_records/cli.py` is the additive `import` / `bundle` dispatch.
 - **One hosted read changes, and it is a bug fix.** When an archive has acquisition files with the
