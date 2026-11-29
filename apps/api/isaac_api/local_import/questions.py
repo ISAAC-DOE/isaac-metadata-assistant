@@ -1348,7 +1348,15 @@ def consolidate(bundle: Mapping, *, compositions_out: dict | None = None, includ
                 "blocking": bool(required),
                 "affects_record": reaches,
                 **({"no_record_field": no_field} if no_field else {}),
-                "why": (f"The record cannot be exported until this is settled: the target schema requires {required}."
+                # slice 5f (DEC-105): one value written with and without the field's own unit is no disagreement
+                **({"unit_only": True, "informational": True, "allowed_decisions": []}
+                   if (unit_only := B.unit_only_conflict(cf, path)) and not required else
+                   {"unit_only": True} if unit_only else {}),
+                "why": ("One value, written with and without its unit: no disagreement, nothing to answer."
+                        if unit_only and not required else
+                        "The sources write ONE value, once with the field's own unit and once without: no disagreement; "
+                        "confirm it to record it." if unit_only else
+                        f"The record cannot be exported until this is settled: the target schema requires {required}."
                         if required else
                         f"The sources disagree about {no_field}: settling it records which reading is right, as "
                         "evidence, and changes no record." if no_field else
@@ -1357,7 +1365,8 @@ def consolidate(bundle: Mapping, *, compositions_out: dict | None = None, includ
                 "kind": "resolve_conflict",
                 "scope": scope,
                 "target_field_path": path,
-                "text": (f"The sources disagree ({cf['kind']}{', ' + str(cf['subject']) if cf['subject'] else ''}). "
+                "text": (("The sources write one value, with and without its unit (" if unit_only else "The sources disagree (")
+                         + f"{cf['kind']}{', ' + str(cf['subject']) if cf['subject'] else ''}). "
                          # r5f M7: a macro-versus-file-name set-point conflict says what it found (names, run, time slot)
                          + (f"{cf['explanation']} " if cf["kind"] == B.MACRO_SETPOINT_CONFLICT_KIND and cf.get("explanation") else "")
                          + answer["text"] + (S.technique_hints_left_out_sentence(code_left_out) if code_left_out else "")
@@ -1369,7 +1378,8 @@ def consolidate(bundle: Mapping, *, compositions_out: dict | None = None, includ
                 **({"code_hints_left_out": code_left_out} if code_left_out else {}),
                 "allowed_values": enum,
                 **answer["fields"],
-                "answer_command": answer["command"],
+                "answer_command": ("# nothing to answer: one value, written with and without its unit"
+                                   if unit_only and not required else answer["command"]),
             }
         )
 
@@ -1407,6 +1417,17 @@ def consolidate(bundle: Mapping, *, compositions_out: dict | None = None, includ
                                    "to ask." if applied_now else
                                    "Answered, and not applied yet to the current groups. "
                                    + str(pending.get("statement") or "")) + ")"}]
+    # slice 5f (DEC-105): the counter deduced from a file sequence (yellow) settles the positions it covers while no
+    # scientist answered; the question stays listed, as information with the reason, and any answer replaces it
+    from .grouping import counter_deduction
+
+    deduction = counter_deduction(bundle) if counter_gqs else None
+    dpos = set((deduction or {}).get("positions") or ())
+    from .grouping import deduction_joined_groups
+
+    # C1 (review of 5f): groups the deduction joined that nothing shows are repeats wait on this question: it is asked
+    unconfirmed = sorted(gid for gid, j in deduction_joined_groups(bundle).items() if not j["confirmed_by"]) \
+        if deduction else []
     for gq in counter_gqs:
         asked_positions = [int(p) for p in gq.get("positions") or () if isinstance(p, int)]
         # `last` is answered "no" when every position those last tokens sit at is said not to be a counter
@@ -1414,9 +1435,10 @@ def consolidate(bundle: Mapping, *, compositions_out: dict | None = None, includ
         # c16-r M5: a last-token position ruled either way (a counter, or not one) is answered
         ruled_at = set(said_counter) | set(said_not)
         open_last = [p for p in last_at if p not in ruled_at]
-        open_positions = [p for p in asked_positions if p not in said_counter and p not in said_not
+        open_positions = [p for p in asked_positions if p not in said_counter and p not in said_not and p not in dpos
                           and not (p == LAST_POSITION and last_at and not open_last)]
-        if asked_positions and not open_positions and not include_answered:
+        deduced_here = [p for p in asked_positions if p in dpos]
+        if asked_positions and not open_positions and not include_answered and not deduced_here:
             continue  # every position it asks about is answered: it drops out of the open list
         qid = _qid("experiment", "naming_counter_positions", str(gq.get("id") or gq.get("text") or ""))
         text = str(gq.get("text") or "Which filename token positions are run or acquisition counters?")
@@ -1451,9 +1473,16 @@ def consolidate(bundle: Mapping, *, compositions_out: dict | None = None, includ
                      "compares names), so no answer would join or free a group; it is listed for information only. A "
                      "number read from one of these tokens by its position (an electrode number, say) is still not "
                      "filled until the token is settled: its own question asks it.")
-        if asked_positions and not open_positions:
+        if deduced_here:
+            text += (f" {deduction['statement']} (rule {deduction['rule_id']}, yellow: shown in the review). "
+                     + (f"It joined {len(unconfirmed)} group(s) whose runs nothing shows are repeats (no repeat marker, "
+                        "not listed in one File Number table): they wait on your answer, so it is asked."
+                        if unconfirmed else
+                        "So it is not asked; an answer to it replaces this reading." if not open_positions else
+                        "The other positions are still asked."))
+        if asked_positions and not open_positions and not deduced_here:
             text += " Already answered: every position it asks about (" + ", ".join(map(_position_shown, asked_positions)) + ")."
-        elif len(open_positions) < len(asked_positions):
+        elif len(open_positions) < len(asked_positions) and not (deduced_here and not open_positions):
             text += (" Already answered: position(s) " + ", ".join(_position_shown(p) for p in asked_positions if p not in open_positions)
                      + f"; still open: {', '.join(map(_position_shown, open_positions))}.")
         text += (" If none of the open positions is a counter (the numbers name distinct samples, electrodes or "
@@ -1488,9 +1517,17 @@ def consolidate(bundle: Mapping, *, compositions_out: dict | None = None, includ
                 "answered": answered_positions,
                 # slice 5d (finding 13): an open question no answer can act on is not asked
                 **({"informational": True, "nothing_to_regroup": True} if moot else {}),
+                # slice 5f: deduced, and nothing else open: listed for information with the reason
+                **({"informational": True, "deduced": {k: deduction[k] for k in ("rule_id", "positions", "basis",
+                                                                                  "statement", "colour")}}
+                   if deduced_here and not open_positions and not unconfirmed else
+                   {"deduced": {k: deduction[k] for k in ("rule_id", "positions", "basis", "statement", "colour")}}
+                   if deduced_here else {}),
                 # r2-a M3: while a position is open the answer decides which runs are repeats, and a regroup keeps
                 # decided groups: it is asked before any group is confirmed, so it sorts first (`order` below)
-                "order_critical": not (asked_positions and not open_positions) and not moot,
+                "order_critical": (not (asked_positions and not open_positions) and not moot) or bool(
+                    deduced_here and unconfirmed),
+                **({"holds_joined_groups": unconfirmed} if deduced_here and unconfirmed else {}),
                 **({"deferred": deferred} if (deferred := counter_deferral(bundle)) else {}),
                 "answer_command": (
                     'isaac bundle decide <bundle_dir> --target experiment --decision set_counter_positions '
@@ -6319,3 +6356,91 @@ def _move_outside_optional_targets(buckets: dict, bundle: Mapping, group_of: Map
             add((f"run:{rid}", "optional_values", None, None), kind="optional_values", path=None, partition=None,
                 target={"kind": "missing_value", "id": tid}, run_id=rid, scope=f"run:{rid}", blocking=None,
                 field=field_of.get(tid), again=again)
+
+
+# --- slice 5f (DEC-105): every condition that holds a group back has a question with an id ----------------------------
+
+#: The id prefix of a group's OWN question (a problem only a decision on the group settles: confirm, split or reject).
+HELD_GROUP_PREFIX = "held-"
+
+
+def held_groups(bundle: Mapping, payload: Mapping) -> list[dict]:
+    """Slice 5f (finding: a group held back by a condition no listed question named): each PROPOSED record group no rule
+    took and no decision settled, with every reason it is held and, for each, the question that settles it — its id
+    (``question_id``: a question of ``payload``, a merge candidate's id, or ``held-<group id>`` for a problem only a
+    decision on the group settles) and the command that answers it. Pure."""
+    by_target: dict[tuple[str, str], Mapping] = {}
+    counter_q = None
+    for q in payload.get("questions") or ():
+        if q.get("kind") == "naming_counter_positions" and not q.get("informational"):
+            counter_q = q
+        for t in q.get("targets") or ():
+            by_target.setdefault((str(t.get("kind")), str(t.get("id"))), q)
+    status_of = B._decisions_by_target([d for d in bundle.get("scientist_decisions") or ()
+                                        if d.get("decision") in B.GROUP_STATUS_DECISIONS])
+    counter_open = B.naming_question_open(bundle, regroup_only=True)
+    merges = B.open_merge_counts(bundle)
+    dups = B.deduced_duplicate_runs(bundle)
+    from .grouping import deduction_joined_groups
+
+    joined = deduction_joined_groups(bundle)
+    dup_conflict: dict[str, str] = {}  # run id -> its duplicate-file-number conflict
+    for cf in bundle.get("conflicts") or ():
+        if cf.get("kind") == "duplicate_legacy_number":
+            for rid in cf.get("run_ids") or ():
+                dup_conflict.setdefault(rid, cf.get("conflict_id"))
+    out = []
+    for g in bundle.get("record_groups") or ():
+        gid = g.get("group_id")
+        if g.get("status") != "proposed" or B.taken_rule(g) or status_of.get(("record_group", gid)) is not None:
+            continue
+        problems = B.group_problems(bundle, g, counter_open=counter_open, open_merges=merges, duplicate_runs=dups,
+                                    joined=joined)
+        mine = {r.get("run_id") for r in bundle.get("runs") or () if r.get("run_key") in set(g.get("member_run_keys") or ())}
+        rows = []
+        own = []
+        for p in problems:
+            if "counter question" in p and counter_q is not None:
+                rows.append({"reason": p, "question_id": counter_q["question_id"],
+                             "answer_command": counter_q.get("answer_command"), "first": True})
+            elif "sources disagree" in p:
+                for cf in B.group_condition_conflicts(bundle, g):
+                    q = by_target.get(("conflict", str(cf.get("conflict_id")))) if cf.get("conflict_id") else None
+                    if q is not None:
+                        rows.append({"reason": f"{p}: {cf['condition']}", "question_id": q["question_id"],
+                                     "answer_command": q.get("answer_command")})
+                    else:
+                        own.append(f"{p}: {cf['condition']}")
+            elif "is also used for another run" in p and any(
+                    (q := by_target.get(("conflict", str(dup_conflict.get(rid))))) is not None for rid in mine):
+                cid = next(dup_conflict[rid] for rid in sorted(mine) if rid in dup_conflict
+                           and by_target.get(("conflict", str(dup_conflict[rid]))) is not None)
+                q = by_target[("conflict", str(cid))]
+                rows.append({"reason": p, "question_id": q["question_id"], "answer_command": q.get("answer_command")})
+            elif "open merge question" in p:
+                for mc in bundle.get("merge_candidates") or ():
+                    if mc.get("status") == "proposed" and gid in (mc.get("group_ids") or ()):
+                        ids = list(mc.get("group_ids") or ())
+                        rows.append({"reason": p, "question_id": mc.get("merge_candidate_id"),
+                                     "answer_command": (
+                                         f"isaac bundle decide <bundle_dir> --target {ids[0]} --decision merge "
+                                         f"--merge-with {' '.join(ids[1:])} --by \"<your name>\"  &&  isaac bundle group "
+                                         f"<bundle_dir> --regroup   # or keep them apart: isaac bundle decide <bundle_dir> "
+                                         f"--target {mc.get('merge_candidate_id')} --decision keep_apart --by \"<your name>\"")})
+            else:
+                own.append(p)
+        if own:
+            rows.append({"reason": "; ".join(own), "question_id": f"{HELD_GROUP_PREFIX}{gid}",
+                         "answer_command": (f"isaac bundle decide <bundle_dir> --target {gid} --decision confirm|reject "
+                                            "--by \"<your name>\"   # or split it: --decision split --split-into ... "
+                                            f"(`isaac bundle show <bundle_dir> group {gid}` shows it)")})
+        if rows:
+            out.append({"group_id": gid, "held_by": rows})
+    return out
+
+
+def held_question_ids(held: Sequence[Mapping]) -> list[str]:
+    """The ids of the questions of ``payload`` that hold a group (:func:`held_groups`), the counter question first."""
+    first = [r["question_id"] for h in held for r in h["held_by"] if r.get("first")]
+    rest = [r["question_id"] for h in held for r in h["held_by"] if not r.get("first")]
+    return list(dict.fromkeys(first + rest))

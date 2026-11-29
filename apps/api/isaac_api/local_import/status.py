@@ -121,6 +121,7 @@ def status(bundle_dir: Path, *, shown_as: str | None = None) -> dict:
     groups = bundle.get("record_groups") or ()
     live = Q.live_groups(bundle)
     live_ids = {g["group_id"] for g in live}
+    building = {g["group_id"] for g in live if B.group_builds_record(g)}
     by_status: dict[str, int] = {}
     for g in live:
         by_status[g.get("status") or "?"] = by_status.get(g.get("status") or "?", 0) + 1
@@ -220,17 +221,29 @@ def status(bundle_dir: Path, *, shown_as: str | None = None) -> dict:
         # slice 5d (finding 13): the counter question is asked FIRST (SKILL Step 5): a regroup keeps decided groups,
         # so "Next:" names it before any other question while an answer could still join or free a group and it is
         # not deferred (a question no answer can act on is not asked: naming_question_open(regroup_only=True))
-        "counter_question_first": B.naming_question_open(bundle, regroup_only=True) and not Q.counter_deferral(bundle),
+        # slice 5f review C1: also while the deduced counter joined groups nothing shows are repeats
+        "counter_question_first": (B.naming_question_open(bundle, regroup_only=True) or _unconfirmed_joins(bundle))
+        and not Q.counter_deferral(bundle),
         "processing": {"last_utc": _last_processing(bundle_dir), "live_results_by_state": dict(sorted(by_state.items())),
                        # 1.23.0 (DEC-101): curves with no warning the rule took into their records (yellow)
                        "curves_taken_by_rule": sum(1 for r in results if r.get("group_id") in live_ids
                                                    and B.taken_rule(r) == B.CURVE_CLEAN_RULE_ID),
+                       # slice 5f: of those, the curves whose group builds a record (confirmed, or taken by rule):
+                       # the others go into their records only once their groups are settled
+                       "curves_into_records": sum(1 for r in results if r.get("group_id") in building
+                                                  and B.taken_rule(r) == B.CURVE_CLEAN_RULE_ID),
                        "results_of_groups_no_longer_live": gone, "groups_awaiting_a_curve_decision": pending_curve,
                        "groups_not_processed": unprocessed},
         "last_validation": validation,
     }
     facts["next"] = _next_step(facts, shown_as or bundle_dir.name)
     return {"facts": facts, "lines": _lines(facts)}
+
+
+def _unconfirmed_joins(bundle: Mapping) -> bool:
+    from .grouping import deduction_joined_groups
+
+    return any(not j["confirmed_by"] for j in deduction_joined_groups(bundle).values())
 
 
 def _next_step(f: Mapping, shown_as: str) -> str:
@@ -250,9 +263,12 @@ def _next_step(f: Mapping, shown_as: str) -> str:
         return f"Propose the record groups: `isaac bundle group {d}`."
     if f.get("counter_question_first"):
         # slice 5d (finding 13): before any group is confirmed, and before the blocking questions
-        return (f"Ask the file-name counter question first, before any group is confirmed (a regroup keeps decided "
-                f"groups): `isaac bundle questions {d} --scope experiment` shows it (naming_counter_positions); record "
-                f"the answer, then `isaac bundle group {d} --regroup`.")
+        # slice 5f: it is THE gate — asked first and alone, because while it is open no group is taken by rule (so no
+        # record is built) and no value read through a run's file name is filled
+        return (f"Ask the file-name counter question first, and alone, before any other question and before any group "
+                f"is confirmed: while it is open no group is taken (so no record is built) and no value bound to a run "
+                f"by its file name is filled. `isaac bundle questions {d} --scope experiment` shows it "
+                f"(naming_counter_positions); record the answer, then `isaac bundle group {d} --regroup`.")
     if q.get("blocking"):
         return f"Answer the blocking questions, a few at a time: `isaac bundle questions {d} --blocking-only --limit 10`."
     p = f["processing"]
@@ -403,8 +419,12 @@ def _lines(f: Mapping) -> list[str]:
         states = ", ".join(f"{n} {s.replace('_', ' ')}" for s, n in p["live_results_by_state"].items())
         lines.append(f"Processing: last run {_day(p['last_utc']) or 'at an unknown time'}"
                      + (f"; {states}" if states else "; no result for a live group")
-                     + (f"; {p['curves_taken_by_rule']} curve(s) with no warning taken into their records (yellow, "
-                        "yours to approve or reject)" if p.get("curves_taken_by_rule") else "") + ".")
+                     + ((f"; {p['curves_taken_by_rule']} curve(s) with no warning taken into their records (yellow, "
+                         "yours to approve or reject)" if p.get("curves_into_records") == p["curves_taken_by_rule"] else
+                         f"; {p['curves_taken_by_rule']} curve(s) with no warning, which will go into their records "
+                         "once the groups are settled" + (f" ({p['curves_into_records']} already do)"
+                                                          if p.get("curves_into_records") else "")
+                         + " (yellow, yours to approve or reject)") if p.get("curves_taken_by_rule") else "") + ".")
     else:
         lines.append("Processing: not run yet.")
     lines.append(f"Next: {f['next']}")

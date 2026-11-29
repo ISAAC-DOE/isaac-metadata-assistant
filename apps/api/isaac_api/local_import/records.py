@@ -312,8 +312,76 @@ def same_value(path: str | None, a: Any, b: Any) -> bool:
         if path and path.endswith("_utc"):
             ia, ib = _instant(a), _instant(b)
             return ia is not None and ib is not None and ia == ib
-        return False
+        return unit_only_equal(path, a, b)
+    if unit_only_equal(path, a, b):
+        return True
     return json.dumps(a, sort_keys=True) == json.dumps(b, sort_keys=True)
+
+
+#: slice 5f (DEC-105): the unit a field's own name or description gives (``potential_setpoint_V``, ``cutoff_eV``, "…
+#: in eV"); a value written with that unit is the same value as the bare number in it.
+#: review of 5f (minor): a single letter is a unit only as a field-name suffix (``_V``, ``_K``, ``_M``), never read from a
+#: description, and the ambiguous ones (A: ampere or angstrom, C, h) not at all
+_UNIT_WORDS = ("eV", "keV", "meV", "mV", "mA_cm2", "mA", "uA", "mM", "nm", "um", "mm", "cm", "min", "Pa", "bar", "mbar",
+               "torr")
+_SUFFIX_ONLY_UNITS = ("V", "M", "K", "s")
+_PATH_UNIT = re.compile(r"_(" + "|".join(sorted(_UNIT_WORDS + _SUFFIX_ONLY_UNITS, key=len, reverse=True)) + r")$")
+_DESCRIBED_UNIT = re.compile(r"\bin (" + "|".join(sorted(_UNIT_WORDS, key=len, reverse=True)) + r")(?![A-Za-z0-9_])")
+_NUMBER_WITH_UNIT = re.compile(r"^\s*([-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)\s*([A-Za-z][A-Za-z0-9_/ ]*?)?\s*$")
+
+
+def field_unit(path: str | None) -> str | None:
+    """The unit the field at ``path`` is in, from its name (``…_eV``) or its schema description ("… in eV"), else
+    ``None``."""
+    if not path:
+        return None
+    m = _PATH_UNIT.search(path.rsplit(".", 1)[-1])
+    if m:
+        return m.group(1).replace("mA_cm2", "mA/cm2")
+    try:
+        node = B._schema_node(path)
+    except Exception:  # noqa: BLE001 - a path the schema does not hold has no described unit
+        node = None
+    d = _DESCRIBED_UNIT.search(str((node or {}).get("description") or ""))
+    return d.group(1) if d else None
+
+
+def _in_own_unit(path: str | None, x: Any) -> float | None:
+    """``x`` as a number in the field's own unit: a number, a number written as text, or a number written with the
+    field's own unit (``"9175.4 eV"`` for an eV field); else ``None`` (another unit is never converted)."""
+    if isinstance(x, bool):
+        return None
+    if isinstance(x, (int, float)):
+        return float(x)
+    if not isinstance(x, str):
+        return None
+    m = _NUMBER_WITH_UNIT.match(x)
+    if m is None:
+        return None
+    unit = (m.group(2) or "").strip()
+    if unit:
+        own = field_unit(path)
+        if own is None or unit.replace(" ", "").casefold() != own.replace("_", "/").casefold():
+            return None
+    try:
+        return float(m.group(1))
+    except ValueError:
+        return None
+
+
+def unit_only_equal(path: str | None, a: Any, b: Any) -> bool:
+    """Slice 5f (DEC-105): ``a`` and ``b`` differ only in writing the field's own unit (``"9175.4"`` and ``"9175.4 eV"``
+    for an eV field, ``0.4`` and ``"0.4 V"`` for a V field): one value, never a disagreement. At least one of them must
+    carry the unit; a field with no known unit compares text exactly, as before."""
+    if not (isinstance(a, str) or isinstance(b, str)):
+        return False
+    na, nb = _in_own_unit(path, a), _in_own_unit(path, b)
+    if na is None or nb is None:
+        return False
+    # only a written unit makes two spellings one value (a bare "0.4" against 0.4 is compared as before)
+    if not any(isinstance(x, str) and (m := _NUMBER_WITH_UNIT.match(x)) and (m.group(2) or "").strip() for x in (a, b)):
+        return False
+    return na == nb
 
 
 def _vouches_for(candidate: Mapping, e: Mapping, path: str | None, value: Any) -> bool:

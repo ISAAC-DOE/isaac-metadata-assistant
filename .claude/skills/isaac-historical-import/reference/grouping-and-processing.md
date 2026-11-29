@@ -33,6 +33,23 @@ A regroup keeps every decided group. So a counter answer given after a group is 
 `<isaac> bundle questions <bundle> --scope experiment` lists it first when grouping asks it.
 It asks which positions of the file name hold a running counter, not sample identity.
 
+**It is the gate.** While it is open no group is taken by rule (so no record is built) and no value bound to a run
+by its file name is filled. Ask it FIRST and ALONE, before any other question. Every `bundle questions` page has
+`groups_held`: each held group, why, and the question id and command that free it (`questions_first` puts the
+counter question first); a listed question that holds groups says how many (`holds_groups`).
+
+**Deduced, not asked** (`isaac.group.counter_from_sequence.v1`, yellow): the code reads the leading number as a file
+sequence when it is zero-padded in every sample run's name (alignment and standard runs without it are set aside, and
+the sentence names them), one per file (a repeat only with `_again`/`_repeat`), never out of the
+scans' own time order, and the logbook's File Number column lists the same numbers (or every run's start time
+rises with it). Never when the logbook names two such runs as different samples. The question is then
+`informational` with `deduced` and its sentence ("I read the leading number as a file sequence because …"):
+do not ask it; groups are proposed under it. A group it joined that nothing shows are repeats (no `_again`,
+not one File Number table) waits: then the question is asked (`holds_joined_groups`), first. It is in the review (`counter_deduction`): say its sentence there;
+the scientist's answer (either decision below) replaces it, then regroup. A logbook LINE that says so (not a
+table column) is a finding: `field_path` `grouping.counter_positions`, value the position (e.g. `1`), strength
+`stated`, its quote.
+
 - Its text shows real file names with the asked token in brackets. Show them as they are.
 - Ask: "does that number only count repeats of one measurement?"
 - Yes: `<isaac> bundle decide <bundle> --target experiment --decision set_counter_positions --positions 2,3 --by "<name>"`.
@@ -281,6 +298,7 @@ that, until the scientist's yes in the end review (Step 10) approves it (QC stat
 The scientist's approve or reject always replaces the rule.
 
 Page every result: `<isaac> bundle list <bundle> processing-results --state needs_review --limit 200`.
+Every result's kept and dropped scans, each drop with its reasons, in ONE call: add `--reasons` (no `show` per result).
 Never read `processing/processing_results.json`. Sort the rows into three sets.
 
 **A. Passed.** `verdict: pass`, `protocol: isaac.xas.v1`, and none of the flags in B.

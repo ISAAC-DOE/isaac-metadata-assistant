@@ -177,6 +177,12 @@ Write every finding to ONE JSON file (`isaac.reading_findings`) in a working fol
   can take: `<isaac> bundle fields <bundle>` (paths, plain names and how many runs each reaches; no
   values, so it is safe before the spot check). A field it does not list has no target here.
 - Vocabulary fields take one allowed value (see `bundle questions` → `allowed_values`).
+- A line that states the file names' numbers ARE file numbers ("file numbers are the first number of each name"):
+  `field_path` `grouping.counter_positions`, `value` the 1-based position (`1`), `applies_to.scope` `experiment`,
+  strength `stated`. It fills no field: the counter rule reads it (grouping-and-processing.md, the counter question).
+- A number written with the field's own unit ("9175.4 eV" for an eV field) is the same value as the bare number:
+  no disagreement. `after_loading.by_field.<path>.why_not_filled` says, per field, why a reading did not fill
+  (it waits on the file-name counter question, a conflict, the quote check, …).
 - For `context.electrochemistry.electrolyte` give the whole statement ("0.1 M KOH"); it is
   offered on both the name and the concentration for the scientist to split.
 - `context.electrochemistry.potential_setpoint_V` is a NUMBER in volts on the run's potential

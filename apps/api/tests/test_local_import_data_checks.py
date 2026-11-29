@@ -449,7 +449,7 @@ def test_the_checks_render_on_the_page_and_never_as_needing_you():
     checks = DC.beamtime_checks(_three_series())
     data = {"beamtime": "SYN_beamtime", "built": True, "stale": False, "records": [], "totals": {},
             "needs_first": [], "questions_left": [], "questions_unread": False, "completeness_held": 0,
-            "groups_asked": [], "curves_waiting": [], "guesses": [], "older_format": False, "format": "1.25.0",
+            "groups_asked": [], "curves_waiting": [], "guesses": [], "older_format": False, "format": "1.26.0",
             "data_checks": checks}
     page = RP.render_page(data)
     text = RP.visible_text(page)

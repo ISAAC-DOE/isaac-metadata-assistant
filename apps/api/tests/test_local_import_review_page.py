@@ -124,7 +124,7 @@ def _result(b: dict, rid: str) -> dict:
 
 
 def test_the_format_is_1_23_0_with_two_taking_rules_and_the_fill_rule_set_unchanged():
-    assert B.FORMAT_VERSION == "1.25.0" == B._VERSION_ORDER[-1] and B.FILL_RULE_SET == 6  # 1.24.0 (DEC-102)
+    assert B.FORMAT_VERSION == "1.26.0" == B._VERSION_ORDER[-1] and B.FILL_RULE_SET == 7  # 1.24.0 (DEC-102)
     assert "1.23.0" in B.CHANGES_ADDED_IN and "DEC-101" in B.CHANGES_ADDED_IN["1.23.0"]
     assert set(B.TAKEN_RULES) == {B.GROUP_CLEAN_RULE_ID, B.CURVE_CLEAN_RULE_ID}
     assert set(B.TAKEN_RULES.values()) == {B.COLOUR_YELLOW}  # a choice the skill made: never green
@@ -486,8 +486,9 @@ def test_the_final_check_lists_a_yellow_grouping_and_needs_the_same_yes(clean, t
 _IDS = re.compile(r"\b(?:rg-[0-9a-f]{6,}|cand-\d+|miss-\d+|conf-\d+|d-\d{5}|Q-[0-9a-f]{6,}|isaac\.[a-z_]+\.[a-z_.]+|p-zz)\b")
 
 
-def _page(bdir: Path) -> str:
-    assert cli.main(["bundle", "review", str(bdir), "--html"]) == 0
+def _page(bdir: Path, expect: int = 0) -> str:
+    # slice 5f: with no record built the page is still written and the exit is 1, as review --json's
+    assert cli.main(["bundle", "review", str(bdir), "--html"]) == expect
     return (bdir / RP.PAGE_DIR / RP.PAGE_FILE).read_text(encoding="utf-8")
 
 
@@ -554,7 +555,8 @@ def test_the_page_does_not_crash_with_no_records_and_no_processing(pristine_bund
     bdir = tmp_path / "b"
     shutil.copytree(pristine_bundle, bdir)  # imported, not grouped: no record, no processing
     out = tmp_path / "elsewhere" / "page.html"
-    assert cli.main(["bundle", "review", str(bdir), "--html", "--out", str(out)]) == 0
+    # slice 5f (inverted): no record built: the page is still written, and the exit is review --json's (1, its reason)
+    assert cli.main(["bundle", "review", str(bdir), "--html", "--out", str(out)]) == 1
     text = RP.visible_text(out.read_text(encoding="utf-8"))
     assert "No record is built yet" in text and "What needs you first" in text
     assert cli.main(["bundle", "review", str(bdir), "--out", str(out)]) == 2  # --out goes with --html
@@ -571,7 +573,7 @@ def test_an_older_bundle_is_stale_until_its_next_write_takes_the_clean_group(cle
     assert B.validate_bundle(old) == [] and B.needs_format_upgrade(old)
     assert not any(B.group_builds_record(g) for g in old["record_groups"])  # nothing taken under the old label
     assert ST.status(bdir)["facts"]["format"]["upgrade_on_next_write"] is True
-    assert "older version of the skill" in RP.visible_text(_page(bdir))
+    assert "older version of the skill" in RP.visible_text(_page(bdir, expect=1))  # no record built yet
     out = R.build_records(bdir)  # its write raises the label and takes the clean group
     saved = M.load(bdir)
     assert saved["format_version"] == B.FORMAT_VERSION and [d["group_id"] for d in out["drafts"]] == [gid]

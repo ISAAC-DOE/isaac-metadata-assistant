@@ -1218,6 +1218,12 @@ def cmd_bundle_list(args) -> int:
         items = [SN.list_row(bundle, r) for r in page]
     else:
         items = [_row(args.kind, r, status) for r in page]
+    if getattr(args, "reasons", False):
+        if args.kind != "processing-results":
+            _err("--reasons applies only to `processing-results`.")
+            return EXIT_USAGE
+        for item, r in zip(items, page):
+            item["scans"] = scan_reasons(r)
     cannot_export: dict[str, int] = {}
     if args.kind == "groups":
         extras = group_list_extras(bundle)
@@ -1284,6 +1290,36 @@ def cmd_bundle_list(args) -> int:
     # stays near 4 KB, and a row reads as a table row. Still one JSON document.
     print(_dumps_rows_inline(payload) if args.kind in INLINE_ROW_KINDS else json.dumps(payload, indent=1, ensure_ascii=False))
     return EXIT_OK
+
+
+def scan_reasons(result: Mapping) -> dict:
+    """Slice 5f: a result's scan decisions in one block (``list processing-results --reasons``): how many scans were
+    kept and dropped, the kept scans' ids, and each dropped scan with who decided (the rule or the scientist) and its
+    reasons, as the result's own decision table states them. ``{"table": None}`` for a result with no table (a legacy
+    result)."""
+    from .processing import engine_xas as EX
+
+    table = result.get(EX.DECISIONS_KEY) if isinstance(result.get(EX.DECISIONS_KEY), Mapping) else None
+    if table is None:
+        return {"table": None, "note": "this result has no scan-decision table (a legacy or non-ISAAC result)"}
+    kept, dropped = [], []
+    for row in table.get("rows") or ():
+        if not isinstance(row, Mapping):
+            continue
+        if row.get("decision") == "keep":
+            kept.append(str(row.get("scan_id")))
+            continue
+        reasons = []
+        for x in row.get("reasons") or ():
+            if isinstance(x, Mapping):
+                reasons.append({k: x[k] for k in ("code", "reason", "detail", "source") if k in x})
+            else:
+                reasons.append({"reason": str(x)})
+        dropped.append({"scan_id": row.get("scan_id"), "run": row.get("run"), "decided_by": row.get("decided_by"),
+                        "reasons": reasons,
+                        **({"note": (row.get("override") or {}).get("note")} if row.get("override") else {})})
+    return {"kept": len(kept), "dropped": len(dropped), "kept_scans": kept, "dropped_scans": dropped,
+            "rule": table.get("rule_id")}
 
 
 def _list_athena_merges(args) -> int:
@@ -2210,6 +2246,15 @@ def cmd_bundle_questions(args) -> int:
         reports: dict = {}  # composed once: consolidate's reports are reused by the minimum below
         payload = Q.consolidate(bundle, compositions_out=reports)
         rows = Q.filter_questions(payload, scope=args.scope, blocking_only=args.blocking_only, reports=reports)
+        # slice 5f: every condition that holds a group back is named with the question that settles it
+        # (`groups_held`, on every page, --blocking-only too: a held group builds no record), and each listed question
+        # that holds one says how many (`holds_groups`); the file-name counter question first: it is the gate
+        held = Q.held_groups(bundle, payload)
+        holds: dict[str, int] = {}
+        for h in held:
+            for r in h["held_by"]:
+                holds[r["question_id"]] = holds.get(r["question_id"], 0) + 1
+        rows = [{**q, "holds_groups": holds[q["question_id"]]} if q["question_id"] in holds else q for q in rows]
         kept = [q for q in rows if not (args.skip_deferred and q.get("deferred"))]
         if getattr(args, "distinguishing_only", False):
             kept = [q for q in kept if q.get("completeness")]  # the local completeness tier (completeness.py)
@@ -2268,6 +2313,14 @@ def cmd_bundle_questions(args) -> int:
             **Q.not_listed(unreachable, "--include-unreachable"),
             **Q.folded_answered_at_once(folded, "--each-group"),
             "minimum_for_one_group": minimum,
+            # slice 5f: every group held back, each reason with the question (id) and command that settles it
+            "groups_held": {"total": len(held), "groups": held[:20], "more": max(0, len(held) - 20),
+                            "questions_first": Q.held_question_ids(held)[:20],
+                            "note": ("a proposed group no rule took is held by these; each `question_id` is a question "
+                                     "listed here, a merge candidate, or `held-<group>` (a decision on the group "
+                                     "itself). " + ("The file-name counter question holds them: ask it FIRST and "
+                                                    "alone, then regroup." if any(r.get("first") for h in held
+                                                                                  for r in h["held_by"]) else ""))},
             **({} if no_context else {"context_note": QC.NOTE + " `bundle show <dir> question <id>` shows the "
                                                            "full context; --no-context leaves it out."}),
             **({"questions": page} if args.with_targets else _compact_page(page)),
@@ -2652,11 +2705,28 @@ def compact_build(result: Mapping) -> dict:
         drafts_omitted=max(0, len(drafts) - BUILD_ROWS_SHOWN),
         skipped_groups_total=len(skipped),
         skipped_by_status=dict(sorted(by_status.items(), key=lambda kv: str(kv[0]))),
-        skipped_reason="only a scientist-confirmed record group becomes a draft",
+        skipped_reason=_skipped_reason(result),
         full_list=(f"{R.DRAFTS_DIR}/index.json lists every draft and skipped group; pass --full to print them all. "
                    "`isaac bundle validate <bundle_dir>` says why each draft is not exportable."),
     )
     return out
+
+
+def _skipped_reason(result: Mapping) -> str:
+    """Slice 5f: why groups were skipped, true since groups can be taken by rule (1.23.0): a group becomes a draft when
+    the scientist confirmed it or the clean-group rule took it; the gate holding the others is named (the file-name
+    counter question first, as it holds every group while it is open)."""
+    from . import bundle as B
+
+    reasons = [str(g.get("reason") or "") for g in result.get("skipped_groups") or ()]
+    counter = sum(1 for r in reasons if "counter question" in r)
+    base = ("a record group becomes a draft when the scientist confirmed it or the clean-group rule took it "
+            f"({B.GROUP_CLEAN_RULE_ID}, yellow)")
+    if counter:
+        return (base + f"; {counter} group(s) wait on the file-name counter question, which holds every group while it "
+                "is open: ask it first (`isaac bundle questions <bundle_dir> --scope experiment`), then "
+                "`isaac bundle group <bundle_dir> --regroup`")
+    return base + "; each skipped group's `reason` says what holds it (`isaac bundle list <bundle_dir> groups`)"
 
 
 def cmd_bundle_build_records(args) -> int:
@@ -2704,11 +2774,25 @@ def cmd_bundle_review(args) -> int:
         except M.MutationRefused as exc:
             _err(str(exc))
             return exc.code
+        code = EXIT_OK
+        if not out.get("records"):
+            # slice 5f: no record built: the page is still written (it shows what waits), and the exit and the reason
+            # are review --json's (exit 1, "built no record"), so the two agree
+            try:
+                RV.review(bundle_dir, limit=1, shown_as=args.bundle_dir)
+            except RV.ReviewRefused as exc:
+                out = {**out, "no_record": str(exc),
+                       "statement": out["statement"] + " " + str(exc)}
+                code = exc.code
+            except M.MutationRefused:
+                pass
         if args.json:
             _print(out)
         else:
             print(out["statement"])
-        return EXIT_OK
+        if code != EXIT_OK:
+            _err(out["no_record"])
+        return code
     try:
         if args.accept:
             out = RV.accept(bundle_dir, by=args.by, orcid=args.orcid, note=args.note, fields=args.field,
@@ -3247,6 +3331,8 @@ def build_parser(prog: str = "isaac") -> argparse.ArgumentParser:
     q.add_argument("--offset", type=int, default=0)
     q.add_argument("--state", help="candidates: filter by value_state; processing-results: filter by state")
     q.add_argument("--no-values", action="store_true", help="candidates only: omit parser values (records no exposure)")
+    q.add_argument("--reasons", action="store_true", help="processing-results only: every result's kept and dropped "
+                   "scans, each drop with its reasons, in one call (no `show` per result)")
     q.add_argument("--all", action="store_true", help="groups: also list merged, rejected and split groups (decision history); "
                    "merge-candidates: also list those with fewer than two live groups (they propose nothing); "
                    "processing-results: also list the results of groups that no longer exist or are not live; "

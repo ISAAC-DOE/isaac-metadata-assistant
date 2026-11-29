@@ -137,7 +137,7 @@ def test_filled_is_a_value_state_and_never_a_parser_state():
                                  B.FILL_READING_STATED_RULE_ID, B.FILL_READING_INFERRED_RULE_ID,
                                  B.FILL_SETPOINT_NAME_RULE_ID, B.FILL_CONTROL_MODE_RULE_ID} | B.FOLDER_FILL_RULES \
         | B.CARRY_RULES  # 1.24.0 (DEC-102): answers carry over
-    assert B.FORMAT_VERSION == "1.25.0" == B._VERSION_ORDER[-1]  # 1.24.0: answers carry over (DEC-102); 1.22.0: guesses (DEC-100); 1.21.0: the end review (DEC-99), no new rule
+    assert B.FORMAT_VERSION == "1.26.0" == B._VERSION_ORDER[-1]  # 1.24.0: answers carry over (DEC-102); 1.22.0: guesses (DEC-100); 1.21.0: the end review (DEC-99), no new rule
     for rule_id, text in B.FILL_RULES.items():
         assert text.startswith(rule_id + ": ") and text.count(". ") == 0, rule_id  # one sentence, named by its id
     with pytest.raises(ValueError):
@@ -382,6 +382,8 @@ def test_the_grouping_step_records_a_readable_naming_outcome(bdir):
 
     assert ST.status(bdir)["facts"]["naming"] == "not_grouped"
     M.group(bdir)
+    # slice 5f: the corpus's File Number column lets the counter be deduced, but it joins no runs here (files 04 and
+    # 05 stay apart by their conditions), so nothing is stored and the naming reads as before
     assert M.load(bdir)["grouping_questions"] == [] and ST.status(bdir)["facts"]["naming"] == "grouped_no_counter_question"
 
 
@@ -991,11 +993,11 @@ def test_a_newer_fill_rule_set_is_refused_never_rewritten(bdir):
     assert (bdir / "bundle.json").read_bytes() == before
 
 
-def test_the_longest_upgrade_note_from_1_2_0_fits_the_6000_limit():
+def test_the_longest_upgrade_note_from_1_2_0_fits_the_8000_limit():
     """ROUND 3 MINOR 7: from 1.2.0, with every newly writable field, every missing import rule, and the run lists of
     1.11.0, 1.13.0 and 1.16.0 at their window of five plus "...", the statement fits the schema's bound."""
     limit = B.bundle_schema()["properties"]["format_upgrades"]["items"]["properties"]["statement"]["maxLength"]
-    assert limit == 6000
+    assert limit == 8000  # 1.26.0 (slice 5f): 6000 before; from 1.2.0 every later note passed it
     rules = [(st, rid) for _v, listed in B.IMPORT_RULES_ADDED_IN.items() for st, rid in listed]
     many = [f"run-{n:05d}" for n in range(10_000, 10_500)]
     statement = B.upgrade_statement("1.2.0", sorted(B._writable_paths()), rules, many, many[100:], many[200:])
@@ -1007,6 +1009,9 @@ def test_the_longest_upgrade_note_from_1_2_0_fits_the_6000_limit():
 
 CELL = "context.electrochemistry.cell_type"
 _COUNTER_OPEN_AT_1 = [{"kind": "naming_counter_positions", "positions": [1], "id": "syn", "text": "SYN?"}]
+#: slice 5f: "I don't know" to the counter question: it stays open, and no deduction replaces the answer
+_DEFER = [{"decision_id": "d-00009", "target": {"kind": "experiment", "id": "experiment"}, "decision": "defer",
+           "decided_by": {"name": "SYN Scientist"}}]
 
 
 @pytest.fixture()
@@ -1037,7 +1042,11 @@ def test_a_section_bound_only_by_the_names_sample_number_waits_for_the_naming(se
     c = _cell_of(b)
     assert c["value"] == "h_cell" and "the number is the only link" in c["rule"]
     assert B.naming_check(b) == "not_grouped" and c["value_state"] == B.STATE_CANDIDATE_EXTRACTED and "fill" not in c
-    assert _state_with(b, grouping_questions=_COUNTER_OPEN_AT_1) == B.STATE_CANDIDATE_EXTRACTED
+    # slice 5f (inverted): this beamtime's File Number column lists the names' leading numbers, so the counter at
+    # position 1 is DEDUCED (isaac.group.counter_from_sequence.v1) and the naming is settled: filled
+    assert _state_with(b, grouping_questions=_COUNTER_OPEN_AT_1) == B.STATE_FILLED
+    # ...and while the question is open with no deduction (the scientist said "I don't know"), it waits
+    assert _state_with(b, grouping_questions=_COUNTER_OPEN_AT_1, scientist_decisions=_DEFER) == B.STATE_CANDIDATE_EXTRACTED
     assert _state_with(b, grouping_questions=[]) == B.STATE_FILLED  # grouped, no counter question
     decided = [{"decision_id": "d-00001", "target": {"kind": "experiment", "id": "experiment"},
                 "decision": B.NOT_COUNTER_DECISION, "not_counter_positions": [1], "decided_by": {"name": "SYN Scientist"}}]
@@ -1059,6 +1068,7 @@ def test_a_section_that_lists_file_numbers_binds_by_the_legacy_number_and_is_not
                     n[side].update(file_numbers=[9], sample_number=None)
     c["rule"] = c["rule"].replace("the heading names no sample, so the number is the only link", "it lists the file")
     x["grouping_questions"] = _COUNTER_OPEN_AT_1
+    x["scientist_decisions"] = list(_DEFER)  # slice 5f: else the counter is deduced from the File Number column
     assert B.naming_check(x) == "counter_question_open"
     assert _cell_of(B.apply_derivations(x))["value_state"] == B.STATE_FILLED
     # the evidence for "no counter decision changes the legacy number": decide position 1 IS a counter, regroup, and

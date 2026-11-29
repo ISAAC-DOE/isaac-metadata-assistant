@@ -407,7 +407,24 @@ def page_data(bundle_dir: Path) -> dict:
             "completeness_held": completeness_held, "groups_asked": asked_groups, "curves_waiting": waiting_curves,
             "guesses": sorted(guesses.values(), key=lambda r: (r["label"] != "guess", -r["records"], r["field"])),
             "older_format": B.needs_format_upgrade(bundle), "format": bundle.get("format_version"),
-            "data_checks": checks}
+            "data_checks": checks,
+            # slice 5f (DEC-105): the counter deduced from a file sequence (yellow), said in plain words
+            "counter_deduction": _counter_said(bundle)}
+
+
+def _counter_said(bundle: Mapping) -> str | None:
+    try:
+        from . import grouping as G
+
+        d = G.counter_deduction(bundle)
+        joined = G.deduction_joined_groups(bundle, d) if d else {}
+    except Exception:  # noqa: BLE001 - the page stands without it
+        return None
+    if not d:
+        return None
+    # the groups it JOINED, named (review of 5f, minor): a wrong merge is visible at the end review
+    return d["statement"] + (" It joined: " + "; ".join(" + ".join(map(str, j["stems"])) for j in list(joined.values())[:10])
+                             + "." if joined else " It joined no runs.")
 
 
 def _curve_ask(path: str) -> str:
@@ -666,6 +683,10 @@ def render_page(data: Mapping) -> str:
             f'<li>{_marker(B.COLOUR_YELLOW, g["label"])} <b>{_e(g["field"])}</b>: {_e(g["value"])} '
             f'<span class="muted">({g["records"]} record(s))</span> — {_source(g["source"])}</li>'
             for g in data["guesses"][:60]) + "</ul>")
+    if data.get("counter_deduction"):
+        parts.append("<h2>Worked out from the file names</h2>")
+        parts.append(f'<ul class="plain"><li>{_marker(B.COLOUR_YELLOW, "worked out")} {_e(data["counter_deduction"])}'
+                     "</li></ul>")
     if data.get("data_checks"):
         parts += _checks_section(data["data_checks"])
     if data["records"]:
