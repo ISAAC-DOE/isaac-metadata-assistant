@@ -22,6 +22,9 @@ field: a colour marker with its words ("From your files", "Your answer", "My gue
 "Needs you", "Not stated — optional"), the value, and where it came from; and the processed curve's plot with the scans kept and left out.
 Red is only what the record needs and nobody knows; grey is optional and not stated, nothing needed. Changes are made by
 telling you in the chat: record the answer, build the records again, and write the page again.
+**No record built:** `review --html` still writes the page (it shows what waits) and, like `review --json`, exits 1
+with the same reason ("built no record"): say the reason, open the page, go back to the step it names. A counter
+deduced from a file sequence is on the page under "Worked out from the file names": say it in the review.
 `<isaac> bundle validate <bundle>` runs every check on each draft: the draft checks, an export dry run, the official
 schema, and the offline portal check.
 
@@ -35,7 +38,7 @@ The reply of `validate` opens with:
 
 Explain the counts first ("all 78 lack the producing group; 70 wait for a curve approval; 5 have no protocol").
 Open `validation/<group id>.json` only for a group those leave unexplained.
-`nothing_validated` means no group is confirmed yet: go back to Step 5.
+`nothing_validated` means no group is confirmed or taken by rule yet (often the file-name counter question still holds them all): go back to Step 5.
 
 ### Verdicts, in plain words, and the fix
 

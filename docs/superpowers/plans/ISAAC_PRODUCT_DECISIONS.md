@@ -1008,6 +1008,34 @@ unblock requests go to Hao.** The operator package for this handoff is
 the paste-ready discovery prompt is
 [`docs/hao-production-ai-execution-prompt-2026-09-17.md`](../../hao-production-ai-execution-prompt-2026-09-17.md).
 
+### DEC-105
+*(2026-11-28; slice 5f: the file-name counter, and what a second fresh-session run found. The orchestrator's brief,
+from a fresh Claude session that ran the skill on a real 94-run beamtime with only SKILL.md and the folder; no real
+data, file or name is in the repository.)*
+
+**The file-name counter is deduced from a file sequence (yellow), and the counter question, when it is still asked,
+is the gate: asked first and alone.** Format 1.26.0, fill rule set 7. Extends `DEC-101`–`DEC-104`. Contract: §9
+"What 1.26.0 added".
+
+- **The finding.** One unanswered counter question held every group back and blocked every fill from readings bound
+  to runs by their names: 0 values filled, no record. The logbook's File Number column listed the same numbers in
+  order. With the question answered (simulated) the beamtime went from 13 blocking questions to 2 and every record built.
+- **The rule** (`isaac.group.counter_from_sequence.v1`): a zero-padded number unique per file (a repeat only with a
+  repeat marker), never out of the scans' own time order, that the logbook states as file numbers (a File Number
+  column, or a stated reading `grouping.counter_positions`) or that rises with every run's start time, is a counter.
+  Never when the logbook names two runs that differ only there as different samples. Yellow; shown in the review;
+  any scientist answer to the counter question replaces it.
+- **Also:** a value written with and without the field's own unit is one value; every condition that holds a group
+  back has a question id and a command (`groups_held`); the environment-convention question has its plain ask;
+  `review --html` with no record exits 1 as `review --json` does and still writes the page; `list processing-results
+  --reasons`; the skill runs the spot check unless the scientist says to skip it (it is cheap).
+- **An ex situ measurement ran no reaction.** For a run whose environment is `ex_situ` — stated, answered, or filled
+  by a rule (a YELLOW fill, such as a dry run's ex situ, lifts it too; the end review lists that yellow environment)
+  — `context.reaction.drive` and `.catalysis` are not required, and its record carries no `context.reaction` unless
+  both are given. An answered reaction left out this way is said in the end review and on its page, and that run's
+  drive and catalysis are offered (not blocking); a reaction from a fill or a beamtime fact is left out unsaid.
+- **Not changed:** the truth plane (`schema/`, `src/isaac_records`) is unedited; question ids are unchanged.
+
 ### DEC-36 — Settings is grouped, not collapsed: "Advanced" is a label on a flat tablist
 *(2026-09-15, in response to the owner's "Settings simplified with developer material under
 Advanced")*

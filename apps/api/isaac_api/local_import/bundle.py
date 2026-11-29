@@ -202,7 +202,15 @@ FORMAT_ID = "isaac.local-import-bundle"
 #: label no longer stops a fill (:func:`bare_label_reading`), so a rule set 5 bundle is STALE where a value moves. The
 #: taken block is re-derived under a narrower counter gate (``naming_question_open(regroup_only=True)``), so it is
 #: checked only on a 1.25.0+ label (:data:`TAKEN_REVISED_AT`): an older label's next write re-derives it.
-FORMAT_VERSION = "1.25.0"
+#: 1.26.0 (slice 5f, DEC-105): the file-name counter DEDUCED from a file sequence (:data:`grouping.COUNTER_DEDUCTION_RULE_ID`,
+#: yellow): a zero-padded number unique per file and never out of time order, which the logbook states as file numbers
+#: (or which rises with every run's start time), is a counter while no scientist answered the counter question; groups
+#: are proposed under it, the question is listed as information with the reason (``deduced``), and the naming counts as
+#: settled (:func:`naming_check` ``deduced``). The findings field ``grouping.counter_positions`` (a reading recorded on
+#: the cited source) is the stated witness. A 1.25.0 validator derives other taken blocks and fills from the same bundle,
+#: hence the version; :data:`FILL_RULE_SET` 7 (name-bound readings fill under the deduction), and the taken block is held
+#: to this build's derivation from a 1.26.0 label (:data:`TAKEN_REVISED_AT`).
+FORMAT_VERSION = "1.26.0"
 #: The electrochemical control mode. Its allowed values are the official schema's enum (read at
 #: runtime by :func:`value_problem`); the schema's conditional rules key the set-point a record
 #: requires on it (:func:`required_record_paths`). Never defaulted, never derived.
@@ -228,7 +236,7 @@ VALUE_IDS_APPEND_FROM = "1.5.0"
 IMPORT_RULES_ADDED_IN: Mapping[str, tuple] = {
     "1.4.0": (("generic:ssrl_xdc_v1", "ssrl_xdc_scan_start_v1"),),
 }
-_VERSION_ORDER = ("1.0.0", "1.1.0", "1.2.0", "1.3.0", "1.4.0", "1.5.0", "1.6.0", "1.7.0", "1.8.0", "1.9.0", "1.10.0", "1.11.0", "1.12.0", "1.13.0", "1.14.0", "1.15.0", "1.16.0", "1.17.0", "1.18.0", "1.19.0", "1.20.0", "1.21.0", "1.22.0", "1.23.0", "1.24.0", "1.25.0")
+_VERSION_ORDER = ("1.0.0", "1.1.0", "1.2.0", "1.3.0", "1.4.0", "1.5.0", "1.6.0", "1.7.0", "1.8.0", "1.9.0", "1.10.0", "1.11.0", "1.12.0", "1.13.0", "1.14.0", "1.15.0", "1.16.0", "1.17.0", "1.18.0", "1.19.0", "1.20.0", "1.21.0", "1.22.0", "1.23.0", "1.24.0", "1.25.0", "1.26.0")
 #: A change a format version made that moves no eligibility and adds no import rule, but that the
 #: first save by a newer build still DISCLOSES in its ``format_upgrades`` entry (never silently).
 CHANGES_ADDED_IN: Mapping[str, str] = {
@@ -295,8 +303,9 @@ CHANGES_ADDED_IN: Mapping[str, str] = {
                "decision wins"),
     "1.24.0": ("1.24.0 carries answers over, yellow (DEC-102): within a sample, to sibling samples, and from earlier "
                "beamtimes with the answer memory on; any answer beats them"),
-    # kept short: an older bundle's upgrade note appends every later note, within format_upgrades' 6000 characters
+    # kept short: an older bundle's upgrade note appends every later note, within format_upgrades' 8000 characters (6000 before 1.26.0)
     "1.25.0": "1.25.0: strength contradicts_locator; a bare label no longer stops a fill (DEC-103)",
+    "1.26.0": "1.26.0: the file-name counter deduced from a file sequence, yellow until confirmed (DEC-105)",
 }
 #: A field composed into a draft only beside another of the SAME run (interim decision for the
 #: set-point, pending domain-owner review; ``records.compose_group`` applies it). The CURRENT
@@ -922,7 +931,7 @@ TAKEN_FROM_FORMAT = "1.23.0"
 #: 1.25.0 (slice 5d, finding 13): the format whose taken rule this build derives (a counter question no answer can act
 #: on no longer holds a group). A 1.23.0/1.24.0 label's stored blocks were derived by the older gate: the validator
 #: does not hold them to this build's (STALE, never INVALID), and the next write, which raises the label, re-derives.
-TAKEN_REVISED_AT = "1.25.0"
+TAKEN_REVISED_AT = "1.26.0"  # slice 5f: the counter deduction moves the counter gate
 #: The QC status the END REVIEW's yes states for each clean curve it listed (the scientist's word, bound by the
 #: listing's digest: ``review.accept``); never written by the rule itself.
 CURVE_REVIEW_QC_STATUS = "valid"
@@ -997,18 +1006,45 @@ def group_condition_conflicts(bundle: Mapping, group: Mapping) -> list[dict]:
         key = _conflict_condition(c, cand, classify_key, CLASS_BOOKKEEPING)
         if key is None:
             continue
+        # slice 5f (re-review): one value written with and without its unit (9175.4 / 9175.4 eV, the engine's
+        # same_value_different_unit_spelling), or one environment in two words (NoElectrolyte / dry / ex_situ): no
+        # disagreement about a condition
+        path = (cand.get(c.get("candidate_id")) or {}).get("target_field_path")
+        if unit_only_conflict(c, path) or _engine_unit_spelling(cand.get(c.get("candidate_id"))) or condition_readings_agree(
+                [r.get("value") for r in c.get("readings") or () if isinstance(r, Mapping)]):
+            continue
         out.append({"conflict_id": c.get("conflict_id"), "condition": key,
                     "readings": [r.get("value") for r in c.get("readings") or () if isinstance(r, Mapping)],
+                    # slice 5f: where each reading came from, so every hold shows both readings and their sources
+                    "witnesses": [{"value": r.get("value"),
+                                   "from": [" @ ".join(str(x) for x in (w.get("relative_path"), w.get("locator")) if x)
+                                            for w in r.get("witnesses") or () if isinstance(w, Mapping)][:3]}
+                                  for r in c.get("readings") or () if isinstance(r, Mapping)],
                     "run_ids": sorted(set(c.get("run_ids") or ()) & mine)})
     # the group's own grouping basis reading a condition two ways (kind conflicting) is one too
     for cat in ("sample", "technique", "environment", "conditions", "unclassified"):
         section = (group.get("basis") or {}).get(cat) if isinstance(group.get("basis"), Mapping) else None
         for key, part in (section.items() if isinstance(section, Mapping) else ()):
-            if isinstance(part, Mapping) and part.get("kind") == "conflicting" and classify_key(str(key)) != CLASS_BOOKKEEPING:
+            if (isinstance(part, Mapping) and part.get("kind") == "conflicting" and classify_key(str(key)) != CLASS_BOOKKEEPING
+                    and not condition_readings_agree(list(part.get("readings") or ()))):
                 if not any(o["condition"] == key for o in out):
                     out.append({"conflict_id": None, "condition": str(key),
-                                "readings": list(part.get("readings") or ()), "run_ids": sorted(mine)})
+                                "readings": list(part.get("readings") or ()),
+                                "witnesses": _basis_witnesses(bundle, part, cand), "run_ids": sorted(mine)})
     return out
+
+
+def _basis_witnesses(bundle: Mapping, part: Mapping, cand: Mapping) -> list[dict]:
+    """Slice 5f: for a group basis read two ways, each candidate's value and where it was read (file and locator)."""
+    path_of = {s.get("source_id"): s.get("relative_path") for s in bundle.get("sources") or () if isinstance(s, Mapping)}
+    out = []
+    for cid in part.get("candidate_ids") or ():
+        c = cand.get(cid) or {}
+        where = [" @ ".join(str(x) for x in (path_of.get(e.get("source_id")) or e.get("source_id"), e.get("locator")) if x)
+                 for e in c.get("evidence") or () if isinstance(e, Mapping) and e.get("method") != "ai_interpretation"]
+        out.append({"value": c.get("value") if c.get("value") is not None else (c.get("observed_literals") or [None])[0],
+                    "from": where[:3]})
+    return out[:10]
 
 
 #: The conflict kinds that are bookkeeping, never a condition: two runs sharing a file counter, a macro that declares a
@@ -1043,7 +1079,8 @@ def _conflict_condition(c: Mapping, cand: Mapping, classify_key, bookkeeping: st
 
 
 def group_problems(bundle: Mapping, group: Mapping, *, counter_open: bool | None = None,
-                   open_merges: Mapping[str, int] | None = None) -> list[str]:
+                   open_merges: Mapping[str, int] | None = None, duplicate_runs: Mapping[str, str] | None = None,
+                   joined: Mapping[str, Mapping] | None = None) -> list[str]:
     """1.23.0 (:data:`GROUP_CLEAN_RULE`): why a PROPOSED record group is asked rather than taken by rule, in plain words
     (``[]``: it is clean). ``counter_open`` and ``open_merges`` (group id -> open merge candidates naming it) may be read
     once by a caller deriving many groups."""
@@ -1065,7 +1102,9 @@ def group_problems(bundle: Mapping, group: Mapping, *, counter_open: bool | None
                         }[code])
     if group.get("condition_violations"):
         out.append("its runs' conditions differ")
-    if group.get("merged_despite_engine_reading"):
+    # slice 5f (re-review): one value written with and without its unit is no misreading of a file name
+    if any(not (isinstance(d, Mapping) and d.get("kind") == "same_value_different_unit_spelling")
+           for d in group.get("merged_despite_engine_reading") or ()):
         out.append("its runs were grouped although the reader misread part of a file name")
     if group_condition_conflicts(bundle, group):
         out.append("the sources disagree about a condition of one of its runs")
@@ -1073,11 +1112,37 @@ def group_problems(bundle: Mapping, group: Mapping, *, counter_open: bool | None
         counter_open = naming_question_open(bundle, regroup_only=True)
     if counter_open:
         out.append("the file-name counter question is not answered yet")
+    if joined is None:
+        from .grouping import deduction_joined_groups
+
+        joined = deduction_joined_groups(bundle)
+    j = joined.get(group.get("group_id"))
+    if j is not None and not j.get("confirmed_by"):
+        # C1 (review of 5f): the deduced counter joined runs nothing shows are repeats (three electrodes measured once
+        # each rise with time too): the group waits on the counter question; fills and other groups are released
+        out.append("the deduced counter joined its runs and nothing shows they are repeats of one measurement: the "
+                   "file-name counter question decides it")
+    if duplicate_runs is None:
+        duplicate_runs = deduced_duplicate_runs(bundle)
+    if duplicate_runs:
+        mine = {r.get("run_id") for r in bundle.get("runs") or () if r.get("run_key") in set(group.get("member_run_keys") or ())}
+        nums = sorted({duplicate_runs[rid] for rid in mine if rid in duplicate_runs})
+        if nums:
+            out.append(f"its file number {', '.join(nums)} is also used for another run (the counter was deduced)")
     if open_merges is None:
         open_merges = open_merge_counts(bundle)
     if open_merges.get(group.get("group_id")):
         out.append("it may be the same measurement as another group (an open merge question)")
     return list(dict.fromkeys(out))
+
+
+def deduced_duplicate_runs(bundle: Mapping) -> dict[str, str]:
+    """Slice 5f: ``run_id -> file number`` for the runs that share a file number while the counter is DEDUCED
+    (``grouping.counter_deduction`` ``duplicate_numbers``): their groups are asked, never taken by rule."""
+    from .grouping import deduction_in_use
+
+    d = deduction_in_use(bundle)
+    return {rid: x["number"] for x in (d or {}).get("duplicate_numbers") or () for rid in x["run_ids"]}
 
 
 def open_merge_counts(bundle: Mapping) -> dict[str, int]:
@@ -1149,10 +1214,15 @@ def _derive_taken(bundle: dict, status_of: Mapping, state_of: Mapping) -> None:
     # slice 5d (finding 13): a group waits on the counter question only while an answer could still join or free it
     counter_open = naming_question_open(bundle, regroup_only=True)
     merges = open_merge_counts(bundle)
+    dups = deduced_duplicate_runs(bundle)
+    from .grouping import deduction_joined_groups
+
+    joined = deduction_joined_groups(bundle)
     for g in groups:
         decided = status_of.get(("record_group", g["group_id"])) is not None
         if not decided and g.get("status") == "proposed" and not group_problems(bundle, g, counter_open=counter_open,
-                                                                                  open_merges=merges):
+                                                                                  open_merges=merges,
+                                                                                  duplicate_runs=dups, joined=joined):
             g[TAKEN_KEY] = {"rule_id": GROUP_CLEAN_RULE_ID}
         else:
             g.pop(TAKEN_KEY, None)
@@ -1183,7 +1253,9 @@ def _derive_taken(bundle: dict, status_of: Mapping, state_of: Mapping) -> None:
 #: 5: slice 5c (DEC-102, format 1.24.0): answers carry over (:data:`CARRY_RULES`).
 #: 6: slice 5d (DEC-103, format 1.25.0): a reading that is only a sample's own label no longer dissents
 #: (:func:`bare_label_reading`), and a ``contradicts_locator`` reading dissents (:data:`CONTRADICTS_LOCATOR`).
-FILL_RULE_SET = 6
+#: 7: slice 5f (DEC-105, format 1.26.0): a reading bound to its run by the run's name fills once the counter is deduced
+#: from a file sequence (:data:`NAMING_SETTLED` ``deduced``), and unit-only spellings of one value agree.
+FILL_RULE_SET = 7
 #: The format a bundle STORES fills at. A 1.2.0-1.17.0 bundle (one the next save raises to this build's version) is
 #: derived with fills too, so its stored states disagree with this build's: STALE, not INVALID (:func:`stale_eligibility`).
 FILLS_FROM_FORMAT = "1.18.0"
@@ -2901,7 +2973,7 @@ def naming_question_open(bundle: Mapping, *, regroup_only: bool = False) -> bool
     join or free a group, so the counter question is not asked (questions.consolidate marks it informational) and no
     group waits on it; the default (the fill gate) is unchanged, because a number read from that token by position
     (an electrode number) is still wrong if the token is a counter."""
-    from .grouping import LAST_POSITION, counter_answer_acts, last_token_positions
+    from .grouping import LAST_POSITION, counter_answer_acts, counter_deduction, last_token_positions
 
     said_counter: set = set()
     for d in bundle.get("scientist_decisions") or ():
@@ -2911,9 +2983,12 @@ def naming_question_open(bundle: Mapping, *, regroup_only: bool = False) -> bool
             said_counter = {p for p in d.get("positions") or () if isinstance(p, int) and not isinstance(p, bool)}
     said_not = set(not_counter_positions(bundle))
     ruled = said_counter | said_not
-    for gq in bundle.get("grouping_questions") or ():
-        if not isinstance(gq, Mapping) or gq.get("kind") != "naming_counter_positions":
-            continue
+    gqs = [gq for gq in bundle.get("grouping_questions") or ()
+           if isinstance(gq, Mapping) and gq.get("kind") == "naming_counter_positions"]
+    if gqs:
+        # slice 5f (DEC-105): a position the counter deduction covers is settled (yellow) while no scientist answered
+        ruled |= set((counter_deduction(bundle) or {}).get("positions") or ())
+    for gq in gqs:
         asked = [int(p) for p in gq.get("positions") or () if isinstance(p, int) and not isinstance(p, bool)]
         if not asked:
             return True  # a counter question that names no position: open until a scientist answers it
@@ -2943,11 +3018,18 @@ def naming_check(bundle: Mapping) -> str:
            and decider_name_problem((d.get("decided_by") or {}).get("name")) is None
            for d in bundle.get("scientist_decisions") or ()):
         return "decided"
-    return "grouped_no_counter_question" if isinstance(bundle.get("grouping_questions"), list) else "not_grouped"
+    if not isinstance(bundle.get("grouping_questions"), list):
+        return "not_grouped"
+    from .grouping import deduction_in_use
+
+    # slice 5f (DEC-105): the counter deduced from a file sequence (yellow; any scientist answer replaces it), where it
+    # settles a position the grouping step stored on its counter question
+    return "deduced" if deduction_in_use(bundle) else "grouped_no_counter_question"
 
 
-#: :func:`naming_check` outcomes under which a position-read file-name value may be filled.
-NAMING_SETTLED = frozenset({"decided", "grouped_no_counter_question"})
+#: :func:`naming_check` outcomes under which a position-read file-name value may be filled (``deduced``: slice 5f,
+#: :data:`grouping.COUNTER_DEDUCTION_RULE_ID`, the counter worked out from a file sequence, yellow until confirmed).
+NAMING_SETTLED = frozenset({"decided", "grouped_no_counter_question", "deduced"})
 
 
 def _position_dependent(e: Mapping) -> bool:
@@ -3044,7 +3126,9 @@ def fill_context(bundle: Mapping, decision_of: Mapping | None = None) -> dict:
         "naming_settled": apply and naming_check(bundle) in NAMING_SETTLED,
         "readings_of": _readings_of(bundle, decision_of) if apply else {},
         "acquisition_only": apply and _acquisition_only(bundle),
+        # slice 5f (DEC-105): a conflict only in writing the field's own unit names no disagreement for a fill
         "conflict_ids_of": conflict_ids_by_candidate(bundle),
+        "real_conflict_ids_of": _real_conflict_ids(bundle),
         "disputed": _disputed(bundle),
         "writable": _writable_paths(),
         "domain_stated": {c.get("value") for c in bundle.get("candidates") or ()
@@ -3315,16 +3399,96 @@ def _disputed(bundle: Mapping) -> set[tuple[str | None, str]]:
     (with its candidate's path). A fill never applies there, even to another candidate of the same run and field (an
     epoch start time beside an open #D / #E disagreement, say): the scientist is asked."""
     path_of = {c.get("candidate_id"): c.get("target_field_path") for c in bundle.get("candidates") or ()}
+    # slice 5f (DEC-105): a disagreement only in writing the field's own unit ("9175.4" / "9175.4 eV") is none
+    unit_only = {cf.get("candidate_id") for cf in bundle.get("conflicts") or ()
+                 if unit_only_conflict(cf, path_of.get(cf.get("candidate_id")))}
     out: set[tuple[str | None, str]] = set()
     for c in bundle.get("candidates") or ():
-        if c.get("extracted_state") == STATE_CONFLICTING and c.get("target_field_path"):
+        if (c.get("extracted_state") == STATE_CONFLICTING and c.get("target_field_path")
+                and c.get("candidate_id") not in unit_only):
             out.add((c.get("run_id"), c["target_field_path"]))
     for cf in bundle.get("conflicts") or ():
         path = path_of.get(cf.get("candidate_id"))
-        if path:
+        if path and cf.get("candidate_id") not in unit_only:
             for rid in cf.get("run_ids") or [None]:
                 out.add((rid, path))
     return out
+
+
+def _real_conflict_ids(bundle: Mapping) -> dict[str, list[str]]:
+    """:func:`conflict_ids_by_candidate` without the conflicts that are only a unit spelling (:func:`unit_only_conflict`)."""
+    path_of = {c.get("candidate_id"): c.get("target_field_path") for c in bundle.get("candidates") or ()}
+    out: dict[str, list[str]] = {}
+    for c in bundle["conflicts"]:
+        if not unit_only_conflict(c, path_of.get(c.get("candidate_id"))):
+            out.setdefault(c.get("candidate_id"), []).append(c["conflict_id"])
+    return out
+
+
+#: slice 5f (re-review): unit words a bare reading may carry when the conflict names no field (an emission energy)
+_BARE_UNIT_WORDS = frozenset({"v", "mv", "ev", "kev", "mev", "k", "m", "mm", "s", "ms", "min", "ma", "ua", "nm"})
+_BARE_NUMBER_UNIT = re.compile(r"^\s*([-+]?(?:\d+\.?\d*|\.\d+))\s*([A-Za-z]+)?\s*$")
+#: one environment in two words: a measurement with no electrolyte, or dry, is ex situ (DEC-70)
+_EX_SITU_WORDS = frozenset({"exsitu", "noelectrolyte", "dry", "dried"})
+
+
+def _readings_one_number_one_unit(vals: Sequence[Any]) -> bool:
+    """The readings are ONE number, written with and without a single unit word (``9175.4`` / ``9175.4 eV``)."""
+    nums, units = set(), set()
+    for v in vals:
+        if isinstance(v, bool):
+            return False
+        if isinstance(v, (int, float)):
+            nums.add(float(v))
+            continue
+        m = _BARE_NUMBER_UNIT.match(str(v)) if v is not None else None
+        if m is None:
+            return False
+        nums.add(float(m.group(1)))
+        if m.group(2):
+            if m.group(2).casefold() not in _BARE_UNIT_WORDS:
+                return False
+            units.add(m.group(2).casefold())
+    return len(vals) >= 2 and len(nums) == 1 and len(units) == 1
+
+
+def _engine_unit_spelling(candidate: Mapping | None) -> bool:
+    """The grouping engine's own tag on the conflict's candidate (``same_value_different_unit_spelling``)."""
+    if not isinstance(candidate, Mapping):
+        return False
+    from .grouping import _unit_spelling_misread
+
+    return _unit_spelling_misread(candidate) is not None
+
+
+def condition_readings_agree(vals: Sequence[Any]) -> bool:
+    """Slice 5f (re-review): readings of one condition that are one value in two spellings: one number with and without
+    its unit, or one environment (``NoElectrolyte``, ``dry`` and ``ex_situ`` are ex situ)."""
+    vals = [v for v in vals if v is not None]
+    if len(vals) < 2:
+        return False
+    if _readings_one_number_one_unit(vals):
+        return True
+    words = {re.sub(r"[\s_\-]+", "", str(v)).casefold() for v in vals}
+    words = {"exsitu" if any(w.startswith(x) for x in _EX_SITU_WORDS) else w for w in words}
+    return len(words) == 1 and "exsitu" in words
+
+
+def unit_only_conflict(cf: Mapping, path: str | None) -> bool:
+    """Slice 5f (DEC-105): a conflict whose readings are ONE value written with and without the field's own unit
+    (``records.unit_only_equal``: "9175.4" and "9175.4 eV" for an eV field): no disagreement of the sources."""
+    if not isinstance(cf, Mapping):
+        return False
+    vals = [r.get("value") for r in cf.get("readings") or () if isinstance(r, Mapping)]
+    if not path:
+        # re-review: a conflict that names no field (an emission energy): one number with and without one unit word
+        return _readings_one_number_one_unit(vals)
+    from .records import unit_only_equal
+
+    if len(vals) < 2 or any(v is None for v in vals):
+        return False
+    return all(_same_fill_value(path, vals[0], v) for v in vals[1:]) and any(
+        unit_only_equal(path, vals[0], v) for v in vals[1:])
 
 
 def _ai_disagrees(ctx: Mapping, key: tuple[str, str], path: str | None, value: Any) -> bool:
@@ -3395,7 +3559,7 @@ def _fill_exclusions_pass(bundle: Mapping, c: Mapping, ctx: Mapping) -> bool:
         return False
     if any(passing_witness_term(c, e) is not None for e in witnesses):
         return False  # a cell named only in passing
-    if ctx["conflict_ids_of"].get(c.get("candidate_id")):
+    if ctx.get("real_conflict_ids_of", ctx["conflict_ids_of"]).get(c.get("candidate_id")):
         return False  # a conflict names it: the sources disagree somewhere about it
     disputed = ctx["disputed"]
     if (c.get("run_id"), path) in disputed or (None, path) in disputed or (
@@ -3694,7 +3858,7 @@ def _reading_candidate_ok(bundle: Mapping, c: Mapping, ctx: Mapping, value: Any)
     if any(e.get("relation") == "contradicts" for e in witnesses) or any(
             passing_witness_term(c, e) is not None for e in witnesses):
         return False
-    if ctx["conflict_ids_of"].get(c.get("candidate_id")):
+    if ctx.get("real_conflict_ids_of", ctx["conflict_ids_of"]).get(c.get("candidate_id")):
         return False
     if not ctx["naming_settled"] and any(_position_dependent(e) or _bound_by_name_number(e)
                                          for e in witnesses if e.get("relation") == "supports"):
@@ -4188,7 +4352,7 @@ def _setpoint_reading_ok(c: Mapping, ctx: Mapping) -> bool:
         return False
     if not any(e.get("relation") == "supports" for e in witnesses):
         return False
-    if ctx["conflict_ids_of"].get(c.get("candidate_id")):
+    if ctx.get("real_conflict_ids_of", ctx["conflict_ids_of"]).get(c.get("candidate_id")):
         return False
     disputed = ctx["disputed"]
     if (rid, POTENTIAL_SETPOINT_PATH) in disputed or (None, POTENTIAL_SETPOINT_PATH) in disputed:
@@ -5117,7 +5281,7 @@ def open_circuit_mode_applies(bundle: Mapping, c: Mapping, ctx: Mapping) -> bool
             or _rule_id(c.get("rule")) != OPEN_CIRCUIT_RULE_ID or c.get("kind") != "field"
             or c.get("extracted_state") not in _FILLABLE or CONTROL_MODE_PATH not in ctx["writable"]):
         return False
-    if any(e.get("relation") == "contradicts" for e in c.get("evidence") or ()) or ctx["conflict_ids_of"].get(
+    if any(e.get("relation") == "contradicts" for e in c.get("evidence") or ()) or ctx.get("real_conflict_ids_of", ctx["conflict_ids_of"]).get(
             c.get("candidate_id")):
         return False
     if any(v is not None for _, v in ctx["readings_of"].get((rid, POTENTIAL_SETPOINT_PATH), ())):
@@ -7079,6 +7243,33 @@ ABSORBER_READING_FIELDS: Mapping[str, str] = {"system.element": "element", "syst
 PORTAL_REQUIRED_PATHS = ("attribution.produced_by.group", "attribution.produced_by.organization")
 #: When a run states a reaction, the upstream ``context.reaction`` object requires these.
 REACTION_REQUIRED_PATHS = ("context.reaction.drive", "context.reaction.catalysis")
+
+
+def ex_situ_run_ids(bundle: Mapping, decision_of: Mapping | None = None) -> set[str]:
+    """Slice 5f (the third fresh session): the runs whose environment is ``ex_situ`` — stated by a file, filled or
+    deduced by a rule, or answered — and not disputed (a conflicting or rejected reading does not count; an answer of
+    another environment wins). No reaction ran in such a measurement (dry, as-is, no electrolyte), so the reaction's
+    drive and catalysis are not required for it (records.py leaves the reaction out of its record)."""
+    if decision_of is None:
+        decision_of = _decisions_by_target(bundle.get("scientist_decisions") or ())
+    said: dict[str, set] = {}
+    for kind, rows, key in (("candidate", bundle.get("candidates") or (), "candidate_id"),
+                            ("missing_value", bundle.get("missing_values") or (), "value_id")):
+        for o in rows:
+            if o.get("target_field_path") != ENVIRONMENT_PATH or o.get("run_id") is None:
+                continue
+            d = decision_of.get((kind, str(o.get(key))))
+            if d is not None and d.get("decision") in ("correct", "confirm"):
+                value = d.get("value") if d.get("decision") == "correct" else o.get("value")
+            elif d is not None and d.get("decision") == "reject":
+                continue
+            elif kind == "candidate" and o.get("value_state") not in (STATE_CONFLICTING, "rejected"):
+                value = o.get("value")
+            else:
+                value = (o.get("fill") or {}).get("value")
+            if value is not None:
+                said.setdefault(o["run_id"], set()).add(value)
+    return {rid for rid, vals in said.items() if vals == {"ex_situ"}}
 
 
 def _target_scope(path: str | None) -> str | None:
@@ -9546,6 +9737,7 @@ def refresh_questions(bundle: dict) -> dict:
         cand["run_id"] for cand in bundle["candidates"]
         if cand["target_field_path"] in ("context.electrochemistry.reaction", "context.reaction.name")
     }
+    ex_situ = ex_situ_run_ids(bundle)  # slice 5f: no reaction ran, so drive and catalysis are not required
     order = _run_order(bundle)
     missing_qs = []
     required_by_mode: dict[str | None, tuple[str, ...]] = {}  # r5f: the schema is read once per control mode, not per value
@@ -9554,7 +9746,7 @@ def refresh_questions(bundle: dict) -> dict:
         if mode not in required_by_mode:
             required_by_mode[mode] = required_record_paths(control_mode=mode) + PORTAL_REQUIRED_PATHS
         required = required_by_mode[mode]
-        if m["run_id"] in reaction_runs:
+        if m["run_id"] in reaction_runs and m["run_id"] not in ex_situ:
             required = required + REACTION_REQUIRED_PATHS
         req = _required_for(m["target_field_path"], required)
         if req is None:

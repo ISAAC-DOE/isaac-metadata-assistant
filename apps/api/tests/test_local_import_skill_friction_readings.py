@@ -162,7 +162,7 @@ def test_a_locator_contradiction_stops_the_fill_and_is_shown_with_the_question(c
     done = M.annotate_from_readings(cell_bundle, _file(_contradiction()), model_id=MODEL, apply=True, root=cell_src)
     assert done["applied"] and done["interpretations"] == 3 and "locator_contradictions_statement" in done
     b = M.load(cell_bundle)
-    assert B.validate_bundle(b) == [] and b["format_version"] == B.FORMAT_VERSION == "1.25.0"
+    assert B.validate_bundle(b) == [] and b["format_version"] == B.FORMAT_VERSION == "1.26.0"
     for c in (x for x in b["candidates"] if x["candidate_id"] in {c["candidate_id"] for c in cells}):
         assert c["value_state"] != B.STATE_FILLED and "fill" not in c
         [i] = _readings_of(b, c)
@@ -189,8 +189,8 @@ def test_a_locator_contradiction_names_the_parsers_own_place(cell_bundle, cell_s
 
 def test_the_schema_takes_the_new_strength_and_the_format_says_so():
     schema = json.loads((Path(B.__file__).with_name("bundle-v1.schema.json")).read_text())
-    assert "1.25.0" in schema["properties"]["format_version"]["enum"] and B._VERSION_ORDER[-1] == "1.25.0"
-    assert "DEC-103" in B.CHANGES_ADDED_IN["1.25.0"] and B.FILL_RULE_SET == 6
+    assert "1.25.0" in schema["properties"]["format_version"]["enum"] and B._VERSION_ORDER[-2] == "1.25.0"
+    assert "DEC-103" in B.CHANGES_ADDED_IN["1.25.0"] and B.FILL_RULE_SET == 7  # 7: slice 5f (DEC-105)
 
 
 # --- finding 4: the file's word for a vocabulary term ---------------------------------------------------------------------
@@ -354,7 +354,7 @@ def test_an_older_labels_taken_block_is_stale_not_invalid(bdir):
     """FILL_RULE_SET 6 and the narrower counter gate (finding 13): a 1.24.0 bundle whose stored taken block the older
     gate derived is not INVALID under this build; the next write re-derives it and raises the label."""
     b = M.load(bdir)
-    assert B.FILL_RULE_SET == 6 and B.TAKEN_REVISED_AT == B.FORMAT_VERSION
+    assert B.FILL_RULE_SET == 7 and B.TAKEN_REVISED_AT == B.FORMAT_VERSION  # 7 and 1.26.0: slice 5f (DEC-105)
     old = json.loads(json.dumps(b))
     old["format_version"] = "1.24.0"
     for g in old.get("record_groups") or ():
@@ -362,9 +362,11 @@ def test_an_older_labels_taken_block_is_stale_not_invalid(bdir):
         if g.get(B.TAKEN_KEY) is None:
             g.pop(B.TAKEN_KEY, None)
     assert not [e for e in B.validate_bundle(old) if B.TAKEN_KEY in e]
+    # slice 5f (inverted): a 1.25.0 label is no longer held to it either (the counter deduction moved the gate again)
+    assert not [e for e in B.validate_bundle({**old, "format_version": "1.25.0"}) if B.TAKEN_KEY in e]
     current = json.loads(json.dumps(old))
     current["format_version"] = B.FORMAT_VERSION
-    assert [e for e in B.validate_bundle(current) if B.TAKEN_KEY in e]  # a 1.25.0 label is held to it
+    assert [e for e in B.validate_bundle(current) if B.TAKEN_KEY in e]  # a 1.26.0 label is held to it
 
 
 # --- review of slice 5d (I1-I5 and minors) ------------------------------------------------------------------------------

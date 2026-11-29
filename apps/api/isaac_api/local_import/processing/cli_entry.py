@@ -68,7 +68,11 @@ def build_groups_payload(bundle: Mapping, *, source_root: Path | None = None, co
         if not mc.get("names_agree_on_non_counter_tokens", True):
             for p in G._differing_number_positions(mc["reasons"][0]["stems"], counter_positions=cpos):
                 pos_count[p] = pos_count.get(p, 0) + 1
-    q = G.counter_question(pos_count, proposal["counter_positions_decision"])
+    q = G.deduced_counter_question(G.counter_question({p: n for p, n in pos_count.items() if n}
+                                                     or ({} if (proposal["counter_positions_decision"] or {}).get("deduction")
+                                                         else pos_count), proposal["counter_positions_decision"]),
+                                   proposal["counter_positions_decision"], bundle if context is None else context,
+                                   groups)
     experiment_questions = [x for x in proposal["experiment_questions"] if x.get("kind") != "naming_counter_positions"] + ([q] if q else [])
     return {
         "format": GROUPS_FORMAT,

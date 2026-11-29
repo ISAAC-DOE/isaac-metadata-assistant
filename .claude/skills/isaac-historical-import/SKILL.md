@@ -77,8 +77,8 @@ Read `reference/data-flow-and-consent.md` and ask its question. In short:
 - ISAAC's code reads the folder on this computer. That sends nothing.
 - **Anything I open myself, and every command output I see, is sent to the Claude model service.**
 - Ask whether they are allowed to let Claude read this data (`docs/local-first-data-flows.md`), and their name, once:
-  it is recorded with every answer (`--by "<name>"`). Say that the spot check in Step 3 is optional.
-- **Yes** → continue. Write "Consent given by <name> at <time> for <folder>" in your reply.
+  it is recorded with every answer (`--by "<name>"`). Say that you will run the spot check in Step 3 unless they would rather skip it.
+- **Yes** → continue. Write "Consent given by <name> at <time> for <folder>" in your reply; record it right after the import (Step 2: it needs the working folder).
 - **No / not sure** → run `<isaac> import` and nothing else (it prints counts, no content). Open no file. Give them the
   other commands to run themselves. Stop unless they change their answer.
   The consent holds for this conversation and this folder. A new conversation asks again, in one line.
@@ -98,14 +98,14 @@ Read `reference/data-flow-and-consent.md` and ask its question. In short:
 **A new beamtime.**
 
 - A ZIP: processing reads a folder, not a ZIP. Say so now. Ask for the unzipped folder (outside the working folder) and import that.
-- `<isaac> import <folder> --out <bundle>`. `<bundle>` is a new, empty folder outside the data.
+- `<isaac> import <folder> --out <bundle>`. `<bundle>` is a new, empty folder outside the data. Then record the Step 1 consent: `<isaac> bundle consent <bundle> --by "<name>"`.
 - Then read only `<bundle>/summary.md`. Tell them in four lines: files, runs, conflicts, files no reader could open.
   Which of its counts not to quote: `reference/records-and-validation.md` ("Reading summary.md"). Import refused:
   `reference/troubleshooting.md`. Do not list the questions yet: that would show values before the spot check.
 
-## Step 3 · Spot check (optional; BEFORE any command that prints a value)
+## Step 3 · Spot check (BEFORE any command that prints a value)
 
-Skip it if the scientist does not want it, and say it was skipped. Otherwise read `reference/blind-crosscheck.md`.
+Run it (it is cheap), also when the scientist is not there to say; skip it only when they say so, and say it was skipped. Read `reference/blind-crosscheck.md`.
 
 - The order matters: `crosscheck-plan` → pick high-value targets → `excerpt` → write what you read → `annotate --blind` → only then `reveal`.
 - Report coverage, never verification: "I independently read 8 of 116 high-value items (5 blind)".
@@ -114,7 +114,7 @@ Skip it if the scientist does not want it, and say it was skipped. Otherwise rea
 
 Read `reference/reading-unread-files.md`. `<isaac> bundle list <bundle> unread --limit 50` pages the files no reader opened.
 
-- Logbooks, beamtime notes and proposals first. EVERY line, in sections; never a skim. A `.docx` and its images as well as a `.txt` copy.
+- Logbooks, beamtime notes and proposals first. EVERY line, in sections; never a skim. Copies of one logbook (`.txt`/`.docx`/`.pdf`): compare them first, read one fully, check the others for what a copy adds (reading-unread-files.md).
 - `.docx/.pptx/.xlsx`: `<python> -m isaac_api.local_import.extract <file> --root <folder> --out <bundle>-notes/extracted`.
   Images, PDFs and plain text: open with Read. Then the files code DID read (readmes, `#C` lines, macro comments, run labels).
 - Read only inside the approved folder. A document beside it: name it and ask before opening it.
@@ -136,9 +136,10 @@ If `<isaac> bundle group --help` fails, say "grouping is not in this build", ski
 Read `reference/grouping-and-processing.md` (every command of Steps 5 and 6 is there).
 
 1. `<isaac> bundle group <bundle>` proposes groups.
-2. **The counter question comes first.** `<isaac> bundle questions <bundle> --scope experiment` shows `naming_counter_positions`
-   when grouping asks it. Ask it before any group is confirmed: a regroup keeps decided groups. Record the answer, say what it
-   would join (`regroup_preview.statement`), then `<isaac> bundle group <bundle> --regroup`. No counter question, or one marked `informational` (no answer can join a group): no regroup.
+2. **The counter question is the gate: ask it first, and alone.** While it is open no group is taken and nothing bound to a run by its file name fills. `<isaac> bundle questions <bundle> --scope experiment` shows `naming_counter_positions`.
+   Ask it before any other question or confirmation (a regroup keeps decided groups). Record the answer, say what it
+   would join (`regroup_preview.statement`), then `<isaac> bundle group <bundle> --regroup`. Marked `informational`: no regroup; with `deduced` (yellow: the code read the number as a file sequence), say its sentence in the review, don't ask it.
+   Open and the scientist away: go on anyway (process, Step 6); `build-records` and the review page show what waits on it.
 3. **Load the findings file again** (`annotate --from-readings`, preview then `--apply`), now and after every later regroup.
 4. **A group with no problem is taken as proposed, by rule** (`taken_by_rule`, yellow): it becomes a record without a
    confirmation and stays the scientist's to change. Page the groups; ask only those with `asked_because`, `needs_care`
@@ -160,7 +161,7 @@ Keep `reference/grouping-and-processing.md` open ("Processing"). Athena is never
 4. **The dose question, before any approval.** When results carry `dose_reading_question`: show two or three of them with their plots and ask ONCE for the beamtime: beam damage, the first scan still settling, or neither.
    Record `decide --target experiment --decision set_dose_reading --value <their pick> --by "<name>"`, then re-process.
 5. **A curve with no warning goes into its record by rule** (`taken_by_rule`, yellow: processed by the skill's documented
-   protocol, not yet approved; no QC status until the review's yes). Page `<isaac> bundle list <bundle> processing-results --state needs_review --limit 200`; needs a look:
+   protocol, not yet approved; no QC status until the review's yes). Page `<isaac> bundle list <bundle> processing-results --state needs_review --limit 200 --reasons` (every drop's reasons, no `show` each); needs a look:
    `warn`, `fail`, a flag a bulk approval refuses, or a legacy result (`engine_fallback`: `reference/legacy-processing.md`;
    with `glitch_check_few_scans`, say its sentence).
    - Not for approval: `not_applicable` (not a fail: "no ISAAC processing protocol covers this data yet"), no curve, or a `fail` for `no_edge`, `edge_step_implausible` or `post_edge_not_at_1`. Offer reject or `needs_changes`.
@@ -172,15 +173,14 @@ Keep `reference/grouping-and-processing.md` open ("Processing"). Athena is never
    say how many scans show a reference edge and the shift it would apply; never ask when no reference is proposed. No answer, no shift.
 10. **Evidence that arrives after an approval** (a scan note, an override, a dose answer) does not change the approved curve. Tell the scientist, re-process the group, show the new curve, and approve it only on their yes.
 
-Always say: **the processing protocol is a draft until the ISAAC processing reviewers review it**; an approval means "I looked at this curve and accept it for this record", not "the method is validated".
-If processing is not installed, say what that costs (no curves, records stay incomplete) and continue.
+Always say: **the processing protocol is a draft until the ISAAC processing reviewers review it**; an approval means "I looked at this curve and accept it for this record", not "the method is validated". Processing not installed: say what that costs (no curves, records stay incomplete) and continue.
 
 ## Step 7 · Questions: only what remains
 
 Read `reference/questions-and-decisions.md`. Use `<isaac> bundle questions <bundle> --blocking-only --limit 10`, never the raw list.
 What a rule filled, guessed or carried over is not in it: it waits for the review (Step 10). Each question has `ask`, `answer` (its options),
 `suggested` (in plain words), the full `text`, `hints`, a `context` (the lines, values and plots to show with it; never
-the answer) and an `answer_command` template; the page has `minimum_for_one_group` and the counts. Work from the JSON, not `--plain`.
+the answer) and an `answer_command` template; the page has `minimum_for_one_group`, `groups_held` (each held group, the question that frees it) and the counts. Work from the JSON, not `--plain`.
 
 1. **What the records cannot go out without.** The blocking questions, numbered, one line each, as a yes/no or a pick.
    - Start from `minimum_for_one_group`: its `questions`, then its `unasked_required`, then its `plus_decisions`.
@@ -210,7 +210,7 @@ the answer) and an `answer_command` template; the page has `minimum_for_one_grou
 (`open <path>` on macOS): every field of every record, green certain, yellow my guess or worked out, red needs you, grey
 optional and not stated. Then `<isaac> bundle validate <bundle>`. Read `reference/records-and-validation.md`.
 
-- `nothing_validated`, or `review` exit 1 "built no record": no group is confirmed or taken yet: back to Step 5. Explain the verdicts from `by_reason`, `missing_required_by_field` and `not_exportable_first`, in plain words, with
+- `nothing_validated`, or `review` (`--json` or `--html`, which still writes the page) exit 1 "built no record": no group is confirmed or taken yet (is the counter question open?): back to Step 5. Explain the verdicts from `by_reason`, `missing_required_by_field` and `not_exportable_first`, in plain words, with
   the exact fix. Then go back to the step that fixes it (a `processing_fix` means the curve needs approval: Step 6).
 - Say each kind of `warnings` item in words, with its count (only 5 warnings show by default; `validate --full` lists all).
   A warning means the record goes out WITHOUT something. Ask the question it names (and the set-point when `also_needs` is set, with `also_command`).

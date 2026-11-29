@@ -1,6 +1,6 @@
 # Blind cross-check (Step 3)
 
-Read this at Step 3, only when the scientist wants the spot check.
+Read this at Step 3. Run the spot check unless the scientist said to skip it: it is cheap, so run it also when they are not there to say.
 
 Purpose: get an independent reading of high-value facts BEFORE you see what the code extracted, so a
 code error can be caught instead of echoed. It is a spot check, never a verification.

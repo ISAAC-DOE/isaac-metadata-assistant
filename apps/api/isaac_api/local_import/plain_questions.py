@@ -358,6 +358,17 @@ def not_plain(text: Any) -> str | None:
 # --- the asks of the kinds the question site does not put on a card (read by ``bundle questions``) ------------------
 # COPY ONLY, like everything above: each is built from the question's own structured fields.
 
+def environment_convention_ask(n: int, named: str | None = None) -> str:
+    """Slice 5f: the beamtime's environment-convention question in plain words (its ``ask``; before, the review page
+    showed "A question about this beamtime"), naming the measurements (file names, or "files 88-91")."""
+    them = f"these {n} measurements" if n != 1 else "this measurement"
+    return f"Were {them}{f' ({named})' if named else ''}, held at a potential in electrolyte, operando or in situ?"
+
+
+ENVIRONMENT_CONVENTION_DETAIL = ("One answer for the beamtime. If it differs from one measurement to another, say so "
+                                 "and each is asked on its own.")
+
+
 def ordinal(n: int) -> str:
     """1 -> "1st", 4 -> "4th", 11 -> "11th", 21 -> "21st"."""
     suffix = "th" if n % 100 in (11, 12, 13) else {1: "st", 2: "nd", 3: "rd"}.get(n % 10, "th")

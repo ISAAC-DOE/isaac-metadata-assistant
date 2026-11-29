@@ -12,6 +12,11 @@ files in this order, and tell the scientist which you are on.
 
 1. **Logbooks, beamtime notes, proposals, spreadsheets that look like a sample list** (docx, xlsx,
    pdf, txt with prose). These hold sample names, conditions and who did what.
+   **The same logbook as several copies** (`.txt`, `.docx`, `.pdf`): compare them first. Extract each (`extract`
+   below for the `.docx`; open the `.txt`; the `.pdf` with Read), and compare their text, line by line. When the text
+   is the same, read ONE fully (the `.docx`, which keeps the most) and check the others only for what a copy can add:
+   highlighting and colour, images, tables, and lines one copy has and the other lacks. Cite the copy you quote.
+   Say which copies you compared and what differed.
 2. **Slides and reports** (pptx, pdf): figures and captions often state conditions.
 3. **Images** (png/jpg/tif): open with Read; describe only what is visible; a plot is not a value.
 4. Everything else last. Instrument binaries you cannot open are reported, not guessed.
@@ -177,6 +182,12 @@ Write every finding to ONE JSON file (`isaac.reading_findings`) in a working fol
   can take: `<isaac> bundle fields <bundle>` (paths, plain names and how many runs each reaches; no
   values, so it is safe before the spot check). A field it does not list has no target here.
 - Vocabulary fields take one allowed value (see `bundle questions` → `allowed_values`).
+- A line that states the file names' numbers ARE file numbers ("file numbers are the first number of each name"):
+  `field_path` `grouping.counter_positions`, `value` the 1-based position (`1`), `applies_to.scope` `experiment`,
+  strength `stated`. It fills no field: the counter rule reads it (grouping-and-processing.md, the counter question).
+- A number written with the field's own unit ("9175.4 eV" for an eV field) is the same value as the bare number:
+  no disagreement. `after_loading.by_field.<path>.why_not_filled` says, per field, why a reading did not fill
+  (it waits on the file-name counter question, a conflict, the quote check, …).
 - For `context.electrochemistry.electrolyte` give the whole statement ("0.1 M KOH"); it is
   offered on both the name and the concentration for the scientist to split.
 - `context.electrochemistry.potential_setpoint_V` is a NUMBER in volts on the run's potential

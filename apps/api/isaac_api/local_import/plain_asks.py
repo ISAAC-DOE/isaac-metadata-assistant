@@ -160,6 +160,17 @@ def _kind_card(view: S._View, q: Mapping) -> dict | None:
                       "(they are answered one by one)")
         return {"ask": P.START_TIME_ASK, "answer": dict(_YES_NO), "suggested": None, "about": about,
                 "plain_detail": "Each file states when it was created, as a UTC instant."}
+    if kind == "environment_convention":
+        # slice 5f: its plain ask (the review page showed "A question about this beamtime" for it)
+        n = int((q.get("applies_to") or {}).get("runs") or len(q.get("covers_value_ids") or ()) or 0)
+        labels = {"operando": "operando", "in_situ": "in situ", "per_run": "it differs from one measurement to another"}
+        return {"ask": P.environment_convention_ask(n, q.get("measurements")),
+                # the file names are the files' own words: the plain-words check reads the ask without them
+                "_checked_ask": P.environment_convention_ask(n),
+                "answer": {"kind": "choice", "options": [{"value": v, "label": labels.get(v, v)}
+                                                         for v in q.get("allowed_values") or labels]},
+                "suggested": None, "about": f"{n} measurement{'s' if n != 1 else ''}" if n else "",
+                "plain_detail": P.ENVIRONMENT_CONVENTION_DETAIL}
     if kind == "dose_reading":
         card = _dose_card_of(view, q)
         options = [{"value": v, "label": label} for v, label in S.DOSE_LABELS.items()
@@ -198,7 +209,8 @@ def plain_fields(view: S._View, q: Mapping) -> dict:
         return {}
     if not got:
         return {}
-    if P.not_plain(got["ask"]) or P.not_plain(S._without_quotes(got["plain_detail"])):
+    checked = got.pop("_checked_ask", got["ask"])
+    if P.not_plain(checked) or P.not_plain(S._without_quotes(got["plain_detail"])):
         return {}
     return got
 

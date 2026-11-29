@@ -902,7 +902,7 @@ def engine_reading_issues(bundle: Mapping) -> dict:
             issue = _scan_index_misread(c, run) or _unit_spelling_misread(c) or _auxiliary_macro_misread(c)
             if issue:
                 per_run.setdefault(run["run_key"], []).append(issue)
-    decision = counter_positions_decision(bundle)
+    decision = counter_positions_in_force(bundle)  # slice 5f: or the counter deduced from a file sequence
     cpos = list((decision or {}).get("positions") or ())
     if cpos:
         exempt = (last_counter_exempt(r.get("stem") or "" for r in bundle.get("runs") or ())
@@ -1419,13 +1419,22 @@ def _propose(bundle: Mapping, *, max_split_reasons: int = 20, _force_alone: froz
     sources = {s["source_id"]: s for s in bundle.get("sources") or () if "source_id" in s}
     exp_key = experiment_key_of(bundle)
     eng = engine_reading_issues(bundle)
-    counter_decision = counter_positions_decision(bundle)
+    # slice 5f (DEC-105): the scientist's answer, else the counter deduced from a file sequence (yellow), read over the
+    # whole beamtime (the context's runs on a regroup)
+    counter_decision = counter_positions_in_force(_context or bundle)
     cpos = counter_decision["positions"] if counter_decision else ()
     # `last` is read against every name of the beamtime (the context's runs on a regroup), never this view's
     last_exempt = (last_counter_exempt(r.get("stem") or "" for r in (_context or bundle).get("runs") or ())
                    if LAST_POSITION in cpos else frozenset())
 
+    # I6 (review of 5f): the runs the counter deduction SET ASIDE (an alignment, a standard's own numbering) are not read
+    # under it: their numbers stay their own
+    aside = ({str(a.get("stem")) for a in ((counter_decision or {}).get("deduction") or {}).get("runs_set_aside") or ()}
+             if counter_decision and counter_decision.get("deduced_by_rule") else set())
+
     def cpos_of(run: Mapping) -> list[int]:
+        if aside and str(run.get("stem") or "") in aside:
+            return []
         return stem_counter_positions(run.get("stem") or "", cpos, last_exempt)
 
     raw = [_run_readings(run, cands, eng["per_run"].get(run["run_key"], [])) for run in runs]
@@ -1810,7 +1819,8 @@ def _propose(bundle: Mapping, *, max_split_reasons: int = 20, _force_alone: froz
     last_positions = sorted({len(head) + 1 for head in families})
     if families and not set(last_positions) <= set(pos_count):
         pos_count[LAST_POSITION] = len(families)
-    q = counter_question(pos_count, counter_decision)
+    q = deduced_counter_question(counter_question(pos_count, counter_decision), counter_decision, _context or bundle,
+                                 groups)
     if q:
         experiment_questions.append(q)
 
@@ -1861,6 +1871,504 @@ def counter_positions_decision(bundle: Mapping) -> dict | None:
         "decided_by": name,
         "decision_id": entry.get("decision_id"),
     }
+
+
+# --- slice 5f (DEC-105): the file-name counter DEDUCED from a file sequence ------------------------------------------
+#
+# THE FINDING (a fresh session on a real 94-run beamtime): the counter question alone held every group back and blocked
+# every fill bound to a run by its name, while the logbook's "File Number" column listed the same numbers in order. A
+# leading number that is a plain file sequence is a FACT the files show, not a judgement: it is deduced (yellow, shown in
+# the review, any scientist answer to the counter question replaces it), never when a source says otherwise.
+
+#: The rule that deduces a file-name position is a file sequence counter.
+COUNTER_DEDUCTION_RULE_ID = "isaac.group.counter_from_sequence.v1"
+COUNTER_DEDUCTION_RULE = (
+    f"{COUNTER_DEDUCTION_RULE_ID}: a file-name token position (the leading one, or one a stated finding names) is a "
+    "file sequence counter (yellow: worked out, not yet "
+    "confirmed by the scientist) when ALL hold: no scientist answered the counter question (set_counter_positions, "
+    "set_not_counter_positions or defer); the token at that position is a zero-padded whole number of one width in EVERY "
+    "run name it judges (every sample run; a run with no number there is set aside only when it is no sample "
+    "measurement, by its role or a standard/transmission/alignment word of its name, or its name has no digit-led "
+    "token; a standard's own numbering is judged apart); its value is unique per run file, a repeat allowed where the name also carries a repeat marker "
+    "(again, repeat, rep2, redo) or where two names differ once the number is masked (a number used twice by "
+    "mistake for two conditions, at most one number in twenty numbers: said, and those groups are asked); where the runs' own headers give acquisition start times, no later scan carries a "
+    "smaller number; and either the logbook or readme states the numbers as file numbers (a File Number column whose "
+    "rows equal the names' numbers, or a checked stated reading of `grouping.counter_positions`), or every run has a "
+    "start time, the order holds over every run and the numbers run without a gap. Never when two runs whose names differ only there are named as "
+    "different samples by the logbook (a sample section, or a reading of the sample's name or id)."
+)
+#: The findings field the skill's reading pass writes for a logbook/readme that states the numbers as file numbers.
+COUNTER_FINDING_PATH = "grouping.counter_positions"
+_FILE_NUMBER_COLUMN = re.compile(r"file\s*(number|no\b|no\.|num|#)", re.IGNORECASE)
+_START_PATH = "timestamps.acquired_start_utc"
+_TABLE_LOCATOR = re.compile(r"\btable (\d+)\b")
+_SAMPLE_NAME_PATHS = frozenset({"sample.sample_id", "sample.material.name"})
+
+
+def counter_answered(bundle: Mapping) -> bool:
+    """Whether any scientist answered the counter question (a position decision or a ``defer`` of it, named decider)."""
+    from .bundle import NOT_COUNTER_DECISION, decider_name_problem
+
+    for d in bundle.get("scientist_decisions") or ():
+        if not (isinstance(d, Mapping) and d.get("target") == {"kind": "experiment", "id": "experiment"}):
+            continue
+        if decider_name_problem((d.get("decided_by") or {}).get("name")) is not None:
+            continue
+        if d.get("decision") in ("set_counter_positions", NOT_COUNTER_DECISION):
+            return True
+        if d.get("decision") == "defer":
+            from .mutations import is_clock_zone_deferral
+
+            if not is_clock_zone_deferral(d):
+                return True
+    return False
+
+
+def _finding_positions(i: Mapping) -> list[int]:
+    v = i.get("proposed_value")
+    vals = v if isinstance(v, list) else [v]
+    out = []
+    for x in vals:
+        if isinstance(x, bool):
+            continue
+        if isinstance(x, int) and x > 0:
+            out.append(x)
+        elif isinstance(x, str) and x.strip().isdigit() and int(x) > 0:
+            out.append(int(x))
+    return out
+
+
+def counter_findings(bundle: Mapping) -> list[Mapping]:
+    """The reading pass's findings on :data:`COUNTER_FINDING_PATH` (``ai_interpretations`` with that ``field_path``)."""
+    return [i for i in bundle.get("ai_interpretations") or ()
+            if isinstance(i, Mapping) and i.get("field_path") == COUNTER_FINDING_PATH]
+
+
+def _start_times(bundle: Mapping) -> dict[str, str]:
+    """``run_id -> start instant`` from the run's own file headers (a parser's UTC start reading), where it has exactly
+    one; a run with none, or with two that differ, has no time here."""
+    from datetime import datetime
+
+    seen: dict[str, set] = {}
+    for c in bundle.get("candidates") or ():
+        if c.get("target_field_path") != _START_PATH or c.get("value") is None or c.get("run_id") is None:
+            continue
+        if not any(e.get("method") == "deterministic_parser" for e in c.get("evidence") or ()):
+            continue
+        try:
+            t = datetime.fromisoformat(str(c["value"]).replace("Z", "+00:00"))
+        except ValueError:
+            continue
+        if t.tzinfo is None:
+            continue
+        seen.setdefault(c["run_id"], set()).add(t)
+    return {rid: next(iter(ts)) for rid, ts in seen.items() if len(ts) == 1}
+
+
+def _logbook_samples(bundle: Mapping) -> dict[str, set]:
+    """``run_id -> {what the logbook calls its sample}``: a logbook sample section that lists the run's file number, and
+    every reading (a parser's or Claude's) of the sample's name or id whose source is not one of the run's own files."""
+    from .bundle import _logbook_rule_ids
+
+    runs = {r.get("run_id"): r for r in bundle.get("runs") or ()}
+    own = {rid: {x for x in [r.get("acquisition_source_id"), *(sc.get("source_id") for sc in r.get("scans") or ())] if x}
+           for rid, r in runs.items()}
+    lexicon = _logbook_rule_ids()
+    out: dict[str, set] = {}
+    for c in bundle.get("candidates") or ():
+        rid = c.get("run_id")
+        if rid not in runs:
+            continue
+        legacy = runs[rid].get("legacy_number")
+        for e in c.get("evidence") or ():
+            for n in e.get("normalization") or ():
+                to = n.get("to") if isinstance(n, Mapping) else None
+                if isinstance(to, Mapping) and n.get("rule_id") in lexicon and to.get("section") and legacy in (
+                        to.get("file_numbers") or ()):
+                    out.setdefault(rid, set()).add(("section", str(to["section"]).strip().casefold()))
+            if (c.get("target_field_path") in _SAMPLE_NAME_PATHS and c.get("value") is not None
+                    and e.get("source_id") and e.get("source_id") not in own.get(rid, ())
+                    and not str(e.get("locator") or "").strip().casefold().startswith("filename")):
+                out.setdefault(rid, set()).add((c["target_field_path"], str(c["value"]).strip().casefold()))
+    where = {("candidate", str(c.get("candidate_id"))): c for c in bundle.get("candidates") or ()}
+    where.update({("missing_value", str(m.get("value_id"))): m for m in bundle.get("missing_values") or ()})
+    for i in bundle.get("ai_interpretations") or ():
+        t = i.get("target") if isinstance(i, Mapping) else None
+        obj = where.get((str((t or {}).get("kind")), str((t or {}).get("id")))) if isinstance(t, Mapping) else None
+        if not obj or obj.get("target_field_path") not in _SAMPLE_NAME_PATHS or obj.get("run_id") not in runs:
+            continue
+        cited = str(i.get("excerpt_locator") or "").strip().casefold()
+        if (i.get("proposed_value") is not None and i.get("strength") != "contradicts_locator"
+                and not cited.startswith("filename")):
+            out.setdefault(obj["run_id"], set()).add((obj["target_field_path"], str(i["proposed_value"]).strip().casefold()))
+    return out
+
+
+#: Name words that mark a run as no sample measurement for the counter rule's set-aside (a standard, a pellet measured
+#: in transmission, a foil, an alignment), beside the grouping's own role (:func:`run_role`).
+_NOT_SAMPLE_WORDS = ("align", "transmission", "pellet", "std", "standard", "foil", "calib", "reference")
+
+
+def _not_sample_run(run: Mapping, role: str) -> str | None:
+    """Why ``run`` is no sample measurement here (its role, or a word of its name), else ``None``."""
+    if role != ROLE_SAMPLE:
+        return f"a {role} run"
+    words = [t.casefold() for t in _stem_tokens(run.get("stem") or "")]
+    hit = next((w for w in words for k in _NOT_SAMPLE_WORDS if k in w), None)
+    if hit is None and len(words) == 1 and words[0] == "ref":
+        hit = "ref"
+    return f"named as a standard or alignment ('{hit}')" if hit else None
+
+
+def _check_counter_position(bundle: Mapping, p: int, times: Mapping[str, Any], samples: Mapping[str, set],
+                            stated: Sequence[Mapping]) -> tuple[dict | None, str]:
+    """``(deduction, "")`` when :data:`COUNTER_DEDUCTION_RULE` holds for 1-based position ``p``, else ``(None, why not)``.
+
+    THE RUNS JUDGED (the coordinator's real-beamtime check, 28 Nov 2026: 90 sample runs ``03_01_<label>_…`` beside an
+    ``alignment`` run and transmission pellet standards, some with no leading number): the runs whose names HAVE a whole
+    number at ``p``. A run without one is SET ASIDE only when it is no sample measurement (its role, or its name marks a
+    standard, a transmission pellet, a foil or an alignment) or its name has no token that starts with a digit; a
+    sample run with a digit-led name and no number there refuses the rule. When the runs judged fail only because of
+    non-sample runs among them (a standard's own numbering), they are judged once more over the sample runs alone and
+    the others are set aside. The deduction says how many runs it covers and which it set aside, and why."""
+    runs = [r for r in bundle.get("runs") or () if isinstance(r, Mapping)]
+    sources = {s.get("source_id"): s for s in bundle.get("sources") or () if isinstance(s, Mapping)}
+    role = {r["run_id"]: run_role(r, sources)[0] for r in runs}
+    toks = {r["run_id"]: _stem_tokens(r.get("stem") or "") for r in runs}
+
+    def has(r):
+        t = toks[r["run_id"]]
+        return len(t) >= p and t[p - 1].isdigit()
+
+    aside: list[dict] = []
+    for r in runs:
+        if has(r):
+            continue
+        why = _not_sample_run(r, role[r["run_id"]])
+        if why is None and any(t[:1].isdigit() for t in toks[r["run_id"]]):
+            return None, (f"not every run name has a whole number at position {p}: the sample run {r.get('stem')!r} "
+                          "has none")
+        aside.append({"stem": r.get("stem"), "why": (why or "its name has no number") + f", no number at position {p}"})
+    judged = [r for r in runs if has(r)]
+    block, why = _judge_counter_position(bundle, judged, p, times, samples, stated)
+    others = [r for r in judged if _not_sample_run(r, role[r["run_id"]])]
+    if block is None and others:
+        sample_runs = [r for r in judged if not _not_sample_run(r, role[r["run_id"]])]
+        block, why2 = _judge_counter_position(bundle, sample_runs, p, times, samples, stated)
+        if block is None:
+            return None, why
+        aside += [{"stem": r.get("stem"), "why": f"{_not_sample_run(r, role[r['run_id']])}, judged apart from the "
+                                                  f"sample runs' numbering"} for r in others]
+    if block is None:
+        return None, why
+    block["runs_covered"] = block["runs"]
+    block["runs_set_aside"] = aside
+    if aside:
+        shown = "; ".join(f"{a['stem']} ({a['why']})" for a in aside[:5]) + (f"; and {len(aside) - 5} more"
+                                                                            if len(aside) > 5 else "")
+        block["statement"] = block["statement"].replace(
+            " Tell me if", f" It covers {block['runs']} of {len(runs)} runs; I set aside {len(aside)}: {shown}. Tell me if")
+    else:
+        block["statement"] = block["statement"].replace(" Tell me if", f" It covers all {len(runs)} runs. Tell me if")
+    return block, ""
+
+
+def _judge_counter_position(bundle: Mapping, runs: Sequence[Mapping], p: int, times: Mapping[str, Any],
+                            samples: Mapping[str, set], stated: Sequence[Mapping]) -> tuple[dict | None, str]:
+    """:data:`COUNTER_DEDUCTION_RULE` over ``runs`` (each with a whole number at ``p``)."""
+    runs = list(runs)
+    if len(runs) < 2:
+        return None, f"fewer than two runs have a whole number at position {p}"
+    toks = {r["run_id"]: _stem_tokens(r.get("stem") or "") for r in runs}
+    at = {rid: (t[p - 1] if len(t) >= p else None) for rid, t in toks.items()}
+    if any(v is None or not v.isdigit() for v in at.values()):
+        return None, f"not every run name has a whole number at position {p}"
+    widths = {len(v) for v in at.values()}
+    if len(widths) != 1 or min(widths) < 2 or not any(v.startswith("0") for v in at.values()):
+        return None, f"the number at position {p} is not zero-padded to one width in every run name"
+    value = {rid: int(v) for rid, v in at.items()}
+    by_value: dict[int, list[str]] = {}
+    for rid, v in value.items():
+        by_value.setdefault(v, []).append(rid)
+    # a number two files share is a WRONG merge only when their names are the same once the number is masked (the
+    # counter reading would make them one group); a number used twice by mistake for two DIFFERENT conditions
+    # (…after1400… / …after1500…) stays two groups under it: said, and those groups are asked, never a refusal
+    duplicates = []
+
+    stem_by = {r["run_id"]: str(r.get("stem") or "") for r in runs}
+
+    def masked(rid):
+        # as grouping compares names under the counter reading (one unit spelling, spot and repeat tokens left out)
+        return name_stem_key(stem_by[rid], counter_positions=[p])
+
+    shared_by_repeat = 0
+    for v, rids in by_value.items():
+        plain = [rid for rid in rids if not any(_REPEAT_TOKEN.match(t) for t in toks[rid])]
+        marked = [rid for rid in rids if rid not in plain]
+        if marked and len(rids) > 1:
+            # C2 (review of 5f): a repeat that SHARES its number with the original (01_…, 01_…_again) is evidence AGAINST
+            # a per-file counter: counted as a shared number, and time order alone never deduces beside it
+            shared_by_repeat += 1
+            if len(rids) > 2:
+                return None, (f"the number {v:0{min(widths)}d} at position {p} names {len(rids)} run files")
+            stem_of = {r["run_id"]: r.get("stem") for r in runs}
+            duplicates.append({"number": f"{v:0{min(widths)}d}", "run_ids": sorted(rids), "kind": "repeat_shares_number",
+                               "stems": [stem_of[rid] for rid in sorted(rids)]})
+            continue
+        if len(plain) > 1:
+            names = [masked(rid) for rid in plain]
+            if len(set(names)) < len(names):
+                return None, (f"the number {v:0{min(widths)}d} at position {p} names {len(plain)} run files with no "
+                              "repeat marker whose names are otherwise the same")
+            if len(plain) > 2:
+                return None, (f"the number {v:0{min(widths)}d} at position {p} names {len(plain)} run files with no "
+                              "repeat marker")
+            stem_of = {r["run_id"]: r.get("stem") for r in runs}
+            duplicates.append({"number": f"{v:0{min(widths)}d}", "run_ids": sorted(plain),
+                               "stems": [stem_of[rid] for rid in sorted(plain)]})
+    # a number used twice BY MISTAKE is rare (one in a real 90-file beamtime); numbers shared as a pattern (01_01_…,
+    # 01_02_…, 02_01_…: the leading number names the electrode) are no file sequence
+    if len(duplicates) > len(by_value) // 20:
+        return None, (f"{len(duplicates)} number(s) at position {p} are each used for two run files: shared numbers "
+                      "are a pattern here, not a file sequence")
+    timed = sorted((value[rid], times[rid]) for rid in value if rid in times)
+    latest_before = None
+    i = 0
+    while i < len(timed):
+        j = i
+        while j < len(timed) and timed[j][0] == timed[i][0]:
+            j += 1
+        if latest_before is not None and min(t for _, t in timed[i:j]) < latest_before:
+            return None, f"a scan started later carries a smaller number at position {p} (the numbers are not in time order)"
+        latest_before = max([t for _, t in timed[i:j]] + ([latest_before] if latest_before is not None else []))
+        i = j
+    # never when the logbook names two runs that differ only there as different samples
+    keys: dict[str, list[str]] = {}
+    for r in runs:
+        # I4 (review of 5f): compared as grouping compares names (spot and repeat tokens out, one unit spelling)
+        keys.setdefault(masked(r["run_id"]), []).append(r["run_id"])
+    from .reading_tie import label_key
+
+    def _shared_labels(x: str, y: str) -> set[str]:
+        # the labels BOTH names write, never the token at the counter position (that is what tells them apart)
+        tx = {label_key(t) for k, t in enumerate(toks[x]) if k != p - 1}
+        ty = {label_key(t) for k, t in enumerate(toks[y]) if k != p - 1}
+        return (tx & ty) - {""}
+
+    def _without_shared(vals: set, shared: set) -> set:
+        # a value that is only the two names' shared label (a bare-label reading `<L>`) is dropped, and only when the
+        # run has another value of the same kind: a lone label still names its sample
+        own = {v for v in vals if label_key(v) in shared}
+        return (vals - own) or vals
+
+    for rids in keys.values():
+        named = [rid for rid in rids if samples.get(rid)]
+        # two runs are named as DIFFERENT samples only when, for some kind, both have values and the sets share none
+        # (a subset is no contradiction: the third fresh session, {material, label, id} beside {material})
+        for a_i in range(len(named)):
+            for b_i in range(a_i + 1, len(named)):
+                x, y = named[a_i], named[b_i]
+                a, b = samples[x], samples[y]
+                shared = _shared_labels(x, y)
+                for kind in {k for k, _ in a} & {k for k, _ in b}:
+                    va = _without_shared({v for k, v in a if k == kind}, shared)
+                    vb = _without_shared({v for k, v in b if k == kind}, shared)
+                    if va and vb and not (va & vb):
+                        return None, (f"the logbook names runs whose file names differ only at position {p} as "
+                                      "different samples")
+    basis, witness = None, None
+    if p == 1:
+        rows = [(r["run_id"], n) for r in runs for n in r.get("note_rows") or ()
+                if isinstance(n, Mapping) and _FILE_NUMBER_COLUMN.search(str(n.get("locator") or ""))]
+        agree = [(rid, n) for rid, n in rows if str(n.get("value") or "").strip().isdigit()
+                 and int(str(n["value"]).strip()) == value[rid]]
+        if len({rid for rid, _ in agree}) >= 2 and len(agree) == len(rows):
+            basis = "file_number_column"
+            n0 = agree[0][1]
+            witness = {"source_id": n0.get("source_id"), "locator": n0.get("locator"), "runs_listed": len({r for r, _ in agree})}
+    if basis is None:
+        hit = next((i for i in stated if p in _finding_positions(i)), None)
+        if hit is not None:
+            basis = "stated_reading"
+            witness = {"interpretation_id": hit.get("interpretation_id"), "source_path": hit.get("source_path"),
+                       "excerpt_locator": hit.get("excerpt_locator"), "quote": hit.get("quote")}
+    # time order ALONE is a file sequence only when the numbers also run without a gap (02, 03, 04 …): two electrodes
+    # numbered 02 and 05, each measured once in order, rise with time too (measured on a real beamtime: they merged)
+    consecutive = max(by_value) - min(by_value) + 1 == len(by_value)
+    if basis is None and len(timed) == len(runs) and consecutive and not shared_by_repeat:
+        basis = "acquisition_order"
+        witness = {"runs_timed": len(timed)}
+    if basis is None:
+        return None, (f"no logbook or readme states the numbers at position {p} as file numbers, and "
+                      + ("not every run has a start time to check the order against" if len(timed) != len(runs) else
+                         "a repeat shares its number with the original, so the start times alone do not show a file "
+                         "sequence" if shared_by_repeat else
+                         "the numbers leave gaps, so their rising with the start times alone does not show a file "
+                         "sequence"))
+    example = sorted(runs, key=lambda r: value[r["run_id"]])[:2]
+    because = {
+        "file_number_column": "the logbook's File Number column lists the same numbers",
+        "stated_reading": "the logbook states them as file numbers",
+        "acquisition_order": "they rise with the scans' own start times in every run",
+    }[basis]
+    dup_said = "".join(f" File number {d['number']} is used for {len(d['run_ids'])} different runs ("
+                       + ", ".join(map(str, d["stems"][:3])) + "): their groups stay apart and are asked."
+                       for d in duplicates[:5])
+    return {"rule_id": COUNTER_DEDUCTION_RULE_ID, "positions": [p], "basis": basis, "witness": witness,
+            "colour": "yellow", "runs": len(runs), "duplicate_numbers": duplicates,
+            "examples": [r.get("stem") for r in example],
+            "statement": (f"I read the {position_words(p)} number of the file names as a file sequence counter because it is "
+                          f"zero-padded in every name, one per file" + (" (but for the numbers said below)" if duplicates
+                                                                        else "")
+                          + f", never out of time order, and {because}.{dup_said} Tell me "
+                          "if it is part of the sample name instead.")}, ""
+
+
+def file_number_tables(bundle: Mapping) -> dict[str, set[str]]:
+    """``run_id -> {"<source>:<table>"}``: the logbook File Number tables that list the run (I3, review of 5f: a run
+    listed in one table belongs to that table's sample)."""
+    out: dict[str, set[str]] = {}
+    for r in bundle.get("runs") or ():
+        for n in r.get("note_rows") or ():
+            loc = str(n.get("locator") or "") if isinstance(n, Mapping) else ""
+            m = _TABLE_LOCATOR.search(loc)
+            if m and _FILE_NUMBER_COLUMN.search(loc):
+                out.setdefault(r.get("run_id"), set()).add(f"{n.get('source_id')}:{m.group(1)}")
+    return out
+
+
+def deduction_joined_groups(bundle: Mapping, deduction: Mapping | None = None) -> dict[str, dict]:
+    """C1/I3/I5 (review of 5f): ``group_id -> {"stems", "confirmed_by": "repeat_marker" | "file_number_table" | None,
+    "why"}`` for every live record group whose runs the counter deduction JOINED (members whose names differ at the
+    deduced position). A join is shown to be repeats of one measurement when every later member carries a repeat marker,
+    or when the logbook's File Number column lists every joined run in ONE table (one sample's section); two tables,
+    or a run the column does not list, show nothing, and such a group waits on the counter question."""
+    from .bundle import LIVE_GROUP_STATUSES
+
+    d = deduction if deduction is not None else deduction_in_use(bundle)
+    if not d:
+        return {}
+    pos = [p for p in d.get("positions") or () if isinstance(p, int) and p > 0]
+    runs = {r.get("run_key"): r for r in bundle.get("runs") or ()}
+    tables = file_number_tables(bundle) if d.get("basis") == "file_number_column" else {}
+    out: dict[str, dict] = {}
+    for g in bundle.get("record_groups") or ():
+        if g.get("status") not in LIVE_GROUP_STATUSES:
+            continue
+        members = [runs[k] for k in g.get("member_run_keys") or () if k in runs]
+        toks = {m.get("run_id"): _stem_tokens(m.get("stem") or "") for m in members}
+        if not any(len({t[p - 1] for t in toks.values() if len(t) >= p}) > 1 for p in pos):
+            continue
+        first = min(members, key=lambda m: tuple(int(t[p - 1]) if len(t) >= p and t[p - 1].isdigit() else 10 ** 9
+                                                    for p in pos for t in [toks[m.get("run_id")]]))
+        later = [m for m in members if m is not first]
+        listed = [tables.get(m.get("run_id")) for m in members]
+        one_table = bool(tables) and all(listed) and len(set().union(*listed)) == 1
+        two_tables = len(set().union(*[x for x in listed if x])) > 1 if any(listed) else False
+        marked = all(any(_REPEAT_TOKEN.match(t) for t in toks[m.get("run_id")]) for m in later)
+        by = None if two_tables else "repeat_marker" if marked else "file_number_table" if one_table else None
+        out[g["group_id"]] = {
+            "stems": [m.get("stem") for m in members],
+            "confirmed_by": by,
+            "why": ("the logbook lists them in different File Number tables (different samples)" if two_tables else
+                    "every later run carries a repeat marker" if by == "repeat_marker" else
+                    "the logbook lists every one of them in one File Number table" if by else
+                    "nothing shows they are repeats of one measurement (no repeat marker, and the logbook's File Number "
+                    "column does not list them in one table)")}
+    return out
+
+
+def counter_deduction_check(bundle: Mapping) -> dict:
+    """``{"deduced": block or None, "refused": {position: why not}}`` for :data:`COUNTER_DEDUCTION_RULE`. Pure. The
+    positions checked: the leading one, and every position a stated finding of :data:`COUNTER_FINDING_PATH` names. An answered counter question deduces nothing."""
+    if counter_answered(bundle):
+        return {"deduced": None, "refused": {}, "answered": True}
+    from .bundle import reading_quote_problem
+
+    source_of = {s.get("source_id"): s for s in bundle.get("sources") or () if isinstance(s, Mapping)}
+    stated = [i for i in counter_findings(bundle) if i.get("strength") == "stated"
+              and reading_quote_problem(i, source_of) is None]
+    # the LEADING position, or one a stated finding NAMES: never another position only because the counter question
+    # asks it (a second number rising with time may be an electrode measured once each, in order)
+    asked = {1}
+    for i in stated:
+        asked |= set(_finding_positions(i))
+    times, samples = _start_times(bundle), _logbook_samples(bundle)
+    deduced, refused = None, {}
+    for p in sorted(asked):
+        block, why = _check_counter_position(bundle, p, times, samples, stated)
+        if block is None:
+            refused[p] = why
+        elif deduced is None:
+            deduced = block
+        else:
+            deduced["positions"].append(p)
+    return {"deduced": deduced, "refused": refused, "answered": False}
+
+
+def deduction_in_use(bundle: Mapping) -> dict | None:
+    """The deduction when it holds AND the grouping step stored it on its counter question (it joins two names), else
+    None: what naming_check calls ``deduced`` and what holds the groups of a number used twice."""
+    d = counter_deduction(bundle)
+    if d is None:
+        return None
+    for gq in bundle.get("grouping_questions") or ():
+        if isinstance(gq, Mapping) and gq.get("kind") == "naming_counter_positions" and gq.get("deduced") \
+                and set(d["positions"]) & set(gq.get("positions") or ()):
+            return d
+    return None
+
+
+def counter_deduction(bundle: Mapping) -> dict | None:
+    """The :data:`COUNTER_DEDUCTION_RULE` block when it holds (no scientist answered the counter question), else None."""
+    return counter_deduction_check(bundle)["deduced"]
+
+
+def deduction_joins(bundle: Mapping, groups: Sequence[Mapping], positions: Iterable[int]) -> bool:
+    """Whether the deduced counter positions JOINED runs: a proposed group holding two runs whose names differ there."""
+    stem = {r.get("run_key"): _stem_tokens(r.get("stem") or "") for r in bundle.get("runs") or ()}
+    pos = [p for p in positions if isinstance(p, int) and p > 0]
+    for g in groups:
+        toks = [stem.get(k) or [] for k in g.get("member_run_keys") or ()]
+        for p in pos:
+            if len({t[p - 1] for t in toks if len(t) >= p}) > 1:
+                return True
+    return False
+
+
+def deduced_counter_question(q: dict | None, in_force: Mapping | None, bundle: Mapping | None = None,
+                             groups: Sequence[Mapping] | None = None) -> dict | None:
+    """The counter question with the deduction kept on it (``deduced``, ``deduced_positions``), so it stays listed — as
+    information, with its reason — and a scientist can still answer it (any answer replaces the deduction). With no
+    open position left, it names the deduced positions (``candidates_resolved_by_position`` 0: an answer joins nothing
+    new). ``q`` unchanged when no deduction is in force."""
+    d = (in_force or {}).get("deduction") if isinstance(in_force, Mapping) else None
+    if not d:
+        return q
+    dpos = sorted(d["positions"])
+    if bundle is not None and groups is not None and not deduction_joins(bundle, groups, dpos):
+        return q  # the deduction joined no runs: there was nothing to ask, and nothing is listed
+    if q is None:
+        q = counter_question({p: 0 for p in dpos}, None)
+    else:
+        q = {**q, "positions": sorted(set(q["positions"]) | set(dpos), key=lambda p: (p == LAST_POSITION, p))}
+        q["candidates_resolved_by_position"] = {**{str(p): 0 for p in dpos}, **q["candidates_resolved_by_position"]}
+    q["deduced"] = {k: d[k] for k in ("rule_id", "positions", "basis", "witness", "statement", "colour")}
+    q["deduced_positions"] = dpos
+    return q
+
+
+def counter_positions_in_force(bundle: Mapping) -> dict | None:
+    """The scientist's counter answer (:func:`counter_positions_decision`), else the deduction
+    (:func:`counter_deduction`) in the same shape, ``decided_by``/``decision_id`` None and ``deduced_by_rule`` set."""
+    decision = counter_positions_decision(bundle)
+    if decision is not None or counter_answered(bundle):
+        return decision
+    d = counter_deduction(bundle)
+    if d is None:
+        return None
+    return {"positions": sorted(d["positions"]), "decided_by": None, "decision_id": None,
+            "deduced_by_rule": COUNTER_DEDUCTION_RULE_ID, "deduction": d}
 
 
 def _differing_number_positions(stems: Sequence[str], *, counter_positions: Iterable[int] = (),

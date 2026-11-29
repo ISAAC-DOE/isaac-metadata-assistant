@@ -1317,12 +1317,104 @@ def annotate_from_readings(bundle_dir: Path, findings: Mapping, *, model_id: str
     return payload
 
 
+#: slice 5f: the plain reason a stated reading waits on the file-name counter question
+WAITS_ON_COUNTER = ("waits on the file-name counter question: the reading reaches its run through the run's file name, "
+                    "and that is read only once the counter question is answered (or the counter is deduced)")
+
+
+def _why_reading_not_filled(bundle: Mapping, ctx: Mapping, kind: str, obj: Mapping, readings: Sequence[Mapping]) -> str:
+    """Slice 5f (finding: `after_loading` said only "asked"): the first reason a loaded reading does not fill ``obj``,
+    in plain words — the counter question, a conflict of the sources, the quote check, another reading, the value."""
+    path = obj.get("target_field_path")
+    rid = obj.get("run_id")
+    if kind == "candidate" and ctx.get("real_conflict_ids_of", ctx["conflict_ids_of"]).get(obj.get("candidate_id")):
+        return "conflict: the sources disagree about it; asked with each reading"
+    if (rid, path) in ctx["disputed"] or (None, path) in ctx["disputed"]:
+        return "conflict: the sources disagree about this field for this run; asked with each reading"
+    if not readings:
+        return "no reading of this value was loaded"
+    if all(r.get("strength") is None for r in readings):
+        return "loaded as a suggestion only (its file may be derived, or no strength was given)"
+    if all(r.get("strength") == B.CONTRADICTS_LOCATOR for r in readings):
+        return "the reading says the parser's line does not support the value: asked"
+    stated = [r for r in readings if r.get("strength") == "stated"]
+    if not stated:
+        dissent = _dissent_of(bundle, ctx, kind, obj, readings)
+        return ("an inferred reading only: it fills as a yellow guess only where its quote checks and nothing dissents"
+                + (f"; dissenting: {dissent}" if dissent else ""))
+    problems = [B.reading_quote_problem(r, ctx["source_of"]) for r in stated]
+    if all(p is not None for p in problems):
+        return f"its quote check did not hold: {problems[0]}"
+    for r in stated:
+        scope = B.reading_scope_problem(r, obj, path, ctx)
+        if scope and "naming" in scope:
+            return WAITS_ON_COUNTER
+        if scope:
+            return scope
+    values = {json.dumps(r.get("proposed_value"), sort_keys=True, default=str) for r in readings}
+    if len(values) > 1:
+        return "two readings of it differ: asked with both"
+    if kind == "candidate" and obj.get("value") is not None and not B._same_fill_value(
+            path, obj.get("value"), stated[0].get("proposed_value")):
+        return "the reading differs from the value the parser read: asked with both"
+    problem = B.fill_value_problem(path, stated[0].get("proposed_value"), rid, ctx)
+    if problem:
+        return problem
+    problem = B.value_problem(path, stated[0].get("proposed_value")) if path else None
+    if problem:
+        return problem
+    return "its quote does not itself state the value (a stated reading fills only what its quote says word for word)"
+
+
+def _where_read(bundle: Mapping, c: Mapping) -> str:
+    """Where a candidate's value was read: its first file witness's path and locator."""
+    path_of = {s.get("source_id"): s.get("relative_path") for s in bundle.get("sources") or () if isinstance(s, Mapping)}
+    for e in c.get("evidence") or ():
+        if e.get("method") != "ai_interpretation":
+            return " @ ".join(str(x) for x in (path_of.get(e.get("source_id")) or e.get("source_id"), e.get("locator"))
+                              if x) or "the files"
+    return "the files"
+
+
+def _dissent_of(bundle: Mapping, ctx: Mapping, kind: str, obj: Mapping, readings: Sequence[Mapping]) -> str | None:
+    """Slice 5f (third fresh session): the value that dissents from an inferred reading, named with where it was read
+    (the target's own parser value, another reading of the field for the run, or another AI reading), else ``None``."""
+    path, rid = obj.get("target_field_path"), obj.get("run_id")
+    mine = next((r.get("proposed_value") for r in readings if r.get("strength") == "inferred"), None)
+    if mine is None:
+        return None
+    if kind == "candidate" and obj.get("value") is not None and not B._same_fill_value(path, obj["value"], mine):
+        return f"the parser's value {obj['value']!r} ({_where_read(bundle, obj)})"
+    cand = {c.get("candidate_id"): c for c in bundle.get("candidates") or ()}
+    for cid, val in (ctx.get("readings_of") or {}).get((rid, path), ()):
+        if cid == obj.get("candidate_id"):
+            continue
+        if val is None or not B._same_fill_value(path, val, mine):
+            return f"{'no value' if val is None else repr(val)} read for the same field ({_where_read(bundle, cand.get(cid) or {})})"
+    own = (kind, str(obj.get("candidate_id") or obj.get("value_id")))
+    by_key = {(str((i.get("target") or {}).get("kind")), str((i.get("target") or {}).get("id"))): i
+              for i in bundle.get("ai_interpretations") or () if isinstance(i, Mapping)}
+    for key, val in (ctx.get("ai_field") or {}).get((rid, path), ()):
+        if val is None or not B._same_fill_value(path, val, mine):
+            i = next((x for x in readings if x.get("proposed_value") == val), None) or by_key.get(key) or {}
+            where = " @ ".join(str(x) for x in (i.get("source_path"), i.get("excerpt_locator")) if x) or "a reading"
+            if key != own or val != mine:
+                return f"another reading {val!r} ({where})"
+    return None
+
+
 def after_loading(bundle: Mapping, target_ids: Sequence[str]) -> dict:
     """Slice 5d (finding 10): what the readings just loaded did, RIGHT after loading (the write re-derives every fill,
     so a reading that fills has filled now, not at build time): per field, how many of the targets they reached are
     now filled from a reading (green), guessed (yellow), and still asked, with why a reading does not fill there."""
     wanted = set(target_ids)
     by_field: dict[str, dict] = {}
+    ctx = None
+    readings: dict[tuple, list] = {}
+    for i in bundle.get("ai_interpretations") or ():
+        t = i.get("target") if isinstance(i, Mapping) else None
+        if isinstance(t, Mapping) and t.get("id") in wanted:
+            readings.setdefault((t.get("kind"), t.get("id")), []).append(i)
     for kind, rows, key in (("candidate", bundle.get("candidates") or (), "candidate_id"),
                             ("missing_value", bundle.get("missing_values") or (), "value_id")):
         for o in rows:
@@ -1343,6 +1435,13 @@ def after_loading(bundle: Mapping, target_ids: Sequence[str]) -> dict:
                 if B.reading_never_fills(path):
                     row["why_asked"] = ("no reading fills this field (the potential scale, the control mode and times "
                                         "are always the scientist's): it is asked with the reading as its suggestion")
+                else:
+                    # slice 5f: WHY a stated reading did not fill, per field (the counter question, a conflict, ...)
+                    if ctx is None:
+                        ctx = B.fill_context(bundle)
+                    why = _why_reading_not_filled(bundle, ctx, kind, o, readings.get((kind, o.get(key)), ()))
+                    reasons = row.setdefault("why_not_filled", {})
+                    reasons[why] = reasons.get(why, 0) + 1
     filled = sum(r["filled_from_reading"] for r in by_field.values())
     guessed = sum(r["guessed"] for r in by_field.values())
     asked = sum(r["asked"] for r in by_field.values())
@@ -1351,7 +1450,10 @@ def after_loading(bundle: Mapping, target_ids: Sequence[str]) -> dict:
             "statement": (f"Filled now from your readings: {filled} value(s) green (a stated reading whose quote states "
                           f"it), {guessed} as a yellow guess; {asked} still asked, each with its reading as the "
                           "suggestion (`bundle questions` and `bundle status` already show this; nothing waits for "
-                          "build-records).")}
+                          "build-records). Each field's `why_not_filled` says why its readings did not fill"
+                          + (" (several wait on the file-name counter question: ask it first)"
+                             if any(WAITS_ON_COUNTER in (r.get("why_not_filled") or {}) for r in by_field.values())
+                             else "") + ".")}
 
 
 # --- decide (scientist decision) ------------------------------------------------------------
@@ -4595,7 +4697,7 @@ def _found_in_literal(said: str, literal: str) -> bool:
     return re.search(rf"(?<!\w){re.escape(said)}(?!\w)", literal) is not None
 
 
-def _against_literals(proposed: Any, literals: Sequence[str]) -> dict:
+def _against_literals(proposed: Any, literals: Sequence[str], path: str | None = None) -> dict:
     """r4-b L4: a blind reading of a target the parser holds NO value for, held against what the file writes there
     (its ``observed_literals``; before: "nothing to compare"). ``agrees_with_literal``: the reading is that text
     (trimmed, case aside) or found in it (:func:`_found_in_literal`: on word boundaries, a number as a number);
@@ -4605,7 +4707,10 @@ def _against_literals(proposed: Any, literals: Sequence[str]) -> dict:
     if timed is not None:
         return timed
     said = " ".join(str(proposed).split()).casefold() if proposed is not None else ""
-    same = bool(said) and any(" ".join(x.split()).casefold() == said for x in literals)
+    from .records import unit_only_equal  # slice 5f: "9175.4 eV" is the literal 9175.4 of an eV field
+
+    same = bool(said) and any(" ".join(x.split()).casefold() == said or unit_only_equal(path, proposed, x)
+                              for x in literals)
     within = bool(said) and not same and any(_found_in_literal(said, " ".join(x.split()).casefold()) for x in literals)
     how = ("is the same text as" if same else "is found in" if within else "is not found in")
     return {"agrees_with_parser": None, "agrees_with_literal": same or within, "compared_as": LITERAL_COMPARED_AS,
@@ -4796,7 +4901,7 @@ def reveal(bundle_dir: Path, target_id: str) -> dict:
         if base is None:
             literals = [str(x) for x in (obj.get("observed_literals") or ()) if str(x).strip()] if kind == "candidate" else []
             if literals:
-                return _against_literals(proposed, literals)
+                return _against_literals(proposed, literals, path)
             return {"agrees_with_parser": None, "comparison_note": NO_PARSER_VALUE_NOTE}
         zone_less = _zone_less_against_instant(path, proposed, base)
         if zone_less is not None:

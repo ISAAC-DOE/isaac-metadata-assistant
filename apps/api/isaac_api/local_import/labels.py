@@ -474,7 +474,7 @@ class _Ctx:
 
         self.decisions = B._decisions_by_target(bundle.get("scientist_decisions") or ())
         self.slots = _slot_index(bundle)
-        counter = G.counter_positions_decision(bundle)
+        counter = G.counter_positions_in_force(bundle)  # slice 5f: or the counter deduced from a file sequence
         self.counter = counter
         self.cpos = list((counter or {}).get("positions") or ())
         self.exempt = (G.last_counter_exempt(r.get("stem") or "" for r in bundle.get("runs") or ())
@@ -837,7 +837,7 @@ def _electrode(ctx: _Ctx, f: _Facts, g: Mapping, own: Mapping, stem_of: Mapping,
             return
         if any(p in ctx.counted(stem_of[rid]) for rid in f.runs):
             f.why_not["sample_id"] = (f"position {p} is the electrode by the scientist's answer {d.get('decision_id')} and "
-                                      f"a run counter by {(ctx.counter or {}).get('decision_id')}: answer one of them again")
+                                      f"a run counter by {(ctx.counter or {}).get('decision_id') or (ctx.counter or {}).get('deduced_by_rule')}: answer one of them again")
             return
         if one_name is None:
             f.why_not["sample_id"] = "its runs' file names do not state one sample name"

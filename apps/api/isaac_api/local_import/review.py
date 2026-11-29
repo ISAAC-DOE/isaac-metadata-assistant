@@ -519,6 +519,7 @@ def _listing(bundle_dir: Path, bundle: Mapping, *, fields: Sequence[str] | None)
             "changed_since": [{**c, "listed": c["id"] in listed} for c in changed],
             "scan_decisions": _scan_decisions(bundle, [gid for gid, _, _ in composed], labels),
             "groupings": groupings, "curves": curves, "taken": taken,
+            "dropped_answers": [{**x, "group": labels.get(x["group_id"])} for x in R.ex_situ_dropped_answers(bundle, composed)],
             "records": len(composed), "records_stale": stale, "groups_live": _live_groups(bundle),
             "digest": listing_digest(items, sorted(wanted) if wanted else None, taken)}
 
@@ -620,9 +621,36 @@ def review(bundle_dir: Path, *, fields: Sequence[str] | str | None = None, limit
         # slice 5e (DEC-104): what the measured data shows across the beamtime: information, outside the listing's
         # digest (the yes binds the listed values only) and never a reason to hold anything
         "data_checks": _data_checks(bundle),
+        # slice 5f (DEC-105): the file-name counter deduced from a file sequence (yellow; outside the digest): the
+        # scientist's answer to the counter question confirms or replaces it
+        **({"counter_deduction": cd} if (cd := _counter_deduction(bundle)) else {}),
+        # slice 5f (final review): an answer an ex situ record leaves out (a reaction without its drive and catalysis)
+        **({"answers_not_in_records": dropped} if (dropped := out.get("dropped_answers")) else {}),
         **({"listing": out["digest"]} if (out["items"] or out["taken"]) and len(shown) == len(out["fields"]) else {}),
         "next": _next(out, d, wanted, complete=len(shown) == len(out["fields"])),
     }
+
+
+def _counter_deduction(bundle: Mapping) -> dict | None:
+    from . import grouping as G
+
+    d = G.counter_deduction(bundle)
+    if d is None:
+        return None
+    pos = ",".join(map(str, d["positions"]))
+    # review of 5f (minor): the groups it JOINED, named, so a wrong merge is visible at the end review
+    joined = [{"runs": " + ".join(map(str, j["stems"])), "confirmed_by": j["confirmed_by"], "why": j["why"]}
+              for j in G.deduction_joined_groups(bundle, d).values()]
+    said = (" It joined: " + "; ".join(x["runs"] for x in joined[:10]) + (f"; and {len(joined) - 10} more"
+                                                                         if len(joined) > 10 else "") + "."
+            if joined else " It joined no runs.")
+    return {"rule_id": d["rule_id"], "colour": d["colour"], "positions": d["positions"], "basis": d["basis"],
+            "statement": d["statement"] + said, "joined": joined,
+            "confirm_command": ("isaac bundle decide <bundle_dir> --target experiment --decision set_counter_positions "
+                                f'--positions {pos} --by "<your name>"'),
+            "correct_command": ("isaac bundle decide <bundle_dir> --target experiment --decision "
+                                f'set_not_counter_positions --positions {pos} --by "<your name>"  &&  isaac bundle group '
+                                "<bundle_dir> --regroup")}
 
 
 def _data_checks(bundle: Mapping) -> list[dict]:

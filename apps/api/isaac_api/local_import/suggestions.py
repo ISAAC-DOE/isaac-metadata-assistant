@@ -636,6 +636,11 @@ def loadable_fields(bundle: Mapping) -> dict:
         row = {"field_path": p, "name": field_label(p), "runs": len(runs_of.get(p, ())), "beamtime": p in beamtime}
         if allowed is not None:
             row["allowed_values"] = len(allowed)
+            # slice 5f (third fresh session): the closed list itself, so a finding is written with one of its values
+            # (a value off the list is refused at load)
+            row["allowed"] = list(allowed)[:80]
+            if len(allowed) > 80:
+                row["allowed_more"] = len(allowed) - 80
         out.append(row)
     for whole, members in FIELD_EXPANSIONS.items():
         held = [m for m in members if m in paths]
@@ -645,11 +650,15 @@ def loadable_fields(bundle: Mapping) -> dict:
     for p, half in ABSORBER_FIELDS.items():
         out.append({"field_path": p, "name": f"absorbing {half}", "lands_on": "record groups",
                     "note": "recorded on the record groups holding the named runs (load again after `bundle group`)"})
+    out.append({"field_path": COUNTER_FINDING_PATH, "name": "file-name numbers stated as file numbers",
+                "lands_on": "the cited file",
+                "note": ("value: the 1-based file-name position (e.g. 1) a logbook/readme states as file numbers (a File "
+                         "Number column, a line saying so), strength stated; it fills no field: the counter rule reads it")})
     aliases = {a: t for a, t in FIELD_ALIASES.items() if t in paths or t in ABSORBER_FIELDS}
     return {"fields": out, "total": len(out), "aliases": aliases,
             "statement": ("The field paths a findings file may name in this bundle (`field_path`, written in full), with "
                           "how many runs each reaches. A finding naming another path is skipped. A `scan_note` finding "
-                          "names no field. Allowed values: `isaac bundle questions` (`allowed_values`).")}
+                          "names no field. A closed list's values are in `allowed`: write one of them exactly.")}
 
 
 def unknown_field_reason(path: str, paths: Iterable[str], near: list[str]) -> str:
@@ -770,6 +779,16 @@ def readings_to_interpretations(bundle: Mapping, findings: Mapping, *, model_id:
         if against and path in ABSORBER_FIELDS:
             skipped.append({"finding": fid, "field_path": path, "reason": (
                 f"a {B.CONTRADICTS_LOCATOR} finding is about a value a parser read; no parser reads the absorber")})
+            continue
+        if path == COUNTER_FINDING_PATH:
+            # slice 5f (DEC-105): a logbook or readme that states the names' numbers as FILE numbers (a File Number
+            # column, a line saying so): recorded on the cited source, read by the counter deduction
+            # (grouping.COUNTER_DEDUCTION_RULE_ID) only when stated and its quote checks; it fills no record field
+            entry, why = _counter_finding(f, fid, checked, src_by_path, model_id, against)
+            if entry is None:
+                skipped.append({"finding": fid, "field_path": path, "reason": why})
+            else:
+                planned.append(entry)
             continue
         if not against and (nothing := nothing_stated_reason(f.get("value"), path)) is not None:
             # r6 review M3: as `annotate --target` refuses it (mutations.nothing_stated_refusal), never a suggestion
@@ -964,6 +983,47 @@ def readings_to_interpretations(bundle: Mapping, findings: Mapping, *, model_id:
         for t in targets:
             planned.append((t, {**fields, "run_ids": group_runs.get(t["id"]) if absorber else None}))
     return {"planned": planned, "scan_notes": scan_notes, "skipped": skipped}
+
+
+#: slice 5f (DEC-105): the findings field for "the logbook states these numbers as file numbers"
+#: (:data:`grouping.COUNTER_FINDING_PATH`); its value is the 1-based file-name position (or a list of them).
+COUNTER_FINDING_PATH = "grouping.counter_positions"
+
+
+def _counter_finding(f: Mapping, fid: str, checked: Mapping | None, src_by_path: Mapping, model_id: str,
+                     against: bool) -> tuple[tuple[dict, dict] | None, str]:
+    """``((target, fields), "")`` for a :data:`COUNTER_FINDING_PATH` finding (its target: the cited source), else
+    ``(None, why it is skipped)``."""
+    from .grouping import _finding_positions
+
+    if against:
+        return None, f"a {B.CONTRADICTS_LOCATOR} finding is about a value a parser read; no parser reads the counter"
+    positions = _finding_positions({"proposed_value": f.get("value")})
+    if not positions:
+        return None, ("the value of a grouping.counter_positions finding is the 1-based file-name position whose numbers "
+                      "the file states as file numbers (e.g. 1), or a list of them")
+    rel = str((checked or {}).get("canonical_path") or (f.get("source") or {}).get("path"))
+    source_id = src_by_path.get(rel)
+    if not _cited_path_ok(rel) or source_id is None:
+        return None, ("a grouping.counter_positions finding cites a file this bundle holds (a logbook or readme in the "
+                      "imported folder), by its path relative to the folder")
+    source = f["source"]
+    fields = {
+        "proposed_value": positions if len(positions) > 1 else positions[0],
+        "rationale": str(f.get("reasoning") or "")[:1000],
+        "source_refs": [{"source_id": source_id, "locator": str(source["locator"])[:300]}],
+        "excerpt_locator": str(source["locator"])[:300],
+        "source_path": rel[:500],
+        "quote": _without_marks(str(f.get("quote")))[:300],
+        "strength": f.get("strength") if f.get("strength") in ("stated", "inferred") else None,
+        "finding_id": fid,
+        "field_path": COUNTER_FINDING_PATH,
+        "scope": "experiment",
+        "finding_field_path": None,
+        "model": {"model_id": model_id},
+        "run_ids": None,
+    }
+    return ({"kind": "source", "id": source_id}, fields), ""
 
 
 def runs_of_samples(bundle: Mapping, names: Sequence[str]) -> dict[str, list[str]]:

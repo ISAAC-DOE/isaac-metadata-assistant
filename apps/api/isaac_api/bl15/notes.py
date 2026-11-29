@@ -129,6 +129,21 @@ PREPARATION_HEADINGS: tuple[str, ...] = (
     "assembling cell and running electrochemical cleaning",
     "at the beamline",
 )
+#: slice 5f (a third fresh session on a real beamtime): a heading is read as the SAMPLE's preparation (its provenance)
+#: only when it carries a provenance word. "Assembling cell and running electrochemical cleaning", "At the beamline" and
+#: "What to have ready" describe the cell or the beamtime, not how a sample was made; read as provenance they put one
+#: disagreement on every group.
+PROVENANCE_WORDS: tuple[str, ...] = ("prepar", "ink", "synthes", "purchas", "commercial", "supplier", "made by",
+                                     "from ")
+#: The words matched as WORDS (or word starts: ``preparing``, ``synthesised``), never inside another word (``ink`` is
+#: not ``linking``); ``from`` only at the heading's start or after a verb of provenance (``prepared from``).
+_PROVENANCE = re.compile(r"\b(?:prepar\w*|inks?|synthes\w*|purchas\w*|commercial\w*|suppliers?|made by)\b"
+                         r"|^from\b|\b(?:prepared|purchased|obtained|bought|received|made)\s+from\b")
+
+
+def provenance_heading(folded: str) -> bool:
+    """Whether a (casefolded) heading names how a sample was made (:data:`PROVENANCE_WORDS`, as words)."""
+    return _PROVENANCE.search(folded) is not None
 #: Headings after which the next non-blank line states why the beamtime ran.
 PURPOSE_HEADINGS: tuple[str, ...] = ("main scopes", "main scope")
 #: The four column headers of a file-number table, in the order the DOCX
@@ -1009,7 +1024,7 @@ def read_beamtime_notes(
                 section_contributors.append((number, line, label, person))
             continue
 
-        if folded in PREPARATION_HEADINGS:
+        if folded in PREPARATION_HEADINGS and provenance_heading(folded):
             builder.add(
                 locator=where,
                 raw_literal=line,

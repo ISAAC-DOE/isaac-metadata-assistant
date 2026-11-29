@@ -12,12 +12,13 @@ Every list returns one page (`--limit` at most 200): follow its `more` line unti
 | Is the bundle sound | `<isaac> bundle check <bundle>` |
 | Where things stand (start of a later session) | `<isaac> bundle status <bundle> [--json]` (reads only; no file value) |
 | Record the scientist's consent and name | `<isaac> bundle consent <bundle> --by "<name>" [--withdraw] [--note "<their words>"]` |
-| A page of items | `<isaac> bundle list <bundle> runs\|conflicts\|candidates\|questions\|unread\|groups\|merge-candidates\|processed-outputs\|processing-results\|scan-notes [--limit N] [--offset M] [--state S] [--no-values] [--all]` |
+| A page of items | `<isaac> bundle list <bundle> runs\|conflicts\|candidates\|questions\|unread\|groups\|merge-candidates\|processed-outputs\|processing-results\|scan-notes [--limit N] [--offset M] [--state S] [--no-values] [--all] [--reasons]` |
 | One item | `<isaac> bundle show <bundle> run\|conflict\|candidate\|source\|question\|group\|merge-candidate\|processed-output\|processing-result <id> [--full]` |
 | Pull text and images out of a document | `<python> -m isaac_api.local_import.extract <file> --out <dir> [--root <folder>] [--sheet <name> --rows-offset N --rows-limit M] [--show-limits] [--blocks]` |
 
 - `import --force` overwrites the bundle files in a used `--out`: every answer and approval in it is lost. Never offer it for a bundle that holds decisions (Step 2).
 - `list --state`: for `candidates` (value state) and `processing-results` (`needs_review`, `scientist_confirmed`, `rejected`).
+- `list processing-results --reasons`: each result's kept and dropped scans, with every drop's reasons.
 - `list --no-values`: `candidates` only; lists them without printing, so without exposing, any value.
 - `list --all`: `groups` adds rejected, merged and split ones; `merge-candidates` those that propose nothing; `processing-results` the results of groups that no longer exist or are not live; `unread` the files a run reader kept beside a run without opening them.
 - `unread` is the files no reader claimed. Athena projects are listed there as files; nothing ever reads them.
@@ -87,7 +88,7 @@ Decisions by target:
 | Purpose | Command |
 |---|---|
 | Compose drafts | `<isaac> bundle build-records <bundle> [--full]` |
-| The review page (after `build-records`) | `<isaac> bundle review <bundle> --html [--out <path>]` (one self-contained file, default `<bundle>/review/index.html`; open it for the scientist) |
+| The review page (after `build-records`) | `<isaac> bundle review <bundle> --html [--out <path>]` (one self-contained file, default `<bundle>/review/index.html`; open it for the scientist; with no record built it still writes the page and exits 1, as `review --json` does) |
 | The end review (Step 10) | `<isaac> bundle review <bundle> [--field <path> ...] [--limit N] [--json]` (reads only) · `<isaac> bundle review <bundle> [--field <path> ...] --accept --by "<name>" --listing <digest> [--orcid <id>] [--note "<their words>"] [--version <bundle_version>] [--apply]` (preview unless `--apply`) |
 | Every check, per draft | `<isaac> bundle validate <bundle> [--full]` |
 | Write the passing records | `<isaac> bundle export <bundle> --out <records> [--full] [--allow-indistinguishable --by "<name>"]` |
