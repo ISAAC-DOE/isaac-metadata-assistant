@@ -118,7 +118,7 @@ Write every finding to ONE JSON file (`isaac.reading_findings`) in a working fol
    "applies_to": {"scope": "runs", "runs": ["<the run's stem, as `bundle list <bundle> runs` prints it>"]},
    "source": {"path": "<relative to the imported folder>", "locator": "line 65"},
    "quote": "<verbatim, at most 25 words, from that line>",
-   "strength": "stated | inferred | contradicts_locator",
+   "strength": "stated | inferred | contradicts_locator | knowledge",
    "reasoning": "<why the quote supports the value; the one inference step, if any>"}]}
 ```
 
@@ -144,6 +144,37 @@ Write every finding to ONE JSON file (`isaac.reading_findings`) in a working fol
   Write the term (`ex_situ`), strength `inferred` (one written step), with the file's word in `reasoning`; a
   finding that writes the file's word instead is refused and its reason names the term. In the spot check,
   `reveal` compares such a word as its term (`compared_as: vocabulary term`): say "agrees (vocabulary mapping)".
+- **What you KNOW, anchored (strength `knowledge`, 1.28.0, DEC-107).** For a few fields only, you may add what your
+  general knowledge says when no file states it: the producing group with the PI written in full (the folder writes
+  `..._Quillfeather_...`, you know that facility's staff member is Zelda Quillfeather: "Zelda Quillfeather group"),
+  the producing organization's full name, the facility's full name (`system.facility.facility_name`) or the
+  organization that runs it (`system.facility.organization`), and a material's standard long name for a formula a
+  FILE states ("TiO2" on a logbook line: "titanium dioxide", `sample.material.name`, scope `samples`). Every one names
+  its ANCHOR, the exact token it rests on, which the load checks is really there:
+
+  ```json
+  {"field_path": "attribution.produced_by.group", "value": "Zelda Quillfeather group", "strength": "knowledge",
+   "anchor": {"token": "Quillfeather", "where": "folder_name"},
+   "applies_to": {"scope": "experiment"}, "reasoning": "<who this is, and why you are sure>"}
+  {"field_path": "sample.material.name", "value": "titanium dioxide", "strength": "knowledge",
+   "anchor": {"token": "TiO2", "where": "file", "path": "<the logbook>", "locator": "line 12"},
+   "applies_to": {"scope": "samples", "samples": ["ZZ1"]}, "reasoning": "the standard name of TiO2"}
+  ```
+
+  It fills yellow, as a guess, said as "From my general knowledge" in the review, the review page and the final
+  check, and only where nothing else fills the field: never over a value a file states, a stated reading, an answer
+  or a decision. A group that extends the folder's "<Surname> group" (the same surname) replaces it; one naming
+  another person, or two knowledge findings that disagree, are asked. Refused at load: no anchor (`no_anchor`), a
+  token not in the folder name or not on the cited line (`anchor_not_found`), any other field
+  (`knowledge_not_allowed`), a field the files already give (`files_state_it`). **When not to:** anything measured or
+  scientific (a potential, an energy, a concentration, a pH, QC, a time, a composition, the environment, which scans
+  to use); anything the files could state (read them first: a readme's `PI:` line beats your memory); any doubt at
+  all (a common surname, two staff members it could be, a formula you are not sure of). No finding is better than a
+  confident wrong name.
+  The shapes are checked: a group is "<given names> <Surname> group" (nothing else in it), an organization or
+  facility is words only and writes its anchor or has it as its initials, a long name is lower-case chemical words
+  naming exactly the formula's elements, for a formula stated FOR that sample (its line names the sample). A group
+  naming someone other than the folder's PI is kept as a disagreement and the group is asked.
 - **A parser value its own line does not support.** When `bundle show` cites a line for a parser value (a cell
   type read from an unrelated note line, say) and that line does not state it, write a finding with strength
   `contradicts_locator`: the parser's file in `source.path`, its line in `source.locator` (`line 13`), the

@@ -85,7 +85,12 @@ RULE_WORDS: Mapping[str, str] = {
     B.CONDITION_WEIGHT_RULE_ID: "common sense: the evidence has a clear weight for one reading",
     B.DUPLICATE_NUMBER_RULE_ID: "common sense: two runs share a file number but their names differ, so both are kept",
     B.LOGBOOK_REMARK_RULE_ID: "a logbook remark says something went wrong; the record is kept, the remark quoted",
+    # 1.28.0 (DEC-107): Claude's general knowledge, anchored on a token of the files (each row also says which)
+    B.FILL_KNOWLEDGE_RULE_ID: ("from my general knowledge, anchored on a token your files hold (the folder name or a "
+                               "line); no file states it, so please check it"),
 }
+#: 1.28.0 (DEC-107): the label a value from Claude's general knowledge carries everywhere (review, page, final check)
+KNOWLEDGE_LABEL = "From my general knowledge"
 #: 1.23.0 (DEC-101): the listing's two parts that are no value: (key, heading)
 TAKEN_SECTIONS = (("groupings", "Grouping I chose"), ("curves", "Curves I processed"))
 #: review I1: what the review says of a curve whose record carries a logbook remark that something went wrong
@@ -100,13 +105,17 @@ WARNED_CURVES_ASK = ("These {n} curve{s} have a warning: say which to leave out 
 #: 1.22.0 (DEC-100): the three parts of the listing, in order: (key, heading, which values)
 SECTIONS = (
     ("guesses", "Guesses — the skill's best reading, please check", "guess"),
+    ("knowledge", f"{KNOWLEDGE_LABEL} — anchored on your files, please check", "knowledge"),
     ("deductions", "Worked out by a rule from other values — please check", "deduction"),
     ("read", "Read from your files", "read"),
 )
 
 
 def _kind_of(rule: str | None) -> str:
-    """``guess`` (a guess rule), ``deduction`` (another yellow rule) or ``read`` (a green rule), by the colour table."""
+    """``guess`` (a guess rule), ``knowledge`` (1.28.0: Claude's anchored knowledge, a guess of its own kind),
+    ``deduction`` (another yellow rule) or ``read`` (a green rule), by the colour table."""
+    if rule == B.FILL_KNOWLEDGE_RULE_ID:
+        return "knowledge"
     if rule in B.GUESS_RULES:
         return "guess"
     return "deduction" if B.value_colour(B.STATE_FILLED, rule) == B.COLOUR_YELLOW else "read"
@@ -446,6 +455,8 @@ def _listing(bundle_dir: Path, bundle: Mapping, *, fields: Sequence[str] | None)
     obj_of = {**{c["candidate_id"]: ("candidate", c) for c in bundle["candidates"]},
               **{m["value_id"]: ("missing_value", m) for m in bundle["missing_values"]}}
     ctx = B.fill_context(bundle)
+    knowledge_of = {str(i.get("interpretation_id")): i for i in bundle.get("ai_interpretations") or ()
+                    if isinstance(i, dict) and i.get("strength") == B.KNOWLEDGE}
     labels = R.group_labels(bundle)
     targets: dict[str, dict] = {}
     rows: dict[tuple, dict] = {}
@@ -491,6 +502,15 @@ def _listing(bundle_dir: Path, bundle: Mapping, *, fields: Sequence[str] | None)
                         if basis.get("reason"):
                             reasons = row.setdefault("reasons", {})
                             reasons[basis["reason"]] = reasons.get(basis["reason"], 0) + 1
+                    if rule == B.FILL_KNOWLEDGE_RULE_ID:
+                        # 1.28.0 (DEC-107): "from Claude's general knowledge, anchored on '<token>' in <where>"
+                        for iid in (obj.get("fill") or {}).get("readings") or ():
+                            i = knowledge_of.get(str(iid))
+                            if i is not None:
+                                reasons = row.setdefault("reasons", {})
+                                said = B.knowledge_reason(i)
+                                reasons[said] = reasons.get(said, 0) + 1
+                                row.setdefault("anchor", i.get("anchor") or {})
     conv = B.environment_convention_decision(bundle)
     reached = sum(1 for m in bundle["missing_values"] if (m.get("fill") or {}).get("rule_id") == B.FILL_ENVIRONMENT_RULE_ID
                   and m.get("value_state") in (*B.FILL_STATES, B.STATE_SCIENTIST_CONFIRMED))
@@ -506,12 +526,14 @@ def _listing(bundle_dir: Path, bundle: Mapping, *, fields: Sequence[str] | None)
                 if headers is None:
                     headers = _header_index(bundle)
                 header = _naming_header(bundle, headers, row["runs"], names)
-            kind = "guess" if row.get("guessed") else _kind_of(row["rule_id"])
+            kind = ("knowledge" if row["rule_id"] == B.FILL_KNOWLEDGE_RULE_ID
+                    else "guess" if row.get("guessed") else _kind_of(row["rule_id"]))
             item = {"value": row["value"], "value_words": value_words(path, row["value"], row["scale"]),
                     "records": len(row["groups"]), "values": len(row["targets"]), "rule_id": row["rule_id"],
                     "rule": RULE_WORDS.get(row["rule_id"], row["rule_id"]),
                     # 1.22.0 (DEC-100): the value's colour, and whether it is a guess or a deduction (both yellow)
-                    "colour": B.value_colour(B.STATE_GUESSED if kind == "guess" else B.STATE_FILLED, row["rule_id"]),
+                    "colour": B.value_colour(B.STATE_GUESSED if kind in ("guess", "knowledge") else B.STATE_FILLED,
+                                             row["rule_id"]),
                     "kind": kind,
                     "witness": (_guess_witness(row["evidence"]) if kind == "guess" else None) or witness(
                         row["rule_id"], path, row["value"], row["evidence"],
@@ -521,6 +543,14 @@ def _listing(bundle_dir: Path, bundle: Mapping, *, fields: Sequence[str] | None)
                 item["scale"] = row["scale"]
             if row.get("reasons"):
                 item["reasons"] = [{"reason": k, "values": v} for k, v in sorted(row["reasons"].items(), key=lambda kv: -kv[1])]
+            if kind == "knowledge" and row.get("anchor"):
+                # 1.28.0 (DEC-107): its witness is the anchor token, where it is
+                a = row["anchor"]
+                item["label"] = KNOWLEDGE_LABEL
+                item["witness"] = {"by": "the folder name" if a.get("where") == "folder_name" else "your files",
+                                   "quote": a.get("token"),
+                                   "file": a.get("folder_label") if a.get("where") == "folder_name" else a.get("path"),
+                                   "locator": None if a.get("where") == "folder_name" else a.get("locator")}
             if row.get("source"):
                 # 1.24.0 (DEC-102): where a carried value came from, as its witness
                 item["source"] = row["source"]
@@ -961,6 +991,7 @@ def render(result: Mapping) -> str:
         if n:
             k = result.get("values_by_kind") or {}
             split = "; ".join(x for x in (f"{k['guess']} guess(es)" if k.get("guess") else "",
+                                          f"{k['knowledge']} from my general knowledge" if k.get("knowledge") else "",
                                           f"{k['deduction']} worked out by a rule" if k.get("deduction") else "",
                                           f"{k['read']} read from your files" if k.get("read") else "") if x)
             lines.append(f"Filled from the evidence, not yet reviewed{only}: {n} value(s) in {result['fields_total']} "
@@ -1130,7 +1161,9 @@ def _yellow_derivations(entries: Sequence[Mapping]) -> list[tuple[Mapping, str]]
                 continue
             guess = d.get("guess") is True or rule in B.GUESS_RULES
             if B.value_colour(B.STATE_GUESSED if guess else B.STATE_FILLED, rule) == B.COLOUR_YELLOW:
-                out.append((d, "guess" if guess else "deduction"))
+                # 1.28.0 (DEC-107): Claude's anchored knowledge is a guess of its own kind, said as such
+                knowledge = d.get("knowledge") is True or rule == B.FILL_KNOWLEDGE_RULE_ID
+                out.append((d, "knowledge" if knowledge else "guess" if guess else "deduction"))
         elif d.get(B.ABSENCE_DERIVATION_KEY) is not True:
             out.append((d, "unknown"))
     return out
@@ -1145,7 +1178,7 @@ def _index_rows(records_dir: Path) -> dict[str, Mapping]:
 
 
 #: The kinds of yellow item the final check lists, in the order a field is counted under (a guess first).
-FINAL_KINDS = ("guess", "deduction", "curve", "grouping", "unknown")
+FINAL_KINDS = ("guess", "knowledge", "deduction", "curve", "grouping", "unknown")
 
 
 def _stale_from_index(rows: Mapping[str, Mapping], records_dir: Path) -> list[str]:
@@ -1213,7 +1246,7 @@ def final_check(records_dir: Path, bundle_dir: Path | None = None) -> dict:
         row = rows.get(key)
         if row is None:
             row = rows[key] = {"path": fpath, "value": value, "rule_id": str(rule), "kind": kind,
-                               "guess": kind == "guess", "values": 0, "records": set(), "quote": quote, "file": file,
+                               "guess": kind in ("guess", "knowledge"), "values": 0, "records": set(), "quote": quote, "file": file,
                                "locator": locator}
         row["values"] += 1
         row["records"].add(stem)
@@ -1270,6 +1303,12 @@ def final_check(records_dir: Path, bundle_dir: Path | None = None) -> dict:
                         d.get(B.CARRIED_FROM_KEY)))
                 elif kind == "guess":
                     add(fpath, value, d.get("rule"), kind, stem, d.get("quote"), d.get("source_file"), d.get("locator"))
+                elif kind == "knowledge":
+                    # 1.28.0 (DEC-107): "from my general knowledge", with the anchor token and where it is
+                    a = d.get("anchor") or {}
+                    add(fpath, value, d.get("rule"), kind, stem, a.get("token"),
+                        "the folder name" if a.get("where") == "folder_name" else a.get("path"),
+                        None if a.get("where") == "folder_name" else a.get("locator"))
                 elif kind == "deduction":
                     w = _deduction_witness(entries) or {}
                     add(fpath, value, d.get("rule"), kind, stem, w.get("quote"), w.get("source_file"), w.get("locator"))
@@ -1277,7 +1316,8 @@ def final_check(records_dir: Path, bundle_dir: Path | None = None) -> dict:
                     add(fpath, value, UNKNOWN_DERIVATION, kind, stem, quote=str(d.get("rule") or "")[:200])
         colour_maps.append(colours)
     items = [{**row, "records": len(row["records"]), "record_ids": sorted(row["records"])}
-             for row in sorted(rows.values(), key=lambda r: (r["kind"] != "guess", field_words(r["path"]), r["path"],
+             for row in sorted(rows.values(), key=lambda r: (r["kind"] not in ("guess", "knowledge"), r["kind"] != "guess",
+                                                             field_words(r["path"]), r["path"],
                                                              json.dumps(r["value"], sort_keys=True, default=str)))]
     record_ids = sorted(yellow)
     counted = B.count_colours(colour_maps)
@@ -1297,7 +1337,8 @@ def final_check(records_dir: Path, bundle_dir: Path | None = None) -> dict:
         # 1.23.0 (item 11 of the 5a replay): the FIRST listing, without --bundle, already says when the records are
         # older than the answers: the export index names the bundle folder each record came from
         stale = _stale_from_index(index_rows, records_dir)
-    return {"items": items, "values": n, "guesses": kinds["guess"], "deductions": kinds["deduction"],
+    return {"items": items, "values": n, "guesses": kinds["guess"], "knowledge": kinds["knowledge"],
+            "deductions": kinds["deduction"],
             "curves": kinds["curve"], "groupings": kinds["grouping"],
             "unknown": kinds["unknown"], "records": record_ids, "records_checked": len(files), "digest": digest,
             "bundle_ids": sorted({bundle_of[r] for r in record_ids if r in bundle_of}),
@@ -1313,6 +1354,8 @@ def values_sentence(n: int, kinds: Mapping[str, int]) -> str:
     rule[, U I cannot tell])", the plural right for one."""
     split = [f"{kinds.get('guess', 0)} {'guess' if kinds.get('guess', 0) == 1 else 'guesses'}",
              f"{kinds.get('deduction', 0)} worked out by a rule"]
+    if kinds.get("knowledge"):  # 1.28.0 (DEC-107)
+        split.insert(1, f"{kinds['knowledge']} from my general knowledge")
     if kinds.get("curve"):  # 1.23.0 (DEC-101)
         split.append(f"{kinds['curve']} from curves I processed")
     if kinds.get("grouping"):
@@ -1331,6 +1374,7 @@ def final_check_question(check: Mapping) -> str:
     return (f"{'This value is' if one else f'These {n} values are'} my guess{'' if one else 'es'} from your files or "
             f"worked out by a rule ({check['guesses']} {'guess' if check['guesses'] == 1 else 'guesses'}, "
             f"{check['deductions']} worked out by a rule"
+            + (f", {check['knowledge']} from my general knowledge" if check.get("knowledge") else "")
             + (f", {check['curves']} from curves I processed" if check.get("curves") else "")
             + (f", {check['groupings']} {'grouping' if check['groupings'] == 1 else 'groupings'} I chose"
                if check.get("groupings") else "")
@@ -1346,8 +1390,8 @@ def render_final_check(check: Mapping, *, records_dir: str, bundle: str | None =
         return check["statement"]
     lines = [f"Before sending: {check['statement']}", ""]
     for i in check["items"]:
-        kind = {"guess": "my guess", "deduction": "worked out by a rule", "curve": "a curve I processed",
-                "grouping": "a grouping I chose"}.get(i["kind"], "cannot tell")
+        kind = {"guess": "my guess", "knowledge": KNOWLEDGE_LABEL.lower(), "deduction": "worked out by a rule",
+                "curve": "a curve I processed", "grouping": "a grouping I chose"}.get(i["kind"], "cannot tell")
         where = ", ".join(str(x) for x in (i.get("file"), i.get("locator")) if x)
         said = (f"\"{i['quote']}\"" + (f" ({where})" if where else "")) if i.get("quote") else RULE_WORDS.get(
             i["rule_id"], i["rule_id"])

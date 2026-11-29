@@ -1085,6 +1085,40 @@ beamtime still asked what its files indicate; no real data, file or name is in t
   file name and its `#F` line as one source and whole numbers; five processing flags keep a curve asked.
 - **Not changed:** the truth plane (`schema/`, `src/isaac_records`) is unedited; question ids are unchanged.
 
+### DEC-107
+*(2026-11-29; slice 5i: anchored knowledge. The owner's direction, after a real beamtime's folder named its PI by
+surname and the scientist answered with the PI's full name; no real data, file or name is in the repository.)*
+
+**Anchored knowledge: the middle ground between the deterministic rules and Claude's own knowledge.** Format 1.28.0,
+fill rule set 9. Extends `DEC-98`, `DEC-100`, `DEC-106`. Contract: §9 "What 1.28.0 added".
+
+- **The owner's words (Krish, 29 Nov 2026), quoted:** "the skill should be a mix between deterministic and also AI, so
+  find a medium that combines them that gets the best results."
+- **The case.** A folder `<FACILITY>_<BEAMLINE>_<date>_<Surname>_<topic>`: the folder rule fills "<Surname> group"
+  (yellow); the scientist's answer was "<Firstname> <Surname> group"; no file contains the first name, but it is
+  common knowledge for that facility's staff. A purely deterministic rule cannot reach it; an unbounded AI reading
+  could say anything.
+- **The decision.** A reading may have strength `knowledge` (Claude's general knowledge) only for the fields where
+  knowledge is safe — the producing group (the PI in full), the organization, the facility's full name and
+  organization, and a material's standard long name for a formula a file states — and only with an ANCHOR, the exact
+  token of the files it rests on (a folder-name token, a word of a file at a locator), which the load checks is really
+  there; no anchor, refused. A checked one fills YELLOW, as a guess, labelled "From my general knowledge", after every
+  other rule (`isaac.fill.anchored_knowledge.v1`). It never beats a stated reading, a parser value, a carried answer or
+  any decision, never fills against what a file states, and two that disagree are asked. A group that extends the
+  folder's surname replaces the folder's fill; one naming another person is a disagreement, asked.
+- **The bounds.** Never anything measured or scientific (potentials, energies, concentrations, pH, QC, timestamps,
+  compositions, the environment, scan decisions); never anything the files could state; never with any doubt. The
+  review, the review page and the final check show it under its own label, so the scientist sees which values rest on
+  Claude's knowledge rather than on their files.
+- **Also (the review of 5h):** the corroboration a fill cites for a run is its own section's before a beamtime-wide
+  logbook line about the same fact; a general line ("In ALL experiments …") is cited only for runs no section speaks to.
+- **Independent review of 5i (all fixed):** every knowledge value has a shape (a group is only the PI's name and
+  "group"; names are words only; a long name is chemical words naming exactly the formula's elements, for a formula
+  stated for that sample); a name rests on a token that names it (a word of it, or its initials); a group naming another
+  person is kept as a disagreement and asked; a general logbook line scoped to runs is still general, and never cited
+  against a run's own name.
+- **Not changed:** the truth plane (`schema/`, `src/isaac_records`) is unedited; question ids are unchanged.
+
 ### DEC-36 — Settings is grouped, not collapsed: "Advanced" is a label on a flat tablist
 *(2026-09-15, in response to the owner's "Settings simplified with developer material under
 Advanced")*

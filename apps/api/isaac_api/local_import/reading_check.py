@@ -468,6 +468,8 @@ def check_one(finding: Any, root: Path, *, fid: str, sources_by_path: Mapping[st
     ``sources_by_path`` is given and the file is none of them (no hash ties it to what the import read)."""
     cache = {} if cache is None else cache
     f = finding if isinstance(finding, Mapping) else {}
+    if f.get("strength") == "knowledge":
+        return check_anchor(f, root, fid=fid, sources_by_path=sources_by_path, cache=cache)
     source = f.get("source") if isinstance(f.get("source"), Mapping) else {}
     rel, locator = source.get("path"), str(source.get("locator") or "")
     row: dict = {"finding": fid, "path": rel, "locator": locator or None}
@@ -583,6 +585,96 @@ def check_one(finding: Any, root: Path, *, fid: str, sources_by_path: Mapping[st
     return fail("not found in the file (whitespace, quotes and dashes compared plainly; case kept)")
 
 
+#: 1.28.0 (DEC-107): the checker id a knowledge reading's anchor check is kept under (``bundle.ANCHOR_CHECKER_ID``)
+ANCHOR_CHECKER_ID = "isaac.anchor_check.v1"
+
+
+def _token_re(token: str) -> re.Pattern:
+    """The anchor token as a whole word (never inside a longer word or number), case kept, whitespace collapsed."""
+    return re.compile(rf"(?<![A-Za-z0-9]){re.escape(normalise(token))}(?![A-Za-z0-9])")
+
+
+def check_anchor(finding: Mapping, root: Path, *, fid: str, sources_by_path: Mapping[str, Mapping] | None = None,
+                 cache: dict | None = None) -> dict:
+    """1.28.0 (DEC-107): THE ANCHOR CHECK of a knowledge finding (strength ``knowledge``): the exact token it rests on
+    must really be where it says, as a whole word, case kept: a token of the imported folder's name (``where:
+    folder_name``, held to ``root``'s name, and again to the bundle's folder name by the loader and the validator), or a
+    word of the cited file (``where: file``) within :data:`LINE_TOLERANCE` lines of a ``line N`` locator (anywhere in
+    the file for a locator that names no line; in a document's or PDF's whole text), the file being one of the bundle's
+    sources with the bytes the import read. The result carries ``anchor: true``; a passed file anchor its
+    ``content_sha256`` and ``anchor_lines``. A pass says the token is there, never that the knowledge is right."""
+    cache = {} if cache is None else cache
+    a = finding.get("anchor") if isinstance(finding.get("anchor"), Mapping) else {}
+    token = normalise(a.get("token") or "") if isinstance(a.get("token"), str) else ""
+    where = a.get("where")
+    row: dict = {"finding": fid, "path": a.get("path") if where == "file" else None,
+                 "locator": a.get("locator") if where == "file" else "the imported folder's name", "anchor": True}
+
+    def fail(reason: str) -> dict:
+        return {**row, "result": FAIL, "reason": reason}
+
+    if not token:
+        return fail("a knowledge finding names its anchor: the exact token in the files it rests on (anchor.token)")
+    if where == "folder_name":
+        from .bundle import anchor_in_folder_name
+
+        if anchor_in_folder_name(token, Path(root).name):
+            return {**row, "result": PASS, "at": "anchor found in the folder name"}
+        return fail(f"the token {token!r} is not a token of the imported folder's name ({Path(root).name!r})")
+    if where != "file":
+        return fail("anchor.where must be `folder_name` (a token of the imported folder's name) or `file`")
+    rel, locator = a.get("path"), str(a.get("locator") or "")
+    if not isinstance(rel, str) or not locator:
+        return fail("a file anchor names its file and locator (anchor.path, anchor.locator)")
+    if ("path", rel) not in cache:
+        cache[("path", rel)] = canonical_cited(root, rel)
+    path, canonical, problem = cache[("path", rel)]
+    if path is None:
+        return fail(problem or "the file cannot be opened")
+    row["canonical_path"] = canonical
+    src = (sources_by_path or {}).get(canonical)
+    if sources_by_path and src is None:
+        row["source_not_imported"] = True
+    if canonical not in cache:
+        want = (src or {}).get("content_sha256")
+        try:
+            digest = _sha256(path)
+            cache[("sha", canonical)] = digest
+            entry: Any = ("the file's bytes changed since the import: the anchor is checked against the file the import "
+                          "read") if want and digest != want else _text_of(path, canonical)
+        except OSError as exc:
+            entry = f"the file cannot be read ({type(exc).__name__})"
+        cache[canonical] = entry
+    entry = cache[canonical]
+    if isinstance(entry, str):
+        return fail(entry)
+    if cache.get(("sha", canonical)):
+        row["content_sha256"] = cache[("sha", canonical)]
+    rx = _token_re(token)
+    if entry.via == "pdf":
+        hits = [n for n, page in enumerate(entry.pages or (), 1) if rx.search(normalise(page))]
+        return ({**row, "result": PASS, "at": f"anchor found on page {hits[0]}"} if hits
+                else fail(f"the token {token!r} is not in the PDF's text"))
+    if entry.via == "extractor":
+        texts = [normalise(str(u.get("text") or "")) for u in entry.units or ()]
+        return ({**row, "result": PASS, "at": "anchor found in the document's text"} if any(rx.search(t) for t in texts)
+                else fail(f"the token {token!r} is not in the document's text"))
+    if entry.lines is None:
+        return fail(entry.problem or "the file has no text")
+    span = line_locator(locator)
+    if span is None and re.search(r"\d", locator):
+        return fail(f"the locator ({locator[:80]}) holds a number but is not a line reference: write `line N`")
+    first, last = span if span else (1, len(entry.lines))
+    lo, hi = (max(1, first - LINE_TOLERANCE), min(len(entry.lines), last + LINE_TOLERANCE)) if span else (first, last)
+    for n in range(lo, hi + 1):
+        if rx.search(normalise(entry.lines[n - 1])):
+            return {**row, "result": PASS, "at": f"anchor found at line {n}", "anchor_lines": [n, n],
+                    "anchor_text": normalise(entry.lines[n - 1])[:300]}
+    if span:
+        return fail(f"the token {token!r} is not within {LINE_TOLERANCE} lines of line {first} of {canonical}")
+    return fail(f"the token {token!r} is not in {canonical}")
+
+
 #: How many imported sources (smallest first) :func:`holds_an_imported_source` hashes before it gives up.
 MAX_ROOT_PROBES = 20
 
@@ -658,13 +750,16 @@ def check_findings(findings: Iterable[Any], root: Path, *, sources: Iterable[Map
 
 
 #: Keys of a result kept for the stored quote check, never printed in the report.
-_STORED_ONLY = ("content_sha256", "lines")
+_STORED_ONLY = ("content_sha256", "lines", "anchor_lines", "anchor_text")
 
 
 def report(results: list[dict], *, root_label: str | None) -> dict:
     """The printed report: counts, every failure in full, every pass on one short row."""
     failed = [r for r in results if r["result"] == FAIL]
     loose = sum(1 for r in results if r.get("source_not_imported"))
+    anchors = sum(1 for r in results if r.get("anchor"))  # 1.28.0: knowledge findings are checked by their anchor
+    said = ("Every quote was found in its file, near its locator" if anchors < len(results) else "")
+    said = (said + (" and every" if said else "Every") + " knowledge anchor where it says" if anchors else said)
 
     def short(r: Mapping) -> dict:
         if r["result"] != PASS:
@@ -686,8 +781,8 @@ def report(results: list[dict], *, root_label: str | None) -> dict:
                                          "after the import, or a file it refused): no hash ties their text to what the "
                                          "import read; say so when you report what they hold")} if loose else {}),
         "statement": (
-            (f"Every quote was found in its file, near its locator ({len(results)} checked). A pass says the quote is "
-             "there, never that the reading is right." if not failed else
+            (f"{said} ({len(results)} checked). A pass says the quote or anchor is there, never that the reading is right."
+             if not failed else
              f"{len(failed)} of {len(results)} quotes were not found as cited: those findings are not loaded. Fix each "
              "(the quote, verbatim, or its locator) in the findings file and load it again; there is no way to skip "
              "the check.") if results else "The findings file holds no finding."),

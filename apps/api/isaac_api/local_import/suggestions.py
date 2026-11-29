@@ -739,13 +739,24 @@ def readings_to_interpretations(bundle: Mapping, findings: Mapping, *, model_id:
     planned: list[tuple[dict, dict]] = []
     scan_notes: list[dict] = []
     skipped: list[dict] = []
+    knowledge_disagreements: list[str] = []  # 1.28.0 (review I4)
     for i, f in enumerate(findings["findings"]):
         fid = f"finding-{i + 1:03d}"
         if not isinstance(f, Mapping):
             skipped.append({"finding": fid, "reason": "not an object"})
             continue
         checked = (quote_results or {}).get(fid)
-        if checked is not None and checked.get("result") != "pass":
+        anchor = None
+        if f.get("strength") == B.KNOWLEDGE:
+            # 1.28.0 (DEC-107): Claude's general knowledge, only for the fields where it is safe, only ANCHORED on the
+            # exact token in the files it rests on, and only when that token is really there (the anchor check)
+            kpath = FIELD_ALIASES.get(str(f.get("field_path") or ""), str(f.get("field_path") or ""))
+            anchor, why, code = _knowledge_anchor(bundle, f, kpath, checked, src_by_path)
+            if anchor is None:
+                skipped.append({"finding": fid, "field_path": kpath, "kind": f.get("kind"), "refused": code,
+                                "reason": why})
+                continue
+        if checked is not None and checked.get("result") != "pass" and anchor is None:
             # THE QUOTE CHECK (reading_check): a quote not found as cited is never loaded; the reader fixes the file
             skipped.append({"finding": fid, "field_path": f.get("field_path"), "kind": f.get("kind"), "refused": "quote_not_found",
                             "reason": f"its quote was not found as cited: {checked.get('reason')}"})
@@ -764,17 +775,21 @@ def readings_to_interpretations(bundle: Mapping, findings: Mapping, *, model_id:
         path = FIELD_ALIASES.get(str(f.get("field_path") or ""), str(f.get("field_path") or ""))
         source = f.get("source") if isinstance(f.get("source"), Mapping) else {}
         quote = f.get("quote")
+        if anchor is not None:  # a knowledge finding cites its anchor (no quote of a file states its value)
+            source = {"path": anchor.get("path") or "", "locator": anchor.get("locator") or FOLDER_NAME_LOCATOR}
+            quote = anchor["token"]
         # slice 5d (finding 3): a finding that says the PARSER's locator does not support its value names no value of
         # its own (``value``, when given, is the parser's value it disputes)
         against = f.get("strength") == B.CONTRADICTS_LOCATOR
-        if not path or (f.get("value") in (None, "") and not against) or not source.get("path") or not source.get("locator") or not quote:
+        if not path or (f.get("value") in (None, "") and not against) or not (source.get("path") or anchor is not None) or not source.get("locator") or not quote:
             skipped.append({"finding": fid, "field_path": path, "reason": "a finding needs field_path, value, source.path, source.locator and quote"
                             + (" (a contradicts_locator finding needs no value)" if not against else "")})
             continue
-        if f.get("strength") not in (None, "stated", "inferred", B.CONTRADICTS_LOCATOR):
+        if f.get("strength") not in (None, "stated", "inferred", B.CONTRADICTS_LOCATOR, B.KNOWLEDGE):
             skipped.append({"finding": fid, "field_path": path, "reason": (
-                f"strength must be `stated`, `inferred` or `{B.CONTRADICTS_LOCATOR}` (the parser's locator does not "
-                f"support its value), not {str(f.get('strength'))[:40]!r}")})
+                f"strength must be `stated`, `inferred`, `{B.CONTRADICTS_LOCATOR}` (the parser's locator does not "
+                f"support its value) or `{B.KNOWLEDGE}` (Claude's general knowledge, with its anchor), not "
+                f"{str(f.get('strength'))[:40]!r}")})
             continue
         if against and path in ABSORBER_FIELDS:
             skipped.append({"finding": fid, "field_path": path, "reason": (
@@ -935,8 +950,47 @@ def readings_to_interpretations(bundle: Mapping, findings: Mapping, *, model_id:
                 for member in members:
                     targets += [{"kind": "missing_value", "id": v} for v in missing.get((rid, member), ())]
                     targets += [{"kind": "candidate", "id": c} for c in cands.get((rid, member), ())]
+        if anchor is not None:
+            # 1.28.0: knowledge fills only a value the files do not give (missing, or a field read with no value):
+            # never over a value the files give (a parser value)
+            given = any(t["kind"] == "candidate" and cand_of[t["id"]].get("value") is not None for t in targets)
+            targets = [t for t in targets if t["kind"] == "missing_value" or cand_of[t["id"]].get("value") is None]
+            if not targets:
+                skipped.append({"finding": fid, "field_path": path, "refused": "files_state_it", "reason": (
+                    "the files already give this field on the runs it names (a parser value): knowledge never fills "
+                    "over what the files state" if given else "no missing value of this field on the runs it names")})
+                continue
         if not targets:
             skipped.append({"finding": fid, "field_path": path, "reason": "no target for this field on the runs it names"})
+            continue
+        if anchor is not None:
+            where = (f"the folder name" if anchor["where"] == "folder_name"
+                     else ", ".join(str(x) for x in (anchor.get("path"), anchor.get("locator")) if x))
+            pi = B.folder_pi(bundle) if path == B.GROUP_FILL_PATH else None
+            if pi is not None and (B.knowledge_group_surname(f.get("value")) or "").casefold() != pi["surname"].casefold():
+                # review I4: kept as a DISAGREEMENT with the folder's group, never filled by it: the group is asked
+                sample_note = (f"Names another person than the folder's PI {pi['surname']!r}: kept as a disagreement, "
+                               "never filled by it; the group is asked. ") + sample_note
+                knowledge_disagreements.append(fid)
+            fields = {
+                "proposed_value": f.get("value"),
+                "rationale": (sample_note + f"From Claude's general knowledge, anchored on '{anchor['token']}' in "
+                              f"{where}. " + str(f.get("reasoning") or ""))[:1000],
+                "source_refs": [{"source_id": anchor.get("source_id"),
+                                 "locator": str(anchor.get("locator") or FOLDER_NAME_LOCATOR)[:300]}],
+                "excerpt_locator": str(anchor.get("locator") or FOLDER_NAME_LOCATOR)[:300],
+                "source_path": anchor.get("path"),
+                "quote": None,
+                "strength": B.KNOWLEDGE,
+                "anchor": anchor,
+                "finding_id": fid,
+                "field_path": None,
+                "scope": scope,
+                "finding_field_path": None,
+                "model": {"model_id": model_id},
+            }
+            for t in targets:
+                planned.append((t, {**fields, "run_ids": None}))
             continue
         # the path as the folder spells it (`./a.txt`, `A.TXT` on a case-insensitive disk): its source id is found by it
         rel = str((checked or {}).get("canonical_path") or source["path"])
@@ -982,7 +1036,58 @@ def readings_to_interpretations(bundle: Mapping, findings: Mapping, *, model_id:
         }
         for t in targets:
             planned.append((t, {**fields, "run_ids": group_runs.get(t["id"]) if absorber else None}))
-    return {"planned": planned, "scan_notes": scan_notes, "skipped": skipped}
+    return {"planned": planned, "scan_notes": scan_notes, "skipped": skipped,
+            **({"knowledge_disagreements": knowledge_disagreements} if knowledge_disagreements else {})}
+
+
+#: 1.28.0 (DEC-107): the locator a folder-name anchor is cited at
+FOLDER_NAME_LOCATOR = "the imported folder's name"
+NO_ANCHOR = ("a knowledge finding (strength `knowledge`) names its ANCHOR, the exact token in the files it rests on: "
+             "`anchor: {token, where: folder_name}` for a token of the imported folder's name, or `anchor: {token, "
+             "where: file, path, locator}` for a word of a file at a line; without one it is never loaded")
+
+
+def _knowledge_anchor(bundle: Mapping, f: Mapping, path: str, checked: Mapping | None,
+                      src_by_path: Mapping) -> tuple[dict | None, str, str]:
+    """1.28.0 (DEC-107): ``(anchor, "", "")`` for a knowledge finding the loader keeps, else ``(None, why, refusal
+    code)``: ``no_anchor`` (none, or no token or place), ``knowledge_not_allowed`` (a field knowledge never gives, or a
+    value it may not give there), ``anchor_not_found`` (the token is not a token of the folder's name, or not in the
+    cited file at its locator: ``reading_check.check_anchor``)."""
+    a = f.get("anchor")
+    if not isinstance(a, Mapping) or not isinstance(a.get("token"), str) or not a["token"].strip():
+        return None, NO_ANCHOR, "no_anchor"
+    token = a["token"].strip()
+    if len(token) > B.MAX_ANCHOR_TOKEN:
+        return None, f"an anchor token is the exact word(s) it rests on, at most {B.MAX_ANCHOR_TOKEN} characters", "no_anchor"
+    if path not in B.KNOWLEDGE_FIELDS:
+        return None, str(B.knowledge_value_problem(path, f.get("value"), token, a.get("where"))), "knowledge_not_allowed"
+    where = a.get("where")
+    label = str((bundle.get("source_root") or {}).get("label") or "")
+    if where == "folder_name":
+        if not B.anchor_in_folder_name(token, label):
+            return None, (f"the anchor {token!r} is not a token of the imported folder's name {label!r}: knowledge rests "
+                          "only on a token that is really there"), "anchor_not_found"
+        # review minor: the token as the folder spells it (the anchor keeps the folder's case)
+        token = next((t for t in B.folder_name_tokens(label) if t.casefold() == token.casefold()), token)
+        out = {"token": token, "where": where, "folder_label": label[:500]}
+    elif where == "file":
+        if not a.get("path") or not a.get("locator"):
+            return None, NO_ANCHOR, "no_anchor"
+        if checked is not None and checked.get("result") != "pass":
+            return None, f"the anchor {token!r} was not found as cited: {checked.get('reason')}", "anchor_not_found"
+        rel = str((checked or {}).get("canonical_path") or a["path"])
+        if not _cited_path_ok(rel) or rel.startswith("../"):
+            return None, "anchor.path must be relative to the imported folder, never absolute", "no_anchor"
+        out = {"token": token, "where": where, "path": rel[:500], "source_id": src_by_path.get(rel),
+               "locator": str(a["locator"])[:300], "content_sha256": (checked or {}).get("content_sha256"),
+               "lines": (checked or {}).get("anchor_lines"),
+               # review I3: the line the token is on, so the fill can tell which sample it is stated for
+               "line_text": (checked or {}).get("anchor_text")}
+    else:
+        return None, NO_ANCHOR, "no_anchor"
+    if (problem := B.knowledge_value_problem(path, f.get("value"), token, where)) is not None:
+        return None, problem, "knowledge_not_allowed"
+    return {k: v for k, v in out.items() if v is not None}, "", ""
 
 
 #: slice 5f (DEC-105): the findings field for "the logbook states these numbers as file numbers"
