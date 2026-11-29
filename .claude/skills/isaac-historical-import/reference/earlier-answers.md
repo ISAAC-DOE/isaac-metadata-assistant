@@ -1,24 +1,33 @@
-# Earlier answers (opt-in, this computer only)
+# Earlier answers (on by default, this computer only)
 
-Read this when a question shows `earlier_answers`, or before you ask whether to remember answers.
+Read this when a question shows `earlier_answers`, or when `answer-memory status` says `notice_given: false`.
 
-ISAAC can remember what a scientist confirmed on earlier beamtimes and use it on a new one. It is off until they agree.
-While it is on, a matching earlier answer FILLS the value, yellow (`isaac.fill.earlier_answer.v1`): never green, never
-over this beamtime's own files, an answer or a conflict, and the review says where it came from ("from beamtime
-<folder>, <date>"). Where earlier answers disagree, or this beamtime's files say otherwise, nothing is filled: the
-question stays, with the earlier answers beside it.
+ISAAC remembers what a scientist confirmed on earlier beamtimes and uses it on later ones. It is on by default, on
+this computer only; they can turn it off. A matching earlier answer FILLS the value, yellow
+(`isaac.fill.earlier_answer.v1`): never green, never over this beamtime's own files, an answer or a conflict, and the
+review says where it came from ("from beamtime <folder>, <date>"). Where earlier answers disagree, or this beamtime's
+files say otherwise, nothing is filled: the question stays, with the earlier answers beside it.
 
-**Asking.** Ask once, when `<isaac> answer-memory status` says `enabled: false` and `file_exists: false`:
-"Shall I remember the answers you confirm, for your future beamtimes, on this computer only? Next time I'd fill them
-in for you to check (marked as from the earlier beamtime)."
+**Telling them.** Do not ask. When `<isaac> answer-memory status` shows `enabled: true` and `notice_given: false`, tell
+them once, in one sentence: "I'll remember the answers you confirm, on this computer only, so later beamtimes start
+with them filled in for you to check; say if you'd rather I didn't." Then run
+`<isaac> answer-memory told --by "<name>"`, so it is not said again.
 
-- Yes: `<isaac> answer-memory on --by "<name>"`. No: nothing, and do not ask again.
-- If it was turned off before (`file_exists: true`), do not ask: they chose.
-- From then on every answer recorded with `--by` is remembered at that moment. Never "I don't know", a reject, my
-  readings, a dry run or a preview.
-- Answers recorded before it was on: only on their yes, `<isaac> answer-memory learn <bundle> --by "<name>"`.
+- If they'd rather not: `<isaac> answer-memory off`. It stays off.
+- `enabled: false` (they turned it off): say nothing about it and never turn it on yourself. Only they say
+  `<isaac> answer-memory on --by "<name>"`.
+- What carries over: every beamtime answered from now on, automatically (each answer recorded with `--by`, and every
+  applied workbook, template or question-site import, is remembered at that moment). A beamtime answered before this
+  carries over the next time anything is recorded in it, or right away with
+  `<isaac> answer-memory learn <bundle> --by "<name>"`. Never "I don't know", a reject, my readings, a dry run, a
+  preview, or anything recorded while it was off.
+- If they mention earlier beamtimes already answered with ISAAC on this computer and point you to their bundle folders,
+  offer to run `<isaac> answer-memory learn <bundle> --by "<name>"` on each (with their name). Do not go looking for
+  folders yourself.
+- `learn` also keeps, on their yes, what they recorded while it was off or what they forgot.
 - They can see it (`<isaac> answer-memory list`), stop it (`<isaac> answer-memory off`) or forget answers
-  (`<isaac> answer-memory forget --entry <id>`, `--beamtime <folder name>`, `--all`).
+  (`<isaac> answer-memory forget --entry <id>`, `--beamtime <folder name>`, `--all`). A forgotten answer does not
+  come back on its own.
 
 **A filled earlier answer** is in the review with the others (yellow, "from beamtime <folder>, <date>"): read it out
 there; their yes in the review confirms it, a `decide` replaces it. Do not ask it again before the review.

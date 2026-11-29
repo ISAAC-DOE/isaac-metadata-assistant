@@ -66,7 +66,7 @@ never above needs_review, ``--from-readings`` kept with its quote check, which c
 atomically under a lock, or writes nothing.
 
 ``isaac bundle site export <dir> --out <folder> [--suggestions FILE] [--include optional|deferred|approvals] [--site-template <folder>]``
-and ``isaac bundle site import <dir> <answers.json> --site-data <site-data.json> [--apply] [--remember]``: the question
+and ``isaac bundle site import <dir> <answers.json> --site-data <site-data.json> [--apply]``: the question
 site (``question_site``, ``question_site_import``; ``docs/question-site-contract.md``). The export writes the open
 questions as plain cards outside every git working tree; the import reads the site's answers back as ``bundle decide``
 calls, a preview unless ``--apply``.
@@ -2273,8 +2273,9 @@ def cmd_bundle_questions(args) -> int:
         page = kept[args.offset : args.offset + args.limit]
         minimum = Q.minimum_answers_for_one_group(payload, bundle, scope=args.scope, bundle_dir=Path(args.bundle_dir),
                                                   reports=reports)
-        # EARLIER ANSWERS (answer_memory, opt-in): an additive hint on the page's questions, after the counts and the
-        # paging, so no id, count, blocking status or text changes; nothing when the memory is off
+        # EARLIER ANSWERS (answer_memory, on by default): an additive hint on the page's questions, after the counts and
+        # the paging, so no id, count, blocking status or text changes; nothing when the memory is off. A READ: it
+        # never writes the memory (only a write remembers, answer_memory.after_write)
         page = AM.annotate(page, bundle)
         earlier = AM.exposures(page)
         minimum = AM.annotate_minimum(minimum, payload, bundle, exposed=earlier)
@@ -2503,8 +2504,8 @@ def cmd_bundle_decide(args) -> int:
     from . import mutations as M
 
     def run():
-        # an answer a person gives NOW is remembered for later beamtimes when they turned the memory on
-        # (answer_memory): only the decisions this write adds, never the bundle's earlier ones
+        # an answer a person gives NOW is remembered for later beamtimes while the memory is on (answer_memory, on by
+        # default): the decisions this write adds and, the first time the memory sees this bundle, its earlier ones
         before = AM.snapshot(Path(args.bundle_dir))
         result = decide_many() if getattr(args, "answers", None) else decide()
         learned = AM.after_write(Path(args.bundle_dir), before) if isinstance(result, dict) else None
@@ -3705,8 +3706,9 @@ def build_parser(prog: str = "isaac") -> argparse.ArgumentParser:
                    help="record the decisions (default: preview, nothing written); refused for a bundle inside a "
                         "folder named _runs… (apply to a copy first)")
     i.add_argument("--remember", action="store_true",
-                   help="with --apply: also keep the recorded answers in the answer memory, only when the scientist "
-                        "has turned it on (isaac answer-memory on)")
+                   help="no longer needed (kept so older commands still run): an applied import is remembered like "
+                        "any other answer while the answer memory is on; with this flag the report also says why "
+                        "nothing was remembered")
     i.add_argument("--note-read", action="append", metavar="CARD_ID",
                    help="an answer with a note on a card for several measurements is held (the note may name "
                         "exceptions); give the card's id here once the note has been read and names none, to apply "
@@ -3714,15 +3716,21 @@ def build_parser(prog: str = "isaac") -> argparse.ArgumentParser:
     i.add_argument("--json", action="store_true", help="print the full report as JSON")
     i.set_defaults(func=cmd_bundle_site_import)
 
-    p = sub.add_parser("answer-memory", help="OPT-IN: remember answers confirmed on earlier beamtimes, on this computer "
-                                             "only, and show them as hints (never values) on later ones")
+    p = sub.add_parser("answer-memory", help="answers confirmed on earlier beamtimes, carried to later ones as guesses "
+                                             "to check: on by default, on this computer only; `off` stops it")
     msub = p.add_subparsers(dest="memory_command", required=True)
-    m = msub.add_parser("on", help="turn it on: your answers (--by) are remembered on this computer only")
+    m = msub.add_parser("on", help="turn it back on: your answers are remembered on this computer only")
     m.add_argument("--by", required=True, help="your name: you agree to keep your answers on this computer")
     m.set_defaults(func=cmd_answer_memory)
-    m = msub.add_parser("off", help="turn it off: nothing is remembered or shown (kept entries stay until forgotten)")
+    m = msub.add_parser("off", help="turn it off, and it stays off: nothing is remembered or used (kept entries stay "
+                                    "until forgotten)")
     m.set_defaults(func=cmd_answer_memory)
-    m = msub.add_parser("status", help="on or off, where the file is, how many answers it keeps")
+    m = msub.add_parser("status", help="on or off (and whether that is the default), where the file is, how many "
+                                       "answers it keeps")
+    m.set_defaults(func=cmd_answer_memory)
+    m = msub.add_parser("told", help="note that the scientist was told, once, that the memory is on (it is not said "
+                                     "again); never turns it on or off")
+    m.add_argument("--by", required=True, help="the scientist's name: who was told")
     m.set_defaults(func=cmd_answer_memory)
     m = msub.add_parser("list", help="the remembered answers, newest first")
     m.add_argument("--field", help="only this field (or clock_time_zone)")
@@ -3735,8 +3743,8 @@ def build_parser(prog: str = "isaac") -> argparse.ArgumentParser:
     m.add_argument("--beamtime", help="every answer remembered from this beamtime folder name")
     m.add_argument("--all", action="store_true", dest="all_entries", help="every remembered answer")
     m.set_defaults(func=cmd_answer_memory)
-    m = msub.add_parser("learn", help="ONLY on the scientist's explicit yes: also remember the answers a person already "
-                                      "recorded in a bundle (before the memory was on, or forgotten since); when it is on")
+    m = msub.add_parser("learn", help="also remember a bundle's answers now (normally automatic): the scientist's "
+                                      "explicit yes, including answers they forgot or recorded while it was off")
     m.add_argument("bundle_dir")
     m.add_argument("--by", required=True, help="the scientist's name: their yes to remember this bundle's recorded "
                                                "answers")
@@ -3745,7 +3753,8 @@ def build_parser(prog: str = "isaac") -> argparse.ArgumentParser:
 
 
 def cmd_answer_memory(args) -> int:
-    """``isaac answer-memory on|off|status|list|forget|learn`` (answer_memory). Opt-in; on this computer only."""
+    """``isaac answer-memory on|off|status|told|list|forget|learn`` (answer_memory). On by default (1.1.0), on this
+    computer only; ``off`` stops it and stays off until ``on``."""
     from . import answer_memory as AM
     from . import bundle as B
     from . import mutations as M
@@ -3758,6 +3767,8 @@ def cmd_answer_memory(args) -> int:
             out = AM.set_enabled(False)
         elif cmd == "status":
             out = AM.status()
+        elif cmd == "told":
+            out = AM.record_notice(by=args.by)
         elif cmd == "list":
             if args.limit < 1 or args.limit > MAX_LIMIT or args.offset < 0:
                 _err(f"--limit must be 1..{MAX_LIMIT} and --offset must be >= 0.")
@@ -3767,8 +3778,8 @@ def cmd_answer_memory(args) -> int:
             out = AM.forget(entry_ids=args.entry, beamtime=args.beamtime, all_entries=args.all_entries)
         else:
             if not AM.is_enabled():
-                _err("The answer memory is off: nothing was remembered. Turn it on first (`isaac answer-memory on "
-                     "--by \"<your name>\"`), only with the scientist's agreement.")
+                _err("The answer memory is off on this computer (the scientist turned it off): nothing was remembered. "
+                     "Only they turn it back on (`isaac answer-memory on --by \"<your name>\"`).")
                 return EXIT_USAGE
             if B.decider_name_problem(args.by) is not None:
                 _err("`answer-memory learn` needs --by \"<the scientist's name>\": it is their yes to remember this "

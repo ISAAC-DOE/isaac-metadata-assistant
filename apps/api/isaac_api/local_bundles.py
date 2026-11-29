@@ -1034,7 +1034,7 @@ def describe_question(bundle: Mapping, q: Mapping, *, folder: str,
         "text": page_words(q.get("text")),
         "why": page_words(q.get("why")),
         **({"conflict": cf_said} if (cf_said := _conflict_said(q, conflicts)) else {}),
-        # EARLIER ANSWERS (answer_memory, opt-in): what a scientist confirmed on an earlier beamtime for the same scope,
+        # EARLIER ANSWERS (answer_memory, on by default): what a scientist confirmed on an earlier beamtime for the same scope,
         # in plain words, each with its value for "Use this" (which fills the answer box and never submits). Additive.
         **({"earlier_answers": [{"field": h["field"], "value": h["value"], "said": h["said"], "entry_id": h["entry_id"],
                                  "by": h.get("by"), "date": h.get("date"), "beamtime": h.get("beamtime"),
@@ -1687,7 +1687,7 @@ def get_local_bundle_questions(
         # `isaac bundle questions` counts it (the per-group start-time questions stay listed: this screen nests them)
         rows, folded = Q.fold_answered_at_once(rows, scope=scope, include=each_group, starts=False)
         page = rows[offset: offset + limit]
-        # EARLIER ANSWERS (answer_memory, opt-in): an additive hint, after the counts and the paging (nothing when off)
+        # EARLIER ANSWERS (answer_memory, on by default): an additive hint, after the counts and the paging (nothing when off)
         page = AM.annotate(page, data)
         # QUESTION CONTEXT (question_context): the evidence beside each question (quotes, values, plots, images),
         # additive, after the counts and the paging; each file value it states is an exposure, recorded below
@@ -2090,7 +2090,7 @@ def post_local_bundle_answer(
             "statement": "Nothing was written. The write re-checks all of this, and re-validates the whole bundle.",
         }
     result, version = result
-    learned = AM.after_write(bdir, before)  # remembered for later beamtimes only when the scientist turned it on
+    learned = AM.after_write(bdir, before)  # remembered for later beamtimes while the memory is on (on by default)
     return {
         "dry_run": False,
         "question_id": question_id,

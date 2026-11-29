@@ -201,7 +201,7 @@ the answer) and an `answer_command` template; the page has `minimum_for_one_grou
   **A filled sheet or workbook:** `reference/template-and-own-sheet.md`, `reference/workbook-answers.md`.
 - **A few at a time, on a phone:** `reference/question-site.md` (`isaac bundle site export`, then `isaac bundle site import`, preview first).
 - Not asked: `informational` and `covered_by` questions, and conflicts with `affects_record: false`. Give their count once. The same list holds the record-completeness tier (`--distinguishing-only`) and the beam-damage question (`dose_reading`, Step 6).
-- **One answer can settle many** (yellow, still their call): it reaches the sample's other runs, is offered to sibling samples (the same line, or labels like ZZ-A1/ZZ-A2, the label swapped), and with the answer memory on an earlier beamtime's answer fills. Several answers, one write:
+- **One answer can settle many** (yellow, still their call): it reaches the sample's other runs, is offered to sibling samples (the same line, or labels like ZZ-A1/ZZ-A2, the label swapped), and an earlier beamtime's answer fills (the answer memory, on by default: check `<isaac> answer-memory status` once, `reference/earlier-answers.md`). Several answers, one write:
   `<isaac> bundle decide <bundle> --answers <file> --decision correct --by "<name>"`. Or the *Local Imports* page. Run `bundle questions` again after.
 
 ## Step 8 · Build and validate

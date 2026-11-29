@@ -1329,26 +1329,55 @@ def test_a_yes_no_card_records_yes_and_reports_no(base, tmp_path):
 # --- remembering ----------------------------------------------------------------------------------------------------------
 
 
-def test_remember_writes_to_the_answer_memory_only_when_the_scientist_turned_it_on(work, tmp_path, monkeypatch):
+def test_an_applied_import_is_remembered_by_default_and_remember_is_no_longer_needed(work, tmp_path, monkeypatch):
+    """29 Nov 2026 (DEC-108, answer memory 1.1.0): was ``test_remember_writes_to_the_answer_memory_only_when_the_
+    scientist_turned_it_on``. The memory is on by default: an APPLIED import is remembered like any other write,
+    --remember or not; turned off, nothing is (and --remember says why); a preview never writes it."""
     bdir, site_data, data = work
     memory = tmp_path / "memory" / "answer-memory.json"
     monkeypatch.setenv(AM.MEMORY_ENV, str(memory))
     first = _answers_file(tmp_path, data, [_answer(_card(data, FORM, title_has="ZZ1"), "value", "pellet")])
-    rep = SI.import_answers(bdir, first, site_data=site_data, apply=True, remember=True)
-    assert rep["counts"]["recorded"] == 1 and "is off, so nothing was remembered" in rep["answer_memory"]["statement"]
-    assert not memory.exists()  # never turned on for them
-    AM.set_enabled(True, by=WHO)
+    rep = SI.import_answers(bdir, first, site_data=site_data, apply=True)  # no --remember, no `on` ever run
+    assert rep["counts"]["recorded"] == 1 and rep["answer_memory"]["remembered"] == 1
+    stored = AM.load(memory)
+    assert stored["enabled_basis"] == AM.BASIS_DEFAULT and [(e["field"], e["value"]) for e in stored["entries"]] == [
+        (FORM, "pellet")]
+    assert stored["entries"][0]["by"] == f"{WHO} (question site)" and stored["entries"][0]["beamtime"] == FOLDER
+    assert "Remembered on this computer" in SI.render_report(rep)
+    AM.set_enabled(False)
     second = _answers_file(tmp_path, data, [_answer(_card(data, FORM, title_has="ZZ2"), "value", "film")], "second.json")
-    rep = SI.import_answers(bdir, second, site_data=site_data, apply=True)  # on, but --remember not given
-    assert rep["counts"]["recorded"] == 1 and "answer_memory" not in rep and not AM.load(memory)["entries"]
+    rep = SI.import_answers(bdir, second, site_data=site_data, apply=True, remember=True)
+    assert rep["counts"]["recorded"] == 1 and "is off on this computer" in rep["answer_memory"]["statement"]
+    assert [e["value"] for e in AM.load(memory)["entries"]] == ["pellet"]  # nothing while off
+    AM.set_enabled(True, by=WHO)
     third = _answers_file(tmp_path, data, [_answer(_card(data, FORM, title_has="ZZ3"), "value", "powder")], "third.json")
     preview = SI.import_answers(bdir, third, site_data=site_data, remember=True)
-    assert "Preview: nothing is remembered" in preview["answer_memory"]["statement"] and not AM.load(memory)["entries"]
-    rep = SI.import_answers(bdir, third, site_data=site_data, apply=True, remember=True)
-    entries = AM.load(memory)["entries"]
-    assert rep["answer_memory"]["remembered"] == 1 and [(e["field"], e["value"]) for e in entries] == [(FORM, "powder")]
-    assert entries[0]["by"] == f"{WHO} (question site)" and entries[0]["beamtime"] == FOLDER
-    assert "Remembered on this computer" in SI.render_report(rep)
+    assert "Preview: nothing is remembered" in preview["answer_memory"]["statement"]
+    assert [e["value"] for e in AM.load(memory)["entries"]] == ["pellet"]
+    rep = SI.import_answers(bdir, third, site_data=site_data, apply=True)
+    assert rep["answer_memory"]["remembered"] == 1
+    # the answer recorded while it was off is never learned afterwards (the bundle is seen; an off period)
+    assert sorted(e["value"] for e in AM.load(memory)["entries"]) == ["pellet", "powder"]
+
+
+def test_an_answer_recorded_while_off_in_a_bundle_the_memory_never_saw_is_not_backfilled(work, tmp_path, monkeypatch):
+    """Review I4: the answer recorded while the memory was off is held back by the off period itself, not only because
+    the bundle was already seen: here the memory has never seen the bundle when it is turned back on."""
+    bdir, site_data, data = work
+    memory = tmp_path / "memory" / "answer-memory.json"
+    monkeypatch.setenv(AM.MEMORY_ENV, str(memory))
+    AM.set_enabled(False)
+    first = _answers_file(tmp_path, data, [_answer(_card(data, FORM, title_has="ZZ2"), "value", "film")])
+    rep = SI.import_answers(bdir, first, site_data=site_data, apply=True)
+    assert rep["counts"]["recorded"] == 1 and "answer_memory" not in rep
+    assert AM.load(memory)["seen_bundles"] == []  # never seen: nothing was written while off
+    AM.set_enabled(True, by=WHO)
+    second = _answers_file(tmp_path, data, [_answer(_card(data, FORM, title_has="ZZ3"), "value", "powder")], "second.json")
+    rep = SI.import_answers(bdir, second, site_data=site_data, apply=True)
+    learned = rep["answer_memory"]
+    assert learned["remembered"] == 1 and learned["backfilled"] == 0 and learned["held_back"] >= 1
+    assert "while the memory was off" in learned["statement"]
+    assert [e["value"] for e in AM.load(memory)["entries"]] == ["powder"]
 
 
 # --- the command line --------------------------------------------------------------------------------------------------

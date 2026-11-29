@@ -49,7 +49,8 @@ Krish (28 Nov), the owner's direction this design implements:
      as a yellow guess to sibling samples whose evidence is the same (the same describing logbook line, or the
      same label family), never as green.
    - Earlier beamtimes: the opt-in local answer memory (`answer_memory.py`) fills yellow instead of only hinting,
-     matched by the existing scopes (facility/beamline, same sample, same group). Opt-in stays.
+     matched by the existing scopes (facility/beamline, same sample, same group). Opt-in stays. (Superseded 2026-11-29,
+     `DEC-108`: the memory is on by default, with an off switch that sticks.)
    - Processing-method answers stay in the versioned protocol, not the memory.
 5. **Final check before submit.** The upload step (dry run today) lists the yellow values, grouped by field with
    counts, and needs the scientist's explicit yes, bound to exactly that list (digest), like `review --accept`.

@@ -834,7 +834,7 @@ Extends `DEC-96`–`DEC-101`; every supersession they list stands. Contract: §9
   replaces it ("ZzTestCat beads (ZZ-A1)" → "ZzTestCat beads (ZZ-A2)"); otherwise it is copied. Never where two
   siblings' answers would give it different values, never where one run of the sibling holds something of its own (the
   sample is then asked as a whole). The review page says "From your answer for sample ZZ-A1".
-- **From earlier beamtimes** (`isaac.fill.earlier_answer.v1`, yellow): with the opt-in answer memory ON, an answer the
+- **From earlier beamtimes** (`isaac.fill.earlier_answer.v1`, yellow): with the opt-in answer memory ON (superseded 2026-11-29 by `DEC-108`: on by default), an answer the
   scientist confirmed on an earlier beamtime FILLS instead of only hinting, matched by the existing scopes — the facility
   and beamline (confirmed, or read from the files by the green folder-and-header rule), the same sample name with the same
   group, and the people facts (the group's full name, the organization) by the folder's PI token, added as a scope key
@@ -1118,6 +1118,44 @@ fill rule set 9. Extends `DEC-98`, `DEC-100`, `DEC-106`. Contract: §9 "What 1.2
   person is kept as a disagreement and asked; a general logbook line scoped to runs is still general, and never cited
   against a run's own name.
 - **Not changed:** the truth plane (`schema/`, `src/isaac_records`) is unedited; question ids are unchanged.
+
+### DEC-108
+*(2026-11-29; the answer memory on by default. The owner's direction; synthetic tests only, no real data, file or name
+is in the repository.)*
+
+**Answers carry over to later beamtimes automatically; the off switch stays.** Memory file `isaac.answer_memory` 1.1.0;
+no bundle format bump, no fill rule change. Supersedes the opt-in half of `DEC-102` ("Opt-in stays"). Contract: §31.
+
+- **The owner's words (Krish, 29 Nov 2026), quoted:** "the skill should automatically be able to carry over answers to
+  later beamtimes, dont let it just be something u have to mnaually call, althought th eoption to should be there".
+- **The decision.** No memory file means ON, on this computer only: the first write that remembers something creates
+  it (`enabled_basis: "default"`). Claude does not ask; it tells the scientist once, when `answer-memory status` shows
+  `enabled: true` and `notice_given: false`, then records that with `answer-memory told --by <name>` (so the notice
+  never depends on whether some write made the file), and runs `answer-memory off` on a no. `off` writes a file that
+  stays off until the scientist's own `on`; Claude never turns it on.
+- **What carries over, precisely.** Every beamtime answered from now on carries over automatically. A beamtime answered
+  before this change carries over the next time anything is recorded in it (the first write to a bundle the memory has
+  never seen also remembers that bundle's existing person answers), or right away with `answer-memory learn <bundle>
+  --by`; one never written again does not carry over by itself, and nothing scans folders for old bundles (Claude
+  offers `learn` on the bundle folders the scientist points to). After the first write only each write's new
+  decisions. Never a decision recorded while the memory was off, never anything the scientist forgot (`forget` keeps
+  the bundle seen, tombstones a forgotten entry, keeps a forgotten beamtime's name hashed, and writes a memory to keep
+  them even when there was no file), never a dry run, a preview or a read. `learn` stays the manual option.
+- **Independent review (MERGE-after-fixes, all fixed):** the self-test (`scripts/isaac_selftest.sh`, which setup tells
+  every new user to run) keeps its synthetic answers in its own memory and checks the scientist's file was not
+  touched; the notice is kept by `told`; `forget` with no file keeps what was forgotten (`--all` also holds back every
+  earlier answer); `seen_bundles` and `forgotten_beamtimes` keep a folder name only as its sha256; a value corrected
+  while the memory was off withdraws the remembered one at the bundle's next write; a held-back answer says why (off,
+  the 1.0.0 upgrade, a forget of everything); a memory file of another major version is refused untouched.
+- **Named residue:** tombstones are entry ids, not per bundle id (a re-import of a forgotten beamtime is held back by its
+  hashed folder name instead); the Local Imports website does not show the memory's state or its notice.
+- **The earlier format.** A 1.0.0 (opt-in) file keeps its on/off value; its bundles count as seen and nothing decided
+  under it is learned automatically (an answer missing from it was forgotten, withdrawn, or recorded before the
+  scientist opted in under the promise that it would stay out unless they said `learn`). `forget --all` of an
+  unreadable file leaves an empty memory that is OFF, so a forget-everything never turns into remember-everything.
+- **Unchanged:** yellow only, never over this beamtime's own files, a decision or a conflict; disagreeing earlier
+  answers are asked; processing-method answers are never remembered; under pytest without `ISAAC_ANSWER_MEMORY`
+  nothing is read or written. The truth plane is unedited; question ids are unchanged.
 
 ### DEC-36 — Settings is grouped, not collapsed: "Advanced" is a label on a flat tablist
 *(2026-09-15, in response to the owner's "Settings simplified with developer material under
