@@ -672,7 +672,8 @@ def consolidate(bundle: Mapping, *, compositions_out: dict | None = None, includ
 
     def required_for(path: str, run_id: str | None) -> str | None:
         req = [REQUIRED_AS_FIELD.get(r, r) for r in required_base(control_mode.get(run_id))]
-        if run_id in reaction_runs:
+        if run_id in reaction_runs and run_id not in ex_situ:
+            # slice 5f: an ex situ measurement (dry, as-is, no electrolyte) ran no reaction
             req += list(B.REACTION_REQUIRED_PATHS)
         return B._required_for(path, req)
 
@@ -720,6 +721,14 @@ def consolidate(bundle: Mapping, *, compositions_out: dict | None = None, includ
             recorded.setdefault(c["target_field_path"], set()).add(json.dumps(value, sort_keys=True))
     answered: dict[str, set[str]] = {}
     decisions = B._decisions_by_target(bundle.get("scientist_decisions") or ())
+    # slice 5f: the runs measured ex situ (no reaction ran), read with the decisions already indexed, and those whose
+    # reaction a scientist answered (their drive and catalysis are offered, not blocking)
+    ex_situ = B.ex_situ_run_ids(bundle, decisions)
+    reaction_answered = {o.get("run_id") for kind, rows, key in (("candidate", bundle["candidates"], "candidate_id"),
+                                                                  ("missing_value", bundle["missing_values"], "value_id"))
+                         for o in rows if o.get("run_id") in ex_situ
+                         and o.get("target_field_path") in ("context.reaction.name", "context.electrochemistry.reaction")
+                         and (decisions.get((kind, str(o.get(key)))) or {}).get("decision") in ("correct", "confirm")}
     # ASKED AGAIN: a scientist's answer the record cannot take (bundle.eligibility_for_official_record,
     # e.g. "ex situ" where the schema allows ex_situ) leaves its target unanswered for the record, so
     # it is asked again — in the SAME bucket, so under the SAME id — with the reason stated. A
@@ -848,6 +857,11 @@ def consolidate(bundle: Mapping, *, compositions_out: dict | None = None, includ
     for m in bundle["missing_values"]:
         if is_label_slot(m):
             continue  # a condition label's answer: asked and shown by its own question (labels.label_questions)
+        if (m["target_field_path"] in B.REACTION_REQUIRED_PATHS and m["run_id"] in ex_situ and not include_answered
+                and ("missing_value", m["value_id"]) not in decisions and m["run_id"] not in reaction_answered):
+            # slice 5f: an ex situ measurement ran no reaction: its drive and catalysis are not asked — unless the
+            # scientist ANSWERED its reaction: then they are offered (not blocking), to keep the answer in the record
+            continue
         again = None
         back = False  # asked here only because it was answered (answered_out)
         left_filled = False  # 1.19.0: not asked because a rule filled it; its question says so
@@ -1904,6 +1918,8 @@ def _environment_convention_question(bundle: Mapping, *, include_answered: bool 
     def stem(rid):
         return str((runs.get(rid) or {}).get("stem") or rid)
 
+    named = _measurements_named([stem(t["run_id"]) for t in targets],
+                                [(runs.get(t["run_id"]) or {}).get("legacy_number") for t in targets])
     examples, hints, seen = [], [], set()
     for t in targets[:_ENV_CONVENTION_EXAMPLES]:
         c = cands.get(t["setpoints"][0]) or {}
@@ -1981,11 +1997,13 @@ def _environment_convention_question(bundle: Mapping, *, include_answered: bool 
         "rule_id": B.FILL_ENVIRONMENT_RULE_ID,
         "text": (("Answered. " if answered is not None else "")
                  + f"{n} measurement{'s were' if n != 1 else ' was'} taken in electrolyte while the cell was held at a "
-                 f"potential (for example {'; '.join(examples)}). Is their measurement environment operando or in "
-                 "situ? " + " ".join(f"`{k}`: {v}." for k, v in ENV_CONVENTION_WORDS.items())
+                 f"potential ({named}; for example {'; '.join(examples)}). Is their measurement environment operando or "
+                 "in situ? " + " ".join(f"`{k}`: {v}." for k, v in ENV_CONVENTION_WORDS.items())
                  + " One answer for the beamtime: a measurement whose own files, an answer or a stated reading give "
                    "another environment is still asked on its own."),
         "applies_to": {"runs": n, "targets": 1},
+        # slice 5f (third fresh session): which measurements, named ("files 88-91", or their file names)
+        "measurements": named,
         "targets": [{"kind": "experiment", "id": "experiment"}],
         "per_scope_targets": {"experiment": ["experiment"]},
         "covers_value_ids": [t["value_id"] for t in targets],
@@ -1997,6 +2015,22 @@ def _environment_convention_question(bundle: Mapping, *, include_answered: bool 
         "answer_command": (f"isaac bundle decide <bundle_dir> --question {qid} --decision "
                            f'{B.ENVIRONMENT_CONVENTION_DECISION} --value {values} --by "<your name>"'),
     }
+
+
+def _measurements_named(stems: Sequence[str], numbers: Sequence[Any]) -> str:
+    """Slice 5f: the measurements a beamtime question covers, named: every file name up to eight; beyond, the file
+    numbers as ranges ("files 88-91, 93") when every one has a number, else the first eight and how many more."""
+    if len(stems) <= 8:
+        return ", ".join(stems)
+    nums = sorted({int(x) for x in numbers if isinstance(x, int) and not isinstance(x, bool)})
+    if len(nums) == len(stems):
+        spans, start = [], nums[0]
+        for a, b in zip(nums, nums[1:] + [None]):
+            if b != a + 1:
+                spans.append(f"{start}-{a}" if a != start else f"{a}")
+                start = b
+        return "files " + ", ".join(spans)
+    return ", ".join(stems[:8]) + f" and {len(stems) - 8} more"
 
 
 def _cover_by_scale_question(questions: list[dict], scale_q: Mapping) -> None:
@@ -6378,6 +6412,8 @@ def held_groups(bundle: Mapping, payload: Mapping) -> list[dict]:
             by_target.setdefault((str(t.get("kind")), str(t.get("id"))), q)
     status_of = B._decisions_by_target([d for d in bundle.get("scientist_decisions") or ()
                                         if d.get("decision") in B.GROUP_STATUS_DECISIONS])
+    by_id = {q["question_id"]: q for q in payload.get("questions") or ()}
+    cannot = cannot_export_reasons(bundle, not_a_measurement_groups(bundle))
     counter_open = B.naming_question_open(bundle, regroup_only=True)
     merges = B.open_merge_counts(bundle)
     dups = B.deduced_duplicate_runs(bundle)
@@ -6399,6 +6435,7 @@ def held_groups(bundle: Mapping, payload: Mapping) -> list[dict]:
         mine = {r.get("run_id") for r in bundle.get("runs") or () if r.get("run_key") in set(g.get("member_run_keys") or ())}
         rows = []
         own = []
+        own_readings: list[dict] = []
         for p in problems:
             if "counter question" in p and counter_q is not None:
                 rows.append({"reason": p, "question_id": counter_q["question_id"],
@@ -6406,11 +6443,14 @@ def held_groups(bundle: Mapping, payload: Mapping) -> list[dict]:
             elif "sources disagree" in p:
                 for cf in B.group_condition_conflicts(bundle, g):
                     q = by_target.get(("conflict", str(cf.get("conflict_id")))) if cf.get("conflict_id") else None
+                    # slice 5f: every hold shows both readings and where each came from
+                    shown = {"readings": cf.get("witnesses") or [{"value": v, "from": []} for v in cf["readings"]]}
                     if q is not None:
                         rows.append({"reason": f"{p}: {cf['condition']}", "question_id": q["question_id"],
-                                     "answer_command": q.get("answer_command")})
+                                     "answer_command": q.get("answer_command"), **shown})
                     else:
                         own.append(f"{p}: {cf['condition']}")
+                        own_readings.append({"condition": cf["condition"], **shown})
             elif "is also used for another run" in p and any(
                     (q := by_target.get(("conflict", str(dup_conflict.get(rid))))) is not None for rid in mine):
                 cid = next(dup_conflict[rid] for rid in sorted(mine) if rid in dup_conflict
@@ -6431,16 +6471,25 @@ def held_groups(bundle: Mapping, payload: Mapping) -> list[dict]:
                 own.append(p)
         if own:
             rows.append({"reason": "; ".join(own), "question_id": f"{HELD_GROUP_PREFIX}{gid}",
+                         **({"readings": own_readings} if own_readings else {}),
                          "answer_command": (f"isaac bundle decide <bundle_dir> --target {gid} --decision confirm|reject "
                                             "--by \"<your name>\"   # or split it: --decision split --split-into ... "
                                             f"(`isaac bundle show <bundle_dir> group {gid}` shows it)")})
         if rows:
-            out.append({"group_id": gid, "held_by": rows})
+            entry = {"group_id": gid, "held_by": rows}
+            # slice 5f (third fresh session): a group that can never become a record (a reference or alignment group,
+            # a run that is not a measurement) is not asked, unless a disagreement in it affects a record
+            never = cannot.get(gid) or ("not a sample measurement" if (g.get("role") or "sample") != "sample" else None)
+            affects = any(q.get("affects_record") for r in rows for q in [by_id.get(r["question_id"]) or {}]
+                          if q.get("kind") == "resolve_conflict")
+            if never and not affects:
+                entry.update(informational=True, not_asked_because=f"it can never become a record ({never})")
+            out.append(entry)
     return out
 
 
 def held_question_ids(held: Sequence[Mapping]) -> list[str]:
     """The ids of the questions of ``payload`` that hold a group (:func:`held_groups`), the counter question first."""
-    first = [r["question_id"] for h in held for r in h["held_by"] if r.get("first")]
-    rest = [r["question_id"] for h in held for r in h["held_by"] if not r.get("first")]
+    first = [r["question_id"] for h in held for r in h["held_by"] if r.get("first") and not h.get("informational")]
+    rest = [r["question_id"] for h in held for r in h["held_by"] if not r.get("first") and not h.get("informational")]
     return list(dict.fromkeys(first + rest))

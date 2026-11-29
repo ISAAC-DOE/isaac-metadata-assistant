@@ -2026,6 +2026,10 @@ build's derivation from a 1.26.0 label (`bundle.TAKEN_REVISED_AT`).
 - **`grouping.counter_positions`**: the findings field for a logbook or readme line that states the names' numbers as
   file numbers (value: the 1-based position). It is recorded on the cited SOURCE (`ai_interpretations[].field_path`) and
   fills no record field. `bundle fields` lists it.
+- **An ex situ record carries no reaction** unless its drive and catalysis are both given (`records.EX_SITU_NO_REACTION`,
+  `bundle.ex_situ_run_ids`: environment `ex_situ` stated, answered or filled, yellow included); neither is required of
+  it. An answered reaction left out is listed in `bundle review --json` (`answers_not_in_records`) and on the page, and
+  that run's drive and catalysis are offered, not blocking.
 - **Unit-only spellings** (`records.unit_only_equal`): "9175.4" and "9175.4 eV" for an eV field (the unit from the
   field's name or schema description) are one value in `same_value`, in `reveal` against a literal, and for a conflict
   (`bundle.unit_only_conflict`: no dispute for a fill; its question says "one value, with and without its unit").

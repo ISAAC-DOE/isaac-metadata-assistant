@@ -1987,7 +1987,8 @@ def _logbook_samples(bundle: Mapping) -> dict[str, set]:
                         to.get("file_numbers") or ()):
                     out.setdefault(rid, set()).add(("section", str(to["section"]).strip().casefold()))
             if (c.get("target_field_path") in _SAMPLE_NAME_PATHS and c.get("value") is not None
-                    and e.get("source_id") and e.get("source_id") not in own.get(rid, ())):
+                    and e.get("source_id") and e.get("source_id") not in own.get(rid, ())
+                    and not str(e.get("locator") or "").strip().casefold().startswith("filename")):
                 out.setdefault(rid, set()).add((c["target_field_path"], str(c["value"]).strip().casefold()))
     where = {("candidate", str(c.get("candidate_id"))): c for c in bundle.get("candidates") or ()}
     where.update({("missing_value", str(m.get("value_id"))): m for m in bundle.get("missing_values") or ()})
@@ -1996,7 +1997,9 @@ def _logbook_samples(bundle: Mapping) -> dict[str, set]:
         obj = where.get((str((t or {}).get("kind")), str((t or {}).get("id")))) if isinstance(t, Mapping) else None
         if not obj or obj.get("target_field_path") not in _SAMPLE_NAME_PATHS or obj.get("run_id") not in runs:
             continue
-        if i.get("proposed_value") is not None and i.get("strength") != "contradicts_locator":
+        cited = str(i.get("excerpt_locator") or "").strip().casefold()
+        if (i.get("proposed_value") is not None and i.get("strength") != "contradicts_locator"
+                and not cited.startswith("filename")):
             out.setdefault(obj["run_id"], set()).add((obj["target_field_path"], str(i["proposed_value"]).strip().casefold()))
     return out
 
@@ -2144,13 +2147,35 @@ def _judge_counter_position(bundle: Mapping, runs: Sequence[Mapping], p: int, ti
     for r in runs:
         # I4 (review of 5f): compared as grouping compares names (spot and repeat tokens out, one unit spelling)
         keys.setdefault(masked(r["run_id"]), []).append(r["run_id"])
+    from .reading_tie import label_key
+
+    def _shared_labels(x: str, y: str) -> set[str]:
+        # the labels BOTH names write, never the token at the counter position (that is what tells them apart)
+        tx = {label_key(t) for k, t in enumerate(toks[x]) if k != p - 1}
+        ty = {label_key(t) for k, t in enumerate(toks[y]) if k != p - 1}
+        return (tx & ty) - {""}
+
+    def _without_shared(vals: set, shared: set) -> set:
+        # a value that is only the two names' shared label (a bare-label reading `<L>`) is dropped, and only when the
+        # run has another value of the same kind: a lone label still names its sample
+        own = {v for v in vals if label_key(v) in shared}
+        return (vals - own) or vals
+
     for rids in keys.values():
-        named = [samples.get(rid) for rid in rids if samples.get(rid)]
-        for kind in {k for s in named for k, _ in s}:
-            vals = {frozenset(v for k, v in s if k == kind) for s in named if any(k == kind for k, _ in s)}
-            if len(vals) > 1:
-                return None, (f"the logbook names runs whose file names differ only at position {p} as different "
-                              "samples")
+        named = [rid for rid in rids if samples.get(rid)]
+        # two runs are named as DIFFERENT samples only when, for some kind, both have values and the sets share none
+        # (a subset is no contradiction: the third fresh session, {material, label, id} beside {material})
+        for a_i in range(len(named)):
+            for b_i in range(a_i + 1, len(named)):
+                x, y = named[a_i], named[b_i]
+                a, b = samples[x], samples[y]
+                shared = _shared_labels(x, y)
+                for kind in {k for k, _ in a} & {k for k, _ in b}:
+                    va = _without_shared({v for k, v in a if k == kind}, shared)
+                    vb = _without_shared({v for k, v in b if k == kind}, shared)
+                    if va and vb and not (va & vb):
+                        return None, (f"the logbook names runs whose file names differ only at position {p} as "
+                                      "different samples")
     basis, witness = None, None
     if p == 1:
         rows = [(r["run_id"], n) for r in runs for n in r.get("note_rows") or ()

@@ -78,7 +78,7 @@ Read `reference/data-flow-and-consent.md` and ask its question. In short:
 - **Anything I open myself, and every command output I see, is sent to the Claude model service.**
 - Ask whether they are allowed to let Claude read this data (`docs/local-first-data-flows.md`), and their name, once:
   it is recorded with every answer (`--by "<name>"`). Say that you will run the spot check in Step 3 unless they would rather skip it.
-- **Yes** → continue. Write "Consent given by <name> at <time> for <folder>" in your reply.
+- **Yes** → continue. Write "Consent given by <name> at <time> for <folder>" in your reply; record it right after the import (Step 2: it needs the working folder).
 - **No / not sure** → run `<isaac> import` and nothing else (it prints counts, no content). Open no file. Give them the
   other commands to run themselves. Stop unless they change their answer.
   The consent holds for this conversation and this folder. A new conversation asks again, in one line.
@@ -98,7 +98,7 @@ Read `reference/data-flow-and-consent.md` and ask its question. In short:
 **A new beamtime.**
 
 - A ZIP: processing reads a folder, not a ZIP. Say so now. Ask for the unzipped folder (outside the working folder) and import that.
-- `<isaac> import <folder> --out <bundle>`. `<bundle>` is a new, empty folder outside the data.
+- `<isaac> import <folder> --out <bundle>`. `<bundle>` is a new, empty folder outside the data. Then record the Step 1 consent: `<isaac> bundle consent <bundle> --by "<name>"`.
 - Then read only `<bundle>/summary.md`. Tell them in four lines: files, runs, conflicts, files no reader could open.
   Which of its counts not to quote: `reference/records-and-validation.md` ("Reading summary.md"). Import refused:
   `reference/troubleshooting.md`. Do not list the questions yet: that would show values before the spot check.
@@ -114,7 +114,7 @@ Run it (it is cheap), also when the scientist is not there to say; skip it only 
 
 Read `reference/reading-unread-files.md`. `<isaac> bundle list <bundle> unread --limit 50` pages the files no reader opened.
 
-- Logbooks, beamtime notes and proposals first. EVERY line, in sections; never a skim. A `.docx` and its images as well as a `.txt` copy.
+- Logbooks, beamtime notes and proposals first. EVERY line, in sections; never a skim. Copies of one logbook (`.txt`/`.docx`/`.pdf`): compare them first, read one fully, check the others for what a copy adds (reading-unread-files.md).
 - `.docx/.pptx/.xlsx`: `<python> -m isaac_api.local_import.extract <file> --root <folder> --out <bundle>-notes/extracted`.
   Images, PDFs and plain text: open with Read. Then the files code DID read (readmes, `#C` lines, macro comments, run labels).
 - Read only inside the approved folder. A document beside it: name it and ask before opening it.
@@ -139,6 +139,7 @@ Read `reference/grouping-and-processing.md` (every command of Steps 5 and 6 is t
 2. **The counter question is the gate: ask it first, and alone.** While it is open no group is taken and nothing bound to a run by its file name fills. `<isaac> bundle questions <bundle> --scope experiment` shows `naming_counter_positions`.
    Ask it before any other question or confirmation (a regroup keeps decided groups). Record the answer, say what it
    would join (`regroup_preview.statement`), then `<isaac> bundle group <bundle> --regroup`. Marked `informational`: no regroup; with `deduced` (yellow: the code read the number as a file sequence), say its sentence in the review, don't ask it.
+   Open and the scientist away: go on anyway (process, Step 6); `build-records` and the review page show what waits on it.
 3. **Load the findings file again** (`annotate --from-readings`, preview then `--apply`), now and after every later regroup.
 4. **A group with no problem is taken as proposed, by rule** (`taken_by_rule`, yellow): it becomes a record without a
    confirmation and stays the scientist's to change. Page the groups; ask only those with `asked_because`, `needs_care`
@@ -172,8 +173,7 @@ Keep `reference/grouping-and-processing.md` open ("Processing"). Athena is never
    say how many scans show a reference edge and the shift it would apply; never ask when no reference is proposed. No answer, no shift.
 10. **Evidence that arrives after an approval** (a scan note, an override, a dose answer) does not change the approved curve. Tell the scientist, re-process the group, show the new curve, and approve it only on their yes.
 
-Always say: **the processing protocol is a draft until the ISAAC processing reviewers review it**; an approval means "I looked at this curve and accept it for this record", not "the method is validated".
-If processing is not installed, say what that costs (no curves, records stay incomplete) and continue.
+Always say: **the processing protocol is a draft until the ISAAC processing reviewers review it**; an approval means "I looked at this curve and accept it for this record", not "the method is validated". Processing not installed: say what that costs (no curves, records stay incomplete) and continue.
 
 ## Step 7 · Questions: only what remains
 

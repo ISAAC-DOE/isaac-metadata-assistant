@@ -409,7 +409,9 @@ def page_data(bundle_dir: Path) -> dict:
             "older_format": B.needs_format_upgrade(bundle), "format": bundle.get("format_version"),
             "data_checks": checks,
             # slice 5f (DEC-105): the counter deduced from a file sequence (yellow), said in plain words
-            "counter_deduction": _counter_said(bundle)}
+            "counter_deduction": _counter_said(bundle),
+            # slice 5f (final review): the scientist's answers an ex situ record leaves out, said
+            "answers_not_in_records": [x["statement"] for x in R.ex_situ_dropped_answers(bundle, composed)]}
 
 
 def _counter_said(bundle: Mapping) -> str | None:
@@ -683,6 +685,10 @@ def render_page(data: Mapping) -> str:
             f'<li>{_marker(B.COLOUR_YELLOW, g["label"])} <b>{_e(g["field"])}</b>: {_e(g["value"])} '
             f'<span class="muted">({g["records"]} record(s))</span> — {_source(g["source"])}</li>'
             for g in data["guesses"][:60]) + "</ul>")
+    if data.get("answers_not_in_records"):
+        parts.append("<h2>Your answers not in a record</h2>")
+        parts.append('<ul class="plain">' + "".join(f"<li>{_e(x)}</li>" for x in data["answers_not_in_records"][:40])
+                     + "</ul>")
     if data.get("counter_deduction"):
         parts.append("<h2>Worked out from the file names</h2>")
         parts.append(f'<ul class="plain"><li>{_marker(B.COLOUR_YELLOW, "worked out")} {_e(data["counter_deduction"])}'

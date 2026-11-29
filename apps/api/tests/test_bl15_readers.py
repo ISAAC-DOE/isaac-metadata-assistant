@@ -2373,12 +2373,26 @@ def test_preparation_headings_are_declared_and_their_prose_is_not_parsed():
     """A ``Weigh <mass> of <material>`` line is a recipe step, not a metadata field."""
     result = _notes_result()
     preparations = _by_concept(result, CONCEPT_SAMPLE_PREPARATION)
+    # slice 5f (inverted): "What to have ready" carries no provenance word (PROVENANCE_WORDS): it lists the cell's parts,
+    # it is not how a sample was made, so it is no preparation statement
     assert [p.raw_literal for p in preparations] == [
-        "What to have ready",
         "Procedure for Preparing Electrode",
     ]
     assert {p.scope for p in preparations} == {SCOPE_BEAMTIME}
     assert all(p.normalized_value is None for p in preparations)
+
+
+def test_a_heading_with_no_provenance_word_is_no_preparation_statement():
+    """slice 5f: "Assembling cell and running electrochemical cleaning" and "At the beamline" (a real beamtime's notes)
+    are no sample provenance; "To make the ink" is."""
+    from isaac_api.bl15 import notes as N
+
+    for heading in ("Assembling cell and running electrochemical cleaning", "At the beamline", "What to have ready",
+                    "Linking the cell", "Away from the window"):
+        assert not N.provenance_heading(heading.casefold()), heading
+    for heading in ("To make the ink", "Procedure for Preparing Electrode", "Preparing working electrode",
+                    "From the supplier", "Purchased from ZZ Chemicals", "Synthesised in house"):
+        assert N.provenance_heading(heading.casefold()), heading
 
 
 def test_the_echem_procedure_is_read_verbatim_without_splitting_the_potential():

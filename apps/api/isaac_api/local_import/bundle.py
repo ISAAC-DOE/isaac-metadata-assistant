@@ -1015,6 +1015,11 @@ def group_condition_conflicts(bundle: Mapping, group: Mapping) -> list[dict]:
             continue
         out.append({"conflict_id": c.get("conflict_id"), "condition": key,
                     "readings": [r.get("value") for r in c.get("readings") or () if isinstance(r, Mapping)],
+                    # slice 5f: where each reading came from, so every hold shows both readings and their sources
+                    "witnesses": [{"value": r.get("value"),
+                                   "from": [" @ ".join(str(x) for x in (w.get("relative_path"), w.get("locator")) if x)
+                                            for w in r.get("witnesses") or () if isinstance(w, Mapping)][:3]}
+                                  for r in c.get("readings") or () if isinstance(r, Mapping)],
                     "run_ids": sorted(set(c.get("run_ids") or ()) & mine)})
     # the group's own grouping basis reading a condition two ways (kind conflicting) is one too
     for cat in ("sample", "technique", "environment", "conditions", "unclassified"):
@@ -1024,8 +1029,22 @@ def group_condition_conflicts(bundle: Mapping, group: Mapping) -> list[dict]:
                     and not condition_readings_agree(list(part.get("readings") or ()))):
                 if not any(o["condition"] == key for o in out):
                     out.append({"conflict_id": None, "condition": str(key),
-                                "readings": list(part.get("readings") or ()), "run_ids": sorted(mine)})
+                                "readings": list(part.get("readings") or ()),
+                                "witnesses": _basis_witnesses(bundle, part, cand), "run_ids": sorted(mine)})
     return out
+
+
+def _basis_witnesses(bundle: Mapping, part: Mapping, cand: Mapping) -> list[dict]:
+    """Slice 5f: for a group basis read two ways, each candidate's value and where it was read (file and locator)."""
+    path_of = {s.get("source_id"): s.get("relative_path") for s in bundle.get("sources") or () if isinstance(s, Mapping)}
+    out = []
+    for cid in part.get("candidate_ids") or ():
+        c = cand.get(cid) or {}
+        where = [" @ ".join(str(x) for x in (path_of.get(e.get("source_id")) or e.get("source_id"), e.get("locator")) if x)
+                 for e in c.get("evidence") or () if isinstance(e, Mapping) and e.get("method") != "ai_interpretation"]
+        out.append({"value": c.get("value") if c.get("value") is not None else (c.get("observed_literals") or [None])[0],
+                    "from": where[:3]})
+    return out[:10]
 
 
 #: The conflict kinds that are bookkeeping, never a condition: two runs sharing a file counter, a macro that declares a
@@ -7226,6 +7245,33 @@ PORTAL_REQUIRED_PATHS = ("attribution.produced_by.group", "attribution.produced_
 REACTION_REQUIRED_PATHS = ("context.reaction.drive", "context.reaction.catalysis")
 
 
+def ex_situ_run_ids(bundle: Mapping, decision_of: Mapping | None = None) -> set[str]:
+    """Slice 5f (the third fresh session): the runs whose environment is ``ex_situ`` — stated by a file, filled or
+    deduced by a rule, or answered — and not disputed (a conflicting or rejected reading does not count; an answer of
+    another environment wins). No reaction ran in such a measurement (dry, as-is, no electrolyte), so the reaction's
+    drive and catalysis are not required for it (records.py leaves the reaction out of its record)."""
+    if decision_of is None:
+        decision_of = _decisions_by_target(bundle.get("scientist_decisions") or ())
+    said: dict[str, set] = {}
+    for kind, rows, key in (("candidate", bundle.get("candidates") or (), "candidate_id"),
+                            ("missing_value", bundle.get("missing_values") or (), "value_id")):
+        for o in rows:
+            if o.get("target_field_path") != ENVIRONMENT_PATH or o.get("run_id") is None:
+                continue
+            d = decision_of.get((kind, str(o.get(key))))
+            if d is not None and d.get("decision") in ("correct", "confirm"):
+                value = d.get("value") if d.get("decision") == "correct" else o.get("value")
+            elif d is not None and d.get("decision") == "reject":
+                continue
+            elif kind == "candidate" and o.get("value_state") not in (STATE_CONFLICTING, "rejected"):
+                value = o.get("value")
+            else:
+                value = (o.get("fill") or {}).get("value")
+            if value is not None:
+                said.setdefault(o["run_id"], set()).add(value)
+    return {rid for rid, vals in said.items() if vals == {"ex_situ"}}
+
+
 def _target_scope(path: str | None) -> str | None:
     from .. import historical_import as hist  # local: keep this module import-light
 
@@ -9691,6 +9737,7 @@ def refresh_questions(bundle: dict) -> dict:
         cand["run_id"] for cand in bundle["candidates"]
         if cand["target_field_path"] in ("context.electrochemistry.reaction", "context.reaction.name")
     }
+    ex_situ = ex_situ_run_ids(bundle)  # slice 5f: no reaction ran, so drive and catalysis are not required
     order = _run_order(bundle)
     missing_qs = []
     required_by_mode: dict[str | None, tuple[str, ...]] = {}  # r5f: the schema is read once per control mode, not per value
@@ -9699,7 +9746,7 @@ def refresh_questions(bundle: dict) -> dict:
         if mode not in required_by_mode:
             required_by_mode[mode] = required_record_paths(control_mode=mode) + PORTAL_REQUIRED_PATHS
         required = required_by_mode[mode]
-        if m["run_id"] in reaction_runs:
+        if m["run_id"] in reaction_runs and m["run_id"] not in ex_situ:
             required = required + REACTION_REQUIRED_PATHS
         req = _required_for(m["target_field_path"], required)
         if req is None:

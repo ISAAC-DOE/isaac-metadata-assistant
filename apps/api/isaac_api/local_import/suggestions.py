@@ -636,6 +636,11 @@ def loadable_fields(bundle: Mapping) -> dict:
         row = {"field_path": p, "name": field_label(p), "runs": len(runs_of.get(p, ())), "beamtime": p in beamtime}
         if allowed is not None:
             row["allowed_values"] = len(allowed)
+            # slice 5f (third fresh session): the closed list itself, so a finding is written with one of its values
+            # (a value off the list is refused at load)
+            row["allowed"] = list(allowed)[:80]
+            if len(allowed) > 80:
+                row["allowed_more"] = len(allowed) - 80
         out.append(row)
     for whole, members in FIELD_EXPANSIONS.items():
         held = [m for m in members if m in paths]
@@ -653,7 +658,7 @@ def loadable_fields(bundle: Mapping) -> dict:
     return {"fields": out, "total": len(out), "aliases": aliases,
             "statement": ("The field paths a findings file may name in this bundle (`field_path`, written in full), with "
                           "how many runs each reaches. A finding naming another path is skipped. A `scan_note` finding "
-                          "names no field. Allowed values: `isaac bundle questions` (`allowed_values`).")}
+                          "names no field. A closed list's values are in `allowed`: write one of them exactly.")}
 
 
 def unknown_field_reason(path: str, paths: Iterable[str], near: list[str]) -> str:

@@ -457,6 +457,16 @@ def test_a_reaction_goes_to_context_reaction_name_and_requires_drive_and_catalys
     rx = next((m["value_id"] for m in b["missing_values"] if m["target_field_path"] == "context.electrochemistry.reaction" and m["run_id"] == "run-001"), None)
     assert rx is not None
     M.decide(bdir, target_ids=[rx], decision="correct", value="OER", **BY)
+    # slice 5f (inverted): run-001 was answered ex_situ (_decide_everything): an ex situ measurement ran no reaction, so
+    # its record carries none and requires neither drive nor catalysis
+    R.build_records(bdir)
+    draft = json.loads((bdir / "drafts" / "g1.draft.json").read_text())
+    assert not any(p.startswith("context.reaction.") for p in draft["fields"])
+    comp = json.loads((bdir / "drafts" / "g1.composition.json").read_text())
+    assert not {m["path"] for m in comp["missing_required"]} & {"context.reaction.drive", "context.reaction.catalysis"}
+    # ...and once it is answered operando, the reaction goes to context.reaction.name and requires drive and catalysis
+    env = next(m["value_id"] for m in b["missing_values"] if m["target_field_path"] == "context.environment" and m["run_id"] == "run-001")
+    M.decide(bdir, target_ids=[env], decision="correct", value="operando", **BY)
     R.build_records(bdir)
     draft = json.loads((bdir / "drafts" / "g1.draft.json").read_text())
     assert draft["fields"]["context.reaction.name"]["value"] == "OER"

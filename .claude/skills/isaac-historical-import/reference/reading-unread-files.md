@@ -12,6 +12,11 @@ files in this order, and tell the scientist which you are on.
 
 1. **Logbooks, beamtime notes, proposals, spreadsheets that look like a sample list** (docx, xlsx,
    pdf, txt with prose). These hold sample names, conditions and who did what.
+   **The same logbook as several copies** (`.txt`, `.docx`, `.pdf`): compare them first. Extract each (`extract`
+   below for the `.docx`; open the `.txt`; the `.pdf` with Read), and compare their text, line by line. When the text
+   is the same, read ONE fully (the `.docx`, which keeps the most) and check the others only for what a copy can add:
+   highlighting and colour, images, tables, and lines one copy has and the other lacks. Cite the copy you quote.
+   Say which copies you compared and what differed.
 2. **Slides and reports** (pptx, pdf): figures and captions often state conditions.
 3. **Images** (png/jpg/tif): open with Read; describe only what is visible; a plot is not a value.
 4. Everything else last. Instrument binaries you cannot open are reported, not guessed.

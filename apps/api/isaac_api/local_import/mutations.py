@@ -1339,7 +1339,9 @@ def _why_reading_not_filled(bundle: Mapping, ctx: Mapping, kind: str, obj: Mappi
         return "the reading says the parser's line does not support the value: asked"
     stated = [r for r in readings if r.get("strength") == "stated"]
     if not stated:
-        return "an inferred reading only: it fills as a yellow guess only where its quote checks and nothing dissents"
+        dissent = _dissent_of(bundle, ctx, kind, obj, readings)
+        return ("an inferred reading only: it fills as a yellow guess only where its quote checks and nothing dissents"
+                + (f"; dissenting: {dissent}" if dissent else ""))
     problems = [B.reading_quote_problem(r, ctx["source_of"]) for r in stated]
     if all(p is not None for p in problems):
         return f"its quote check did not hold: {problems[0]}"
@@ -1362,6 +1364,43 @@ def _why_reading_not_filled(bundle: Mapping, ctx: Mapping, kind: str, obj: Mappi
     if problem:
         return problem
     return "its quote does not itself state the value (a stated reading fills only what its quote says word for word)"
+
+
+def _where_read(bundle: Mapping, c: Mapping) -> str:
+    """Where a candidate's value was read: its first file witness's path and locator."""
+    path_of = {s.get("source_id"): s.get("relative_path") for s in bundle.get("sources") or () if isinstance(s, Mapping)}
+    for e in c.get("evidence") or ():
+        if e.get("method") != "ai_interpretation":
+            return " @ ".join(str(x) for x in (path_of.get(e.get("source_id")) or e.get("source_id"), e.get("locator"))
+                              if x) or "the files"
+    return "the files"
+
+
+def _dissent_of(bundle: Mapping, ctx: Mapping, kind: str, obj: Mapping, readings: Sequence[Mapping]) -> str | None:
+    """Slice 5f (third fresh session): the value that dissents from an inferred reading, named with where it was read
+    (the target's own parser value, another reading of the field for the run, or another AI reading), else ``None``."""
+    path, rid = obj.get("target_field_path"), obj.get("run_id")
+    mine = next((r.get("proposed_value") for r in readings if r.get("strength") == "inferred"), None)
+    if mine is None:
+        return None
+    if kind == "candidate" and obj.get("value") is not None and not B._same_fill_value(path, obj["value"], mine):
+        return f"the parser's value {obj['value']!r} ({_where_read(bundle, obj)})"
+    cand = {c.get("candidate_id"): c for c in bundle.get("candidates") or ()}
+    for cid, val in (ctx.get("readings_of") or {}).get((rid, path), ()):
+        if cid == obj.get("candidate_id"):
+            continue
+        if val is None or not B._same_fill_value(path, val, mine):
+            return f"{'no value' if val is None else repr(val)} read for the same field ({_where_read(bundle, cand.get(cid) or {})})"
+    own = (kind, str(obj.get("candidate_id") or obj.get("value_id")))
+    by_key = {(str((i.get("target") or {}).get("kind")), str((i.get("target") or {}).get("id"))): i
+              for i in bundle.get("ai_interpretations") or () if isinstance(i, Mapping)}
+    for key, val in (ctx.get("ai_field") or {}).get((rid, path), ()):
+        if val is None or not B._same_fill_value(path, val, mine):
+            i = next((x for x in readings if x.get("proposed_value") == val), None) or by_key.get(key) or {}
+            where = " @ ".join(str(x) for x in (i.get("source_path"), i.get("excerpt_locator")) if x) or "a reading"
+            if key != own or val != mine:
+                return f"another reading {val!r} ({where})"
+    return None
 
 
 def after_loading(bundle: Mapping, target_ids: Sequence[str]) -> dict:

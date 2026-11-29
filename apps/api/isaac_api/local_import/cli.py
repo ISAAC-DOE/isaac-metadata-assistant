@@ -953,6 +953,9 @@ def group_list_extras(bundle: Mapping) -> dict[str, dict]:
         reason = reasons.get(g["group_id"])
         if reason is not None:
             row["cannot_export_reason"] = reason
+            if "asked_because" in row:
+                # slice 5f: it can never become a record, so it is not asked (its reasons are information)
+                row["asked"] = False
             if reason == "not_a_measurement_run":
                 row["cannot_export_fields"] = not_measured[g["group_id"]]
         out[g["group_id"]] = row
@@ -2252,6 +2255,8 @@ def cmd_bundle_questions(args) -> int:
         held = Q.held_groups(bundle, payload)
         holds: dict[str, int] = {}
         for h in held:
+            if h.get("informational"):
+                continue  # a group that can never become a record is not asked
             for r in h["held_by"]:
                 holds[r["question_id"]] = holds.get(r["question_id"], 0) + 1
         rows = [{**q, "holds_groups": holds[q["question_id"]]} if q["question_id"] in holds else q for q in rows]
@@ -2314,7 +2319,9 @@ def cmd_bundle_questions(args) -> int:
             **Q.folded_answered_at_once(folded, "--each-group"),
             "minimum_for_one_group": minimum,
             # slice 5f: every group held back, each reason with the question (id) and command that settles it
-            "groups_held": {"total": len(held), "groups": held[:20], "more": max(0, len(held) - 20),
+            "groups_held": {"total": sum(1 for h in held if not h.get("informational")),
+                            "not_asked": sum(1 for h in held if h.get("informational")),
+                            "groups": held[:20], "more": max(0, len(held) - 20),
                             "questions_first": Q.held_question_ids(held)[:20],
                             "note": ("a proposed group no rule took is held by these; each `question_id` is a question "
                                      "listed here, a merge candidate, or `held-<group>` (a decision on the group "

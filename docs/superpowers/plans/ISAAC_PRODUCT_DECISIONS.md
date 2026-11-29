@@ -1029,6 +1029,11 @@ is the gate: asked first and alone.** Format 1.26.0, fill rule set 7. Extends `D
   back has a question id and a command (`groups_held`); the environment-convention question has its plain ask;
   `review --html` with no record exits 1 as `review --json` does and still writes the page; `list processing-results
   --reasons`; the skill runs the spot check unless the scientist says to skip it (it is cheap).
+- **An ex situ measurement ran no reaction.** For a run whose environment is `ex_situ` — stated, answered, or filled
+  by a rule (a YELLOW fill, such as a dry run's ex situ, lifts it too; the end review lists that yellow environment)
+  — `context.reaction.drive` and `.catalysis` are not required, and its record carries no `context.reaction` unless
+  both are given. An answered reaction left out this way is said in the end review and on its page, and that run's
+  drive and catalysis are offered (not blocking); a reaction from a fill or a beamtime fact is left out unsaid.
 - **Not changed:** the truth plane (`schema/`, `src/isaac_records`) is unedited; question ids are unchanged.
 
 ### DEC-36 — Settings is grouped, not collapsed: "Advanced" is a label on a flat tablist

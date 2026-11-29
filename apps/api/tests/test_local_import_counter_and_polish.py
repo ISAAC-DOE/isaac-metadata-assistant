@@ -291,7 +291,7 @@ def test_runs_the_logbook_names_as_different_samples_are_never_deduced(stated):
     b = copy.deepcopy(M.load(out))
     assert G.counter_deduction(b) is not None
     # a reading of the sample's id for files 01 and 02 (names differing only in the leading number) naming two samples
-    for rid, name in (("run-001", "ZZ1"), ("run-002", "ZZ7")):
+    for rid, name in (("run-001", "SYN-A"), ("run-002", "SYN-B")):  # not the runs' own labels
         target = next(o for o in [*b["candidates"], *b["missing_values"]]
                       if o.get("run_id") == rid and o.get("target_field_path") == "sample.sample_id")
         kind, key = ("candidate", "candidate_id") if "candidate_id" in target else ("missing_value", "value_id")
@@ -592,7 +592,7 @@ def test_i4_the_different_samples_refusal_compares_names_as_grouping_does(tmp_pa
     _, out = _import(tmp_path, units)
     b = copy.deepcopy(M.load(out))
     assert G.counter_deduction(b) is not None
-    for rid, name in (("run-001", "ZZ1"), ("run-002", "ZZ7")):
+    for rid, name in (("run-001", "SYN-A"), ("run-002", "SYN-B")):  # not the runs' own labels
         target = next(o for o in [*b["candidates"], *b["missing_values"]]
                       if o.get("run_id") == rid and o.get("target_field_path") == "sample.sample_id")
         kind, key = ("candidate", "candidate_id") if "candidate_id" in target else ("missing_value", "value_id")
@@ -697,3 +697,194 @@ def test_no_electrolyte_and_dry_agree_with_ex_situ(confirmed):
     assert not [c for c in B.group_condition_conflicts(same, _group_of(same)) if c["conflict_id"] == "conf-syn"]
     differ = _with_conflict(b, ["dry", "in_situ"], subject="context.environment")
     assert [c for c in B.group_condition_conflicts(differ, _group_of(differ)) if c["conflict_id"] == "conf-syn"]
+
+
+# --- the third fresh session ---------------------------------------------------------------------------------------------
+
+
+def _read_sample(b, rid, path, value, i):
+    target = next(o for o in [*b["candidates"], *b["missing_values"]]
+                  if o.get("run_id") == rid and o.get("target_field_path") == path)
+    kind, key = ("candidate", "candidate_id") if "candidate_id" in target else ("missing_value", "value_id")
+    b["ai_interpretations"].append({"interpretation_id": f"ai-syn-{i}", "target": {"kind": kind, "id": target[key]},
+                                    "proposed_value": value, "strength": "stated", "source_path": NOTES,
+                                    "excerpt_locator": "line 5"})
+
+
+def test_a_subset_of_sample_readings_is_no_contradiction(stated):
+    """The third fresh session: 03 had {material, its bare label, sample id 01} and 04_again {material}: a subset, not
+    two samples. Two runs are different samples only when, for a kind, both have values and the sets share none."""
+    b = copy.deepcopy(M.load(stated[1]))
+    mat = "SYN-oxide nanoparticles on SYN-support"
+    for i, (rid, path, value) in enumerate([("run-001", "sample.material.name", mat), ("run-001", "sample.material.name", "ZZ1"),
+                                            ("run-001", "sample.sample_id", "01"), ("run-002", "sample.material.name", mat)]):
+        _read_sample(b, rid, path, value, i)
+    assert G.counter_deduction(b) is not None
+    # (final review) a second sample id for the other run, disjoint from run-001's lone "01": two samples, refused
+    _read_sample(b, "run-002", "sample.sample_id", "ZZ9", 9)
+    assert G.counter_deduction(b) is None
+    c = copy.deepcopy(M.load(stated[1]))
+    _read_sample(c, "run-001", "sample.material.name", mat, 1)
+    _read_sample(c, "run-002", "sample.material.name", "Pt black", 2)
+    check = G.counter_deduction_check(c)
+    assert check["deduced"] is None and "different samples" in check["refused"][1]
+
+
+def test_a_group_that_can_never_become_a_record_is_not_asked(mixed):
+    _, out = mixed
+    b = M.load(out)
+    payload = Q.consolidate(b)
+    held = {h["group_id"]: h for h in Q.held_groups(b, payload)}
+    stem = {r["run_key"]: r["stem"] for r in b["runs"]}
+    align = next(g["group_id"] for g in b["record_groups"] if any(stem[k] == "alignment" for k in g["member_run_keys"]))
+    assert held[align]["informational"] is True and "can never become a record" in held[align]["not_asked_because"]
+    assert not set(Q.held_question_ids([held[align]]))
+
+
+def test_every_hold_shows_both_readings_and_where_each_came_from(tmp_path):
+    root = tmp_path / "SYN_held"
+    root.mkdir()
+    for stem, hour in {"01_01_ZZ1_acid_filter10_100mV": 1, "06_03_ZZ3_base_filter10_100mV": 2}.items():
+        F._unit(root, stem, [10, 10], hour)
+    p = root / "06_03_ZZ3_base_filter10_100mV"
+    p.write_text(p.read_text().replace("#F 06_03_ZZ3_base_filter10_100mV", "#F 06_03_ZZ3_acid_filter10_100mV"))
+    (root / NOTES).write_text("SYNTHETIC notes\r\n", encoding="utf-8")
+    out = tmp_path / "out"
+    assert cli.main(["import", str(root), "--out", str(out)]) == 0
+    M.group(out)
+    b = M.load(out)
+    rows = [r for h in Q.held_groups(b, Q.consolidate(b)) for r in h["held_by"] if "sources disagree" in r["reason"]]
+    assert rows and all(len(r["readings"]) == 2 and all(x["from"] for x in r["readings"]) for r in rows)
+    assert {x["value"] for x in rows[0]["readings"]} == {"06_03_ZZ3_base_filter10_100mV", "06_03_ZZ3_acid_filter10_100mV"}
+
+
+def test_the_environment_question_names_its_measurements(stated):
+    q = next((q for q in Q.consolidate(M.load(stated[1]))["questions"] if q["kind"] == "environment_convention"), None)
+    assert q is not None and q["measurements"] and "_" in q["measurements"]
+    assert q["measurements"] in q["text"]
+    got = PA._kind_card(None, q)
+    assert q["measurements"] in got["ask"] and PA.plain_fields(None, q)["ask"] == got["ask"]
+    assert Q._measurements_named([f"x{n}" for n in range(88, 98)], list(range(88, 98))) == "files 88-97"
+    assert Q._measurements_named([f"x{n}" for n in range(10)], [1, 2, 3, 5, 6, 9, 10, 11, 12, 20]) == "files 1-3, 5-6, 9-12, 20"
+
+
+def test_after_loading_names_what_dissents_from_an_inferred_reading(stated, tmp_path):
+    import shutil
+
+    src, out0 = stated
+    out = tmp_path / "b"
+    shutil.copytree(out0, out)
+    b = M.load(out)
+    stem = next(r["stem"] for r in b["runs"] if r["stem"].startswith("04_"))
+    n = _notes().index("Cell: H-cell") + 1
+    finding = {"field_path": CELL, "value": "flow_cell", "applies_to": {"scope": "runs", "runs": [stem]},
+               "source": {"path": NOTES, "locator": f"line {n}"}, "quote": "Cell: H-cell", "strength": "inferred",
+               "reasoning": "synthetic: a wrong inference, for the test"}
+    done = M.annotate_from_readings(out, {"format": S.READINGS_FORMAT, "findings": [finding]}, model_id=MODEL,
+                                    apply=True, root=src)
+    why = done["after_loading"]["by_field"][CELL]["why_not_filled"]
+    assert any("dissenting: the parser's value 'h_cell'" in k and NOTES in k for k in why), why
+
+
+def test_bundle_fields_shows_a_closed_lists_values(stated):
+    rows = {r["field_path"]: r for r in S.loadable_fields(M.load(stated[1]))["fields"]}
+    closed = [r for r in rows.values() if r.get("allowed_values")]
+    assert closed and all(r["allowed"] and len(r["allowed"]) == min(r["allowed_values"], 80) for r in closed)
+    assert rows[CELL]["allowed"] == list(B.allowed_values(CELL))[:80]
+
+
+# --- an ex situ measurement ran no reaction ------------------------------------------------------------------------------
+
+
+def test_an_ex_situ_run_needs_no_reaction_drive_or_catalysis_and_an_operando_run_still_does(tmp_path):
+    out, b = F._import(tmp_path / "f")
+    dry = next(r["run_id"] for r in b["runs"] if "_dry_" in r["stem"])
+    wet = next(r["run_id"] for r in b["runs"] if r["stem"].startswith("01_"))
+    assert B.ex_situ_run_ids(b) == {dry} and wet not in B.ex_situ_run_ids(b)
+    rx = {m["run_id"]: m["value_id"] for m in b["missing_values"]
+          if m["target_field_path"] == "context.electrochemistry.reaction" and m["run_id"] in (dry, wet)}
+    M.decide(out, target_ids=[rx[dry], rx[wet]], decision="correct", value="OER", **BY)
+    b = M.load(out)
+    key = {r["run_id"]: r["run_key"] for r in b["runs"]}
+
+    def group_of(rid):
+        return next(g for g in b["record_groups"] if key[rid] in g["member_run_keys"])
+
+    draft_dry, rep_dry = R.compose_group(b, group_of(dry), out)
+    _, rep_wet = R.compose_group(b, group_of(wet), out)
+    need_dry = {m["path"] for m in rep_dry["missing_required"]}
+    need_wet = {m["path"] for m in rep_wet["missing_required"]}
+    assert not set(B.REACTION_REQUIRED_PATHS) & need_dry and set(B.REACTION_REQUIRED_PATHS) <= need_wet
+    assert "reaction" not in json.dumps((draft_dry or {}).get("context") or {})
+    assert any(n.get("reason") == R.EX_SITU_NO_REACTION for n in rep_dry["not_composed"])
+    # the beamtime-wide drive / catalysis questions: blocking for the operando run's group, never for the ex situ one's
+    # (its reaction was ANSWERED, so its drive and catalysis are offered, not blocking: final review 2b)
+    dry_gid = group_of(dry)["group_id"]
+    for q in Q.consolidate(b)["questions"]:
+        if q["target_field_path"] in B.REACTION_REQUIRED_PATHS or set(q.get("fields") or ()) & set(B.REACTION_REQUIRED_PATHS):
+            if q["blocking"]:
+                assert dry_gid not in (q.get("blocks_group_ids") or ()), q["question_id"]
+    assert any(q["blocking"] for q in Q.consolidate(b)["questions"]
+               if q["target_field_path"] in B.REACTION_REQUIRED_PATHS
+               or set(q.get("fields") or ()) & set(B.REACTION_REQUIRED_PATHS))
+
+
+
+# --- final review: an own label never hides two different samples ---------------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def probe(tmp_path_factory):
+    """The final review's probe: 01 and 02_again, one File Number table, every other run apart."""
+    units = {"01_01_ZZ1_acid_filter10_100mV": 1, "02_01_ZZ1_acid_filter10_100mV_again": 2,
+             "03_02_ZZ2_base_filter10_100mV": 3}
+    return _import(tmp_path_factory.mktemp("probe"), units)
+
+
+@pytest.mark.parametrize("path, one, two", [
+    ("sample.sample_id", "1", "2"),            # A1: never dropped as the counter token 01 / 02 without its zero
+    ("sample.sample_id", "ZZ1", "ZZ7"),        # A2: a lone own label still names its sample
+    ("sample.sample_id", "SYN-A", "SYN-B"),    # A3
+])
+def test_two_different_sample_readings_always_refuse(probe, path, one, two):
+    b = copy.deepcopy(M.load(probe[1]))
+    assert G.counter_deduction(b) is not None
+    _read_sample(b, "run-001", path, one, 1)
+    _read_sample(b, "run-002", path, two, 2)
+    check = G.counter_deduction_check(b)
+    assert check["deduced"] is None and "different samples" in check["refused"][1]
+
+
+def test_the_third_sessions_subset_shape_still_deduces(probe):
+    b = copy.deepcopy(M.load(probe[1]))
+    mat = "SYN-oxide nanoparticles on SYN-support"
+    for i, (rid, path, value) in enumerate([("run-001", "sample.material.name", mat), ("run-001", "sample.material.name", "ZZ1"),
+                                            ("run-001", "sample.sample_id", "01"), ("run-002", "sample.material.name", mat)]):
+        _read_sample(b, rid, path, value, i)
+    assert G.counter_deduction(b) is not None
+
+
+def test_an_answered_reaction_an_ex_situ_record_leaves_out_is_said_and_its_drive_and_catalysis_are_offered(tmp_path):
+    out, b = F._import(tmp_path / "f")
+    dry = next(r["run_id"] for r in b["runs"] if "_dry_" in r["stem"])
+    rx = next(m["value_id"] for m in b["missing_values"]
+              if m["target_field_path"] == "context.electrochemistry.reaction" and m["run_id"] == dry)
+    M.decide(out, target_ids=[rx], decision="correct", value="OER", **BY)
+    b = M.load(out)
+    key = {r["run_id"]: r["run_key"] for r in b["runs"]}
+    g = next(g for g in b["record_groups"] if key[dry] in g["member_run_keys"])
+    draft, comp = R.compose_group(b, g, out)
+    said = R.ex_situ_dropped_answers(b, [(g["group_id"], draft, comp)])
+    assert len(said) == 1 and said[0]["value"] == "OER"
+    assert said[0]["statement"].startswith("Your answer 'OER' for the reaction is not in this record: an ex situ record "
+                                           "carries a reaction only with its drive and catalysis")
+    # (b) its drive and catalysis are offered, not blocking
+    dry_rx = {m["value_id"] for m in b["missing_values"] if m["run_id"] == dry and m["target_field_path"] in
+              B.REACTION_REQUIRED_PATHS}
+    asking = [q for q in Q.consolidate(b)["questions"] if {t["id"] for t in q["targets"]} & dry_rx
+              or any(set(v) & dry_rx for v in (q.get("fields") or {}).values())]
+    assert asking and not any(q["blocking"] for q in asking if {t["id"] for t in q["targets"]} <= dry_rx)
+    # (c) a reaction value no scientist answered is left out without a word
+    unanswered = {**comp, "not_composed": [{"value_id": "miss-9999", "path": "context.reaction.name",
+                                            "reason": R.EX_SITU_NO_REACTION}]}
+    assert R.ex_situ_dropped_answers(b, [(g["group_id"], draft, unanswered)]) == []

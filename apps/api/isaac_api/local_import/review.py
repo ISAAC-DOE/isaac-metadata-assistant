@@ -519,6 +519,7 @@ def _listing(bundle_dir: Path, bundle: Mapping, *, fields: Sequence[str] | None)
             "changed_since": [{**c, "listed": c["id"] in listed} for c in changed],
             "scan_decisions": _scan_decisions(bundle, [gid for gid, _, _ in composed], labels),
             "groupings": groupings, "curves": curves, "taken": taken,
+            "dropped_answers": [{**x, "group": labels.get(x["group_id"])} for x in R.ex_situ_dropped_answers(bundle, composed)],
             "records": len(composed), "records_stale": stale, "groups_live": _live_groups(bundle),
             "digest": listing_digest(items, sorted(wanted) if wanted else None, taken)}
 
@@ -623,6 +624,8 @@ def review(bundle_dir: Path, *, fields: Sequence[str] | str | None = None, limit
         # slice 5f (DEC-105): the file-name counter deduced from a file sequence (yellow; outside the digest): the
         # scientist's answer to the counter question confirms or replaces it
         **({"counter_deduction": cd} if (cd := _counter_deduction(bundle)) else {}),
+        # slice 5f (final review): an answer an ex situ record leaves out (a reaction without its drive and catalysis)
+        **({"answers_not_in_records": dropped} if (dropped := out.get("dropped_answers")) else {}),
         **({"listing": out["digest"]} if (out["items"] or out["taken"]) and len(shown) == len(out["fields"]) else {}),
         "next": _next(out, d, wanted, complete=len(shown) == len(out["fields"])),
     }

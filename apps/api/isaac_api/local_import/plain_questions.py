@@ -358,11 +358,11 @@ def not_plain(text: Any) -> str | None:
 # --- the asks of the kinds the question site does not put on a card (read by ``bundle questions``) ------------------
 # COPY ONLY, like everything above: each is built from the question's own structured fields.
 
-def environment_convention_ask(n: int) -> str:
+def environment_convention_ask(n: int, named: str | None = None) -> str:
     """Slice 5f: the beamtime's environment-convention question in plain words (its ``ask``; before, the review page
-    showed "A question about this beamtime")."""
+    showed "A question about this beamtime"), naming the measurements (file names, or "files 88-91")."""
     them = f"these {n} measurements" if n != 1 else "this measurement"
-    return f"Were {them}, held at a potential in electrolyte, operando or in situ?"
+    return f"Were {them}{f' ({named})' if named else ''}, held at a potential in electrolyte, operando or in situ?"
 
 
 ENVIRONMENT_CONVENTION_DETAIL = ("One answer for the beamtime. If it differs from one measurement to another, say so "
