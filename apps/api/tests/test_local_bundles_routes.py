@@ -707,14 +707,19 @@ def test_a_multi_run_group_whose_runs_disagree_is_mixed_and_the_preview_names_th
     live = [g for g in data["record_groups"] if g["status"] in ("proposed", "scientist_confirmed") and len(g["member_run_ids"]) == 2]
     assert live, "the regroup should propose one group of both runs"
     gscope = f"group:{live[0]['group_id']}"
-    q = next(x for x in Q.consolidate(data)["questions"]
-             if x["target_field_path"] == "context.environment" and len(x["per_scope_targets"].get(gscope, [])) == 2)
-    t1, t2 = q["per_scope_targets"][gscope]
+    # slice 5h (DEC-106): both runs are held at a potential, so the operando rule fills their environment until a
+    # reading says otherwise: the two readings are recorded first (each run's own missing environment), and the
+    # question that asks them is found after
+    t1, t2 = sorted(m["value_id"] for m in data["missing_values"] if m["target_field_path"] == "context.environment"
+                    and m["run_id"] in set(live[0]["member_run_ids"]))
     missing = {m["value_id"]: m for m in data["missing_values"]}
     runs = {r["run_id"]: r for r in data["runs"]}
     for t, v in ((t1, "in_situ"), (t2, "ex_situ")):
         M.annotate(b, target_id=t, value=v, excerpt_locator="line 1", source_id=runs[missing[t]["run_id"]]["acquisition_source_id"],
                    model_id="synthetic-model", blind=False, rationale="SYNTHETIC TEST")
+    q = next(x for x in Q.consolidate(M.load(b))["questions"]
+             if x["target_field_path"] == "context.environment" and len(x["per_scope_targets"].get(gscope, [])) == 2)
+    assert sorted(q["per_scope_targets"][gscope]) == [t1, t2]
     c = local_client()
     body = c.get("/api/local-bundles/multi/questions").json()
     shown = next(x for x in body["questions"] if x["question_id"] == q["question_id"])

@@ -161,7 +161,7 @@ def _ai(target_id: str, value, n: int = 1) -> dict:
 
 
 def test_the_four_rules_are_registered_in_one_sentence_each_at_format_1_20_0_rule_set_3():
-    assert B.FORMAT_VERSION == "1.26.0" == B._VERSION_ORDER[-1] and B.FILL_RULE_SET == 7  # 1.24.0: answers carry over (rule set 5); 1.22.0: guesses (rule set 4); 1.21.0: the end review, no rule changed
+    assert B.FORMAT_VERSION == "1.27.0" == B._VERSION_ORDER[-1] and B.FILL_RULE_SET == 8  # 1.24.0: answers carry over (rule set 5); 1.22.0: guesses (rule set 4); 1.21.0: the end review, no rule changed
     assert B.FOLDER_FILL_RULES == {B.FILL_ENVIRONMENT_RULE_ID, B.FILL_FACILITY_RULE_ID, B.FILL_ORGANIZATION_RULE_ID,
                                    B.FILL_GROUP_RULE_ID} and B.FOLDER_FILL_RULES <= set(B.FILL_RULES)
     assert set(B.bundle_schema()["$defs"]["fill"]["properties"]["rule_id"]["enum"]) == set(B.FILL_RULES)
@@ -476,24 +476,27 @@ def test_no_corroboration_no_question_and_no_fill(imported):
     assert _per_run_env_q(b)["blocking"] is True
 
 
-def test_the_convention_is_asked_once_and_covers_each_runs_environment_question(imported, held):
-    before = _per_run_env_q(M.load(imported[1]))
+def test_before_an_answer_the_operando_rule_fills_and_the_convention_is_listed_not_asked(imported, held):
+    """INVERTED by slice 5h (DEC-106): this pinned "nothing is filled before the answer; the convention question is
+    asked, blocking, once". The owner's direction ("resolve as much of the questions as you can by yourself") now fills
+    every held run operando by common sense (yellow), and the convention question is listed for information, with the
+    reason, under the same id: any answer still replaces it (test_the_answer_fills_every_held_run_with_it)."""
     b = M.load(held)
-    assert B.validate_bundle(b) == [] and set(_env_rules(b).values()) == {None}  # nothing is filled before the answer
+    assert B.validate_bundle(b) == [] and set(_env_rules(b).values()) == {B.FILL_OPERANDO_RULE_ID}
+    assert {_miss(b, ENV, r)["fill"]["value"] for r in RUNS} == {"operando"}
+    assert all(B.is_yellow(_miss(b, ENV, r)) for r in RUNS)
     q = _env_q(b)
-    assert q["question_id"] == Q.ENV_CONVENTION_QUESTION_ID and q["blocking"] is True and q["scope"] == "experiment"
+    assert q["question_id"] == Q.ENV_CONVENTION_QUESTION_ID and q["blocking"] is False and q["scope"] == "experiment"
+    assert q["informational"] is True and q["resolved_by"]["rule_id"] == B.FILL_OPERANDO_RULE_ID
     assert q["allowed_values"] == ["operando", "in_situ", "per_run"]
     assert q["allowed_decisions"] == [B.ENVIRONMENT_CONVENTION_DECISION]
-    assert len(q["covers_value_ids"]) == 9 and q["text"].startswith("9 measurements were taken in electrolyte")
-    assert "at 0.1 V" in q["text"] and "operando or in situ" in q["text"]
-    assert any(h["kind"] == "reading" and h["literal"] == MEMO_LINES[3] for h in q["hints"])
-    assert any(h["kind"] == "file_literal" and h["literal"] == "100mV" for h in q["hints"])
-    per_run = _per_run_env_q(b)
-    assert per_run["question_id"] == before["question_id"]  # its id unchanged
-    assert per_run["blocking"] is False and per_run["covered_by"] == Q.ENV_CONVENTION_QUESTION_ID
-    blocking_env = [x for x in Q.consolidate(b)["questions"] if x["blocking"]
-                    and (x["kind"] == Q.ENV_CONVENTION_KIND or x.get("target_field_path") == ENV)]
-    assert [x["question_id"] for x in blocking_env] == [Q.ENV_CONVENTION_QUESTION_ID]  # one question, not one per run
+    assert len(q["covers_value_ids"]) == 9 and q["text"].startswith("I filled the environment of 9 measurements")
+    # review I4: the evidence is the convention given for this beamline (the folder and the SPEC headers: SSRL BL15-2)
+    assert "the convention the scientists gave for potential-held runs at this beamline" in q["text"]
+    # no run's own environment question is asked, and nothing about the environment blocks
+    assert not [x for x in Q.consolidate(b)["questions"] if x.get("target_field_path") == ENV]
+    assert not [x for x in Q.consolidate(b)["questions"] if x["blocking"]
+                and (x["kind"] == Q.ENV_CONVENTION_KIND or x.get("target_field_path") == ENV)]
 
 
 @pytest.mark.parametrize("value", ["operando", "in_situ"])
@@ -511,8 +514,11 @@ def test_the_answer_fills_every_held_run_with_it(held, value):
     assert _miss(b, "context.electrochemistry.potential_scale", "run-001")["value_state"] == B.STATE_MISSING
 
 
-def test_per_run_fills_nothing_and_gives_each_runs_question_back_under_its_id(held):
-    covered = _per_run_env_q(M.load(held))
+def test_per_run_fills_nothing_and_gives_each_runs_question_back_under_its_id(imported, held):
+    # slice 5h (DEC-106): before the answer no run's question is asked (the operando rule fills them); its id is the
+    # one the unheld beamtime asks it under
+    covered = _per_run_env_q(M.load(imported[1]))
+    assert not [x for x in Q.consolidate(M.load(held))["questions"] if x.get("target_field_path") == ENV]
     _convention(held, "per_run")
     b = M.load(held)
     assert set(_env_rules(b).values()) == {None} and _env_q(b) is None
@@ -726,10 +732,14 @@ def test_status_counts_the_new_fills(held):
     assert filled >= 9 + 18 + 2 and facts["values_filled"] == filled - len(Q.fills_asked(b))
 
 
-def test_the_convention_card_goes_to_the_question_site_and_its_answer_comes_back(held, tmp_path):
+def test_the_convention_card_goes_to_the_question_site_and_its_answer_comes_back(held, src, tmp_path):
     from isaac_api.local_import import question_site as SITE
     from isaac_api.local_import import question_site_import as SI
 
+    # slice 5h (DEC-106): an inferred reading of in situ for the beamtime splits the evidence, so the operando rule
+    # fills nothing and the convention is asked again, as before
+    _apply(held, src, _finding(ENV, "in_situ", 3, strength="inferred"))
+    assert set(_env_rules(M.load(held)).values()) == {None}
     site = tmp_path / "site"
     SITE.export_site(held, site, site_template=tmp_path / "no-template")
     data = json.loads((site / "data" / "site-data.json").read_text())
@@ -843,7 +853,7 @@ def test_a_rule_set_2_bundle_is_stale_and_its_next_write_re_derives_it(bdir, mon
     assert cli.main(["bundle", "check", str(bdir)]) == 1 and capsys.readouterr().out.startswith("STALE:")
     M.record_consent(bdir, by="SYN Scientist")
     saved = json.loads((bdir / "bundle.json").read_text())
-    assert saved["fill_rule_set"] == 7 and saved["format_version"] == "1.26.0" and B.validate_bundle(saved) == []
+    assert saved["fill_rule_set"] == 8 and saved["format_version"] == "1.27.0" and B.validate_bundle(saved) == []
     assert _rule(_miss(saved, FACILITY, "run-001")) == B.FILL_FACILITY_RULE_ID
     assert _miss(saved, FACILITY, "run-001")["value_id"] in {r["id"] for r in saved["eligibility_rederived"]}
     [u] = [u for u in saved["format_upgrades"] if u["from_format_version"] == "1.19.0"]
@@ -959,7 +969,10 @@ def test_a_run_with_a_stated_reading_of_its_environment_is_asked_on_its_own_whil
     assert _miss(d, ENV, "run-005")["value_id"] not in q["covers_value_ids"] and len(q["covers_value_ids"]) == 8
     per_run = _per_run_env_q(d)
     assert [t["id"] for t in per_run["targets"]] == [_miss(d, ENV, "run-005")["value_id"]]
-    assert per_run["blocking"] is True and len(per_run["covered_by_convention"]) == 8
+    # slice 5h (DEC-106, inverted): the other 8 are filled by the operando rule, so none is left for the convention to
+    # cover in this question
+    assert per_run["blocking"] is True and not per_run.get("covered_by_convention")
+    assert {_env_rules(d)[r] for r in RUNS if r != "run-005"} == {B.FILL_OPERANDO_RULE_ID}
 
 
 def test_the_card_lists_what_the_answer_reaches_and_the_earlier_readings(bdir, src, tmp_path):
@@ -973,7 +986,11 @@ def test_the_card_lists_what_the_answer_reaches_and_the_earlier_readings(bdir, s
     SITE.export_site(bdir, site, site_template=tmp_path / "no-template")
     data = json.loads((site / "data" / "site-data.json").read_text())
     [card] = [c for c in data["cards"] if c["card_id"] == SITE.card_id(ENV, [SITE.ENV_CONVENTION_TARGET_ID])]
-    assert "'01_01_ZZ1_acid_after500Cycling_filter10_100mV'" in card["detail"] and "and 6 more" in card["detail"]
+    # slice 5h (DEC-106, inverted from "and 6 more"): the inferred in situ reading keeps run 01 asked; the other runs
+    # took the operando rule's value, so the card covers run 01 alone
+    assert "'01_01_ZZ1_acid_after500Cycling_filter10_100mV'" in card["detail"] and "more" not in card["detail"]
+    assert card["applies_to"]["count"] == 1
+    assert {r for r, rule in _env_rules(M.load(bdir)).items() if rule == B.FILL_OPERANDO_RULE_ID} == set(RUNS) - {"run-001"}
     earlier = [c for c in card["context"] if c.get("label", "").startswith("An earlier reading suggested")]
     assert earlier and earlier[0]["rows"] == [["01_01_ZZ1_acid_after500Cycling_filter10_100mV", "in_situ"]]
 

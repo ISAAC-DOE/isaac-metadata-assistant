@@ -35,6 +35,7 @@ from typing import Any, Iterable, Mapping, Sequence
 
 from . import bundle as B
 from . import carry_over as CO
+from . import common_sense as CS
 
 #: what ``bundle review`` names its exposures by
 EXPOSURE_COMMAND = "bundle review"
@@ -71,9 +72,31 @@ RULE_WORDS: Mapping[str, str] = {
                                     "same line of the files, or a label that differs only by its number)"),
     B.FILL_EARLIER_ANSWER_RULE_ID: ("carried over from your answer on an earlier beamtime (the answer memory you turned "
                                     "on), matched by the beamline, the sample or the PI"),
+    # 1.27.0 (DEC-106): common sense, yellow (each row also says its reason)
+    B.FILL_OPERANDO_RULE_ID: ("common sense: held at a set potential in an electrolyte (an electrochemical "
+                              "measurement), and the convention the scientists gave for potential-held runs at this "
+                              "beamline, or the word this beamtime's own notes use"),
+    B.FILL_SCALE_RULE_ID: "common sense: the one potential scale this beamtime's logbook names",
+    B.FILL_REACTION_KIND_RULE_ID: ("common sense: held at a set potential in an electrolyte (an electrochemical "
+                                   "measurement) of a beamtime studying an electrochemical reaction: driven by the "
+                                   "applied potential, on a solid electrode (heterogeneous)"),
+    B.CURVE_WARNED_RULE_ID: ("processed by the skill's documented protocol; it carries a warning, shown beside it; not "
+                             "yet approved by you, and your yes keeps it unless you leave it out"),
+    B.CONDITION_WEIGHT_RULE_ID: "common sense: the evidence has a clear weight for one reading",
+    B.DUPLICATE_NUMBER_RULE_ID: "common sense: two runs share a file number but their names differ, so both are kept",
+    B.LOGBOOK_REMARK_RULE_ID: "a logbook remark says something went wrong; the record is kept, the remark quoted",
 }
 #: 1.23.0 (DEC-101): the listing's two parts that are no value: (key, heading)
 TAKEN_SECTIONS = (("groupings", "Grouping I chose"), ("curves", "Curves I processed"))
+#: review I1: what the review says of a curve whose record carries a logbook remark that something went wrong
+CURVES_ONE_BY_ONE_ASK = ("These curves' records carry a logbook remark that something went wrong: your yes to this "
+                         "review does not approve them. Approve each on its own, with the QC status in your words "
+                         "(`isaac bundle decide <bundle_dir> --target <result_id> --decision approve --qc-status "
+                         "<valid|compromised|failed> --qc-note \"<why>\" --by \"<your name>\"`), or reject it.")
+#: 1.27.0 (DEC-106): what the review says of curves taken with a warning, before the scientist's one yes
+WARNED_CURVES_ASK = ("These {n} curve{s} have a warning: say which to leave out (`isaac bundle decide <bundle_dir> "
+                     "--target <result_id> --decision reject --by \"<your name>\"`, then review again), or \"looks "
+                     "right\" keeps them.")
 #: 1.22.0 (DEC-100): the three parts of the listing, in order: (key, heading, which values)
 SECTIONS = (
     ("guesses", "Guesses — the skill's best reading, please check", "guess"),
@@ -462,6 +485,12 @@ def _listing(bundle_dir: Path, bundle: Mapping, *, fields: Sequence[str] | None)
                 if tid not in targets:
                     targets[tid] = B.review_item(bundle, kind, obj, ctx)
                     row["targets"].append(tid)
+                    if rule in B.COMMON_SENSE_FILL_RULES:
+                        # review minor: each value's own reason (this run's section, the only scale, the series, ...)
+                        basis = B.common_sense_basis(bundle, obj, ctx) or {}
+                        if basis.get("reason"):
+                            reasons = row.setdefault("reasons", {})
+                            reasons[basis["reason"]] = reasons.get(basis["reason"], 0) + 1
     conv = B.environment_convention_decision(bundle)
     reached = sum(1 for m in bundle["missing_values"] if (m.get("fill") or {}).get("rule_id") == B.FILL_ENVIRONMENT_RULE_ID
                   and m.get("value_state") in (*B.FILL_STATES, B.STATE_SCIENTIST_CONFIRMED))
@@ -490,6 +519,8 @@ def _listing(bundle_dir: Path, bundle: Mapping, *, fields: Sequence[str] | None)
                     "target_ids": sorted(row["targets"]), "group_ids": sorted(row["groups"])}
             if path == POTENTIAL_PATH:
                 item["scale"] = row["scale"]
+            if row.get("reasons"):
+                item["reasons"] = [{"reason": k, "values": v} for k, v in sorted(row["reasons"].items(), key=lambda kv: -kv[1])]
             if row.get("source"):
                 # 1.24.0 (DEC-102): where a carried value came from, as its witness
                 item["source"] = row["source"]
@@ -520,6 +551,9 @@ def _listing(bundle_dir: Path, bundle: Mapping, *, fields: Sequence[str] | None)
             "scan_decisions": _scan_decisions(bundle, [gid for gid, _, _ in composed], labels),
             "groupings": groupings, "curves": curves, "taken": taken,
             "dropped_answers": [{**x, "group": labels.get(x["group_id"])} for x in R.ex_situ_dropped_answers(bundle, composed)],
+            # 1.27.0 (DEC-106): every logbook remark the built records keep, quoted, with the record it is in
+            "logbook_remarks": [{**x, "group_id": gid, "record": labels.get(gid, gid)} for gid, _, comp in composed
+                                for x in comp.get("logbook_remarks") or ()],
             "records": len(composed), "records_stale": stale, "groups_live": _live_groups(bundle),
             "digest": listing_digest(items, sorted(wanted) if wanted else None, taken)}
 
@@ -535,15 +569,25 @@ def _taken_items(bundle: Mapping, composed: Sequence[tuple], labels: Mapping[str
     groupings, curves = [], []
     for gid, draft, comp in composed:
         if (comp.get("grouping") or {}).get("by_rule"):
+            sense = list((comp.get("grouping") or {}).get("common_sense") or ())
             groupings.append({"group_id": gid, "record": labels.get(gid, gid),
                               "measurements": len(comp.get("member_run_ids") or ()), "colour": B.COLOUR_YELLOW,
                               "rule_id": B.GROUP_CLEAN_RULE_ID, "rule": RULE_WORDS[B.GROUP_CLEAN_RULE_ID],
-                              "member_run_keys": sorted((groups.get(gid) or {}).get("member_run_keys") or ())})
+                              "member_run_keys": sorted((groups.get(gid) or {}).get("member_run_keys") or ()),
+                              # 1.27.0 (DEC-106): what common sense resolved, each with its rule and reason
+                              **({"common_sense": [{"rule_id": n.get("rule_id"), "rule": RULE_WORDS.get(n.get("rule_id"), ""),
+                                                    "said": n.get("why") or CS.remark_said(n)}
+                                                   for n in sense]} if sense else {})})
         proc = comp.get("processing") or {}
         if proc.get("by_rule") and draft.get("series") and proc.get("result") in results:
             curves.append({"group_id": gid, "record": labels.get(gid, gid), "result_id": proc.get("result"),
                            "colour": B.COLOUR_YELLOW, "rule_id": proc["by_rule"], "rule": RULE_WORDS[proc["by_rule"]],
-                           "files": approval_files(results[proc["result"]])})
+                           "files": approval_files(results[proc["result"]]),
+                           **({"warnings": list(proc["warnings"])} if proc.get("warnings") else {}),
+                           # review I1: a curve of a record with a logbook remark that something went wrong is NOT
+                           # approved by the one yes: it is approved on its own, with a QC status in the scientist's words
+                           **({"remarks": [x["text"] for x in comp["logbook_remarks"]]}
+                              if comp.get("logbook_remarks") else {})})
     return groupings, curves
 
 
@@ -617,6 +661,14 @@ def review(bundle_dir: Path, *, fields: Sequence[str] | str | None = None, limit
         # 1.23.0 (DEC-101): the groupings and curves a rule took (yellow), listed under their own headings
         "groupings": out["groupings"],
         "curves": out["curves"],
+        # 1.27.0 (DEC-106): the curves taken with a warning, and the one ask about them; the logbook remarks kept
+        **({"warned_curves": {"total": len(warned), "result_ids": [c["result_id"] for c in warned],
+                              "ask": WARNED_CURVES_ASK.format(n=len(warned), s="s" if len(warned) != 1 else "")}}
+           if (warned := [c for c in out["curves"] if c.get("warnings")]) else {}),
+        **({"logbook_remarks": out["logbook_remarks"]} if out.get("logbook_remarks") else {}),
+        # review I1: curves the one yes does not approve (their record carries a logbook remark): each on its own
+        **({"curves_one_by_one": {"result_ids": [c["result_id"] for c in remarked], "ask": CURVES_ONE_BY_ONE_ASK}}
+           if (remarked := [c for c in out["curves"] if c.get("remarks")]) else {}),
         "bundle_version": version,
         # slice 5e (DEC-104): what the measured data shows across the beamtime: information, outside the listing's
         # digest (the yes binds the listed values only) and never a reason to hold anything
@@ -755,7 +807,8 @@ def accept(bundle_dir: Path, *, by: str, orcid: str | None = None, note: str | N
             raise ReviewRefused("The values changed since you were shown them; run `isaac bundle review` again and show "
                                 "the scientist what it lists now. Nothing was recorded.", code=1)
         items = out["items"]
-        groupings, curves = out["groupings"], out["curves"]
+        groupings = out["groupings"]
+        curves = [c for c in out["curves"] if not c.get("remarks")]  # review I1: these are approved one by one
         if not items and not groupings and not curves:
             return {"recorded": False, "values": 0,
                     "statement": "Nothing filled is waiting for review; nothing was recorded."}
@@ -878,7 +931,9 @@ def _review_takes(bundle: dict, decisions: list, groupings: Sequence[Mapping], c
         r[AC.SNAPSHOT_KEY] = AC.approval_snapshot(bundle, r, entry["decision_id"])
         qc = r.get("qc") or {}
         entry["qc_status"] = B.CURVE_REVIEW_QC_STATUS
-        entry["qc_note"] = None
+        # 1.27.0 (DEC-106): a curve taken with a warning is kept by this yes; its warnings are said on the approval
+        entry["qc_note"] = (("Kept in the end review with its warning(s): " + "; ".join(c["warnings"]))[:2000]
+                            if c.get("warnings") else None)
         entry["qc_evidence"] = {"verdict": qc.get("verdict"), "metrics": qc.get("metrics") or {}}
         decisions.append(entry)
 
@@ -935,6 +990,8 @@ def render(result: Mapping) -> str:
             for v in values:
                 lines.append(f"  {v['value_words']}: {v['values']} value(s), in {v['records']} record(s). "
                              f"Why: {v['rule']}.")
+                for x in (v.get("reasons") or ())[:5]:
+                    lines.append(f"    Here: {x['reason']} ({x['values']} value(s)).")
                 c = v.get("convention")
                 if c:
                     given = f", given for {c['given_for']} measurement(s)" if c.get("given_for") is not None else ""
@@ -959,8 +1016,26 @@ def render(result: Mapping) -> str:
         lines.append(f"  Why: {rows[0]['rule']}.")
         for r in rows[:20]:
             lines.append(f"  {r['record']}" + (f": {r['measurements']} measurement(s)" if "measurements" in r else ""))
+            # 1.27.0 (DEC-106): what common sense resolved, and a curve's warnings, said prominently
+            for n in r.get("common_sense") or ():
+                lines.append(f"    ! {n['said']}")
+            for w in r.get("warnings") or ():
+                lines.append(f"    ! WARNING: {w}")
+            for x in r.get("remarks") or ():
+                lines.append(f"    ! Logbook remark: \u201c{x}\u201d (not approved by your yes: approve it on its own)")
         if len(rows) > 20:
             lines.append(f"  ...and {len(rows) - 20} more.")
+        warned = [r for r in rows if r.get("warnings")]
+        if key == "curves" and warned:
+            lines.append("  " + WARNED_CURVES_ASK.format(n=len(warned), s="s" if len(warned) != 1 else ""))
+        if key == "curves" and any(r.get("remarks") for r in rows):
+            lines.append("  " + CURVES_ONE_BY_ONE_ASK)
+    remarks = result.get("logbook_remarks") or []
+    if remarks:
+        lines.append("")
+        lines.append("Logbook remarks kept with their records (yellow; reject a group to leave it out):")
+        for x in remarks[:30]:
+            lines.append(f"  ! {x['record']}: \u201c{x['text']}\u201d ({x['where']})")
     if result.get("fields_not_shown"):
         lines.append(f"\n...and {result['fields_not_shown']} more field(s) (drop --limit to see them all).")
     scans = result.get("scan_decisions") or []
@@ -1172,6 +1247,13 @@ def final_check(records_dir: Path, bundle_dir: Path | None = None) -> dict:
                 yellow.setdefault(stem, set()).add(shown)
                 for d, kind in _yellow_derivations(entries):
                     add(shown, None, d.get("rule"), kind, stem, B.TAKEN_RULE_TEXT.get(str(d.get("rule"))))
+                    # 1.27.0 (DEC-106): what common sense resolved, and a warned curve's warnings: each listed
+                    for n in d.get("common_sense") or ():
+                        if isinstance(n, Mapping):
+                            said = n.get("why") or CS.remark_said(n)
+                            add(shown, said, n.get("rule_id"), kind, stem, said)
+                    if d.get("warnings"):
+                        add(shown, list(d["warnings"]), d.get("rule"), kind, stem, "; ".join(map(str, d["warnings"])))
                 continue
             colour = B.evidence_colour(entries)
             if colour is None:
@@ -1275,7 +1357,8 @@ def render_final_check(check: Mapping, *, records_dir: str, bundle: str | None =
             said = i.get("quote") or RULE_WORDS.get(i["rule_id"], i["rule_id"])
         if i["kind"] in ("curve", "grouping"):
             lines.append(f"  {'the processed curve' if i['kind'] == 'curve' else 'which runs make the record'} — "
-                         f"{kind}, in {i['records']} record(s). {RULE_WORDS.get(i['rule_id'], '')}")
+                         f"{kind}, in {i['records']} record(s). {RULE_WORDS.get(i['rule_id'], '')}"
+                         + (f" ! {i['quote']}" if i.get("value") is not None and i.get("quote") else ""))
             continue
         field = field_words(i["path"]) if i["path"] != UNKNOWN_PATH else UNKNOWN_PATH
         lines.append(f"  {field}: {value_words(i['path'], i['value']) if i['path'] != UNKNOWN_PATH else '?'} — {kind}, "

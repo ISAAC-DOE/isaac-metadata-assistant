@@ -76,11 +76,12 @@ def _accept(bdir: Path, **kw) -> dict:
 
 
 def test_the_format_is_1_21_0_and_the_rule_set_is_unchanged():
-    assert B.FORMAT_VERSION == "1.26.0" == B._VERSION_ORDER[-1] and B.FILL_RULE_SET == 7  # 1.22.0: guesses (DEC-100)
+    assert B.FORMAT_VERSION == "1.27.0" == B._VERSION_ORDER[-1] and B.FILL_RULE_SET == 8  # 1.22.0: guesses (DEC-100)
     assert "1.21.0" in B.CHANGES_ADDED_IN and "review" in B.CHANGES_ADDED_IN["1.21.0"]
     assert B.REVIEW_DECISION in B.DECISIONS_BY_KIND["experiment"]
     # every registered rule has its plain words (1.23.0: the rules that take a group or a curve too, DEC-101)
-    assert set(RV.RULE_WORDS) == set(B.FILL_RULES) | set(B.TAKEN_RULES)
+    # 1.27.0 (DEC-106): plus the words of the common-sense notes a taken group carries
+    assert set(RV.RULE_WORDS) == set(B.FILL_RULES) | set(B.TAKEN_RULES) | set(B.COMMON_SENSE_NOTE_RULES)
 
 
 # --- the listing ---------------------------------------------------------------------------------------------------------
@@ -478,7 +479,8 @@ def test_the_skill_fills_first_asks_only_what_remains_and_ends_with_the_review()
     text = (skill_dir / "SKILL.md").read_text(encoding="utf-8")
     assert len(text.splitlines()) <= 250
     for said in ("Fill what a registered rule supports: the code does it, you never write a value",
-                 "Ask only what is missing, conflicting, or a judgment call",
+                 # inverted at 1.27.0 (DEC-106): was "Ask only what is missing, conflicting, or a judgment call"
+                 "Resolve by common sense, yellow; ask only what nothing indicates or what is evenly split",
                  # inverted at 1.22.0 (DEC-100): an inferred reading fills as a yellow guess, never green
                  "A reading is evidence", "inferred one fills it as a yellow guess", "mark its strength honestly",
                  "the group may be filled from the folder when a second source agrees",
@@ -691,7 +693,8 @@ def test_no_confirmed_group_says_no_record_is_built_and_points_to_the_groups(imp
 
     bdir = tmp_path / "b"
     shutil.copytree(imported[1], bdir)
-    _add_group(bdir, run_ids=("run-001",))  # proposed, never confirmed
+    # proposed, never confirmed; slice 5h: run-004 (its filter read two ways), since run-001's group is now taken by rule
+    _add_group(bdir, run_ids=("run-004",))
     with pytest.raises(RV.ReviewRefused, match="no record group is confirmed"):
         RV.review(bdir)
     R.build_records(bdir)  # builds nothing

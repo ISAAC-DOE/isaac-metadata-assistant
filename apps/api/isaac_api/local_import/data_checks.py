@@ -104,7 +104,7 @@ def curve_of_record(bundle: Mapping, gid: str, mine: Sequence[Mapping] | None = 
         return approved[0] if _usable(approved[0]) else None
     if approved:
         return None
-    taken = [r for r in mine if B.taken_rule(r) == B.CURVE_CLEAN_RULE_ID and _usable(r)]
+    taken = [r for r in mine if B.taken_rule(r) in B.CURVE_TAKEN_RULES and _usable(r)]
     return taken[0] if taken else None
 
 

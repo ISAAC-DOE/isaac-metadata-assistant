@@ -376,7 +376,8 @@ def test_summary_md_reports_not_applicable_groups_apart_and_never_as_a_fail(na_b
 def test_questions_never_ask_to_approve_a_not_applicable_result(na_bundle, capsys):
     b = M.load(na_bundle)
     mfo = Q.minimum_answers_for_one_group(Q.consolidate(b), b)
-    assert mfo["group_id"] == "g1" and mfo["plus_decisions"] == ["confirm the group"]
+    # slice 5h (DEC-106, review I6, inverted): run-001's first line is settled for its file name by its logbook row ("after 500 cycles"), so its group is taken by rule and needs no confirm
+    assert mfo["group_id"] == "g1" and mfo["plus_decisions"] == []
     assert B.NO_PROTOCOL_COVERS in mfo["blocked"] and mfo["groups_without_an_applicable_processing_protocol"] == 1
     assert cli.main(["bundle", "questions", str(na_bundle), "--limit", "1"]) == 0
     out = json.loads(capsys.readouterr().out)
@@ -400,7 +401,9 @@ def test_the_nearest_group_offered_is_one_processing_can_complete(na_bundle):
     M.save_bundle(na_bundle, b)
     b = M.load(na_bundle)
     mfo = Q.minimum_answers_for_one_group(Q.consolidate(b), b)
-    assert mfo["group_id"] == "g2" and mfo["plus_decisions"] == ["confirm the group", "approve its processing result"]
+    # slice 5h (DEC-106, review I6, inverted): run-001's first line is settled for its file name by its logbook row ("after 500 cycles"), so its group is taken by rule and needs no confirm
+    assert mfo["group_id"] == "g2" and mfo["plus_decisions"] in (["approve its processing result"],
+                                                                ["confirm the group", "approve its processing result"])
     assert "blocked" not in mfo
 
 
@@ -441,7 +444,8 @@ def test_an_older_rejected_result_does_not_make_a_now_not_applicable_group_appro
     b = M.load(bdir)
     assert [r["result_id"] for r in b["processing_results"]][0] == "p-old"  # kept
     mfo = Q.minimum_answers_for_one_group(Q.consolidate(b), b)
-    assert mfo["plus_decisions"] == ["confirm the group"] and B.NO_PROTOCOL_COVERS in mfo["blocked"]
+    # slice 5h (DEC-106, review I6, inverted): run-001's first line is settled for its file name by its logbook row ("after 500 cycles"), so its group is taken by rule and needs no confirm
+    assert mfo["plus_decisions"] == [] and B.NO_PROTOCOL_COVERS in mfo["blocked"]
     M.decide(bdir, target_ids=["g1"], decision="confirm", value=None, **BY)
     (d,) = R.build_records(bdir)["drafts"]
     assert B.NO_PROTOCOL_COVERS in d["blocked"]

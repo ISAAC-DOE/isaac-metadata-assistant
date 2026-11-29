@@ -327,7 +327,10 @@ def page_data(bundle_dir: Path) -> dict:
         group_row = {"field": "which measurements make this record", "value": f"{runs} measurement(s)",
                      "colour": B.COLOUR_YELLOW if grouping.get("by_rule") else B.COLOUR_GREEN,
                      "label": "worked" if grouping.get("by_rule") else "answer",
-                     "source": {"text": RV.RULE_WORDS[B.GROUP_CLEAN_RULE_ID] if grouping.get("by_rule")
+                     "source": {"text": (RV.RULE_WORDS[B.GROUP_CLEAN_RULE_ID] + "".join(
+                         # 1.27.0 (DEC-106, the one edit here): what common sense resolved, said beside the grouping
+                         f" {n.get('why') or 'Logbook remark: ' + chr(8220) + str(n.get('text')) + chr(8221)}"
+                         for n in grouping.get("common_sense") or ())) if grouping.get("by_rule")
                                 else "you confirmed this grouping"}}
         proc = comp.get("processing") or {}
         curve = None
@@ -336,7 +339,9 @@ def page_data(bundle_dir: Path) -> dict:
             scans = _scans(r)
             by_rule = bool(proc.get("by_rule"))
             curve = {"colour": B.COLOUR_YELLOW if by_rule else B.COLOUR_GREEN, "label": "worked" if by_rule else "answer",
-                     "source": RV.RULE_WORDS[B.CURVE_CLEAN_RULE_ID] if by_rule
+                     # 1.27.0 (DEC-106): a curve taken with a warning names its rule and its warnings
+                     "source": (RV.RULE_WORDS.get(proc["by_rule"], RV.RULE_WORDS[B.CURVE_CLEAN_RULE_ID])
+                                + ("".join(f" Warning: {w}." for w in proc.get("warnings") or ()))) if by_rule
                      else "you approved this curve", "plot": _plot_uri(bundle_dir, r), "scans": scans,
                      "statement": _statement(r, scans), **({"quick_merge": qm} if (qm := _quick_merge_line(r)) else {}),
                      "measured": measured_rows(draft)}

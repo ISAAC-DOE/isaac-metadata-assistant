@@ -98,7 +98,8 @@ def test_answering_exactly_the_minimum_makes_that_group_exportable(one_group, fa
     for x in nearest["questions"]:
         q = Q.question(payload, x["question_id"])
         _answer(bdir, q, x["only"], (x.get("fields") or [None])[0] if q["kind"] == "optional_values" else None)
-    assert nearest["plus_decisions"] == ["confirm the group", "approve its processing result"]
+    # slice 5h (DEC-106, review I6, inverted): run-001's first line is settled for its file name by its logbook row ("after 500 cycles"), so its group is taken by rule and needs no confirm
+    assert nearest["plus_decisions"] == ["approve its processing result"]
     M.decide(bdir, target_ids=["g1"], decision="confirm", value=None, **BY)
     M.decide(bdir, target_ids=["p-g1"], decision="approve", value=None, qc_status="valid", **BY)
     verdicts = R.validate_records(bdir, run_portal=_portal())["verdicts"]
@@ -203,13 +204,18 @@ def test_reaction_drive_and_catalysis_block_only_once_the_composer_requires_them
     after = Q.consolidate(b)
     assert _ids(before) - {q["question_id"] for q in before["questions"] if q["targets"] == [{"kind": "missing_value", "id": rx}]} <= _ids(after)
     needed = {m["path"] for m in R.compose_group(b, b["record_groups"][0], bdir)[1]["missing_required"]}
-    assert set(B.REACTION_REQUIRED_PATHS) <= needed
+    # INVERTED by slice 5h (DEC-106): this pinned "they block once the reaction is confirmed". The run is held at a
+    # potential in electrolyte and its reaction (OER) is electrochemical, so the reaction-kind rule fills drive
+    # electrochemical and catalysis heterogeneous (yellow); nothing about them is required or blocks any more
+    assert not set(B.REACTION_REQUIRED_PATHS) & needed
     for path in B.REACTION_REQUIRED_PATHS:
+        m = next(m for m in b["missing_values"] if m["target_field_path"] == path and m["run_id"] == "run-001")
+        assert (m.get("fill") or {}).get("rule_id") == B.FILL_REACTION_KIND_RULE_ID and B.is_yellow(m), path
         asking = [q for q in after["questions"] if "group:g1" in q["per_scope_targets"]
                   and (q["target_field_path"] == path or path in (q.get("fields") or {}))]
-        assert asking and all(q["blocking"] for q in asking), path
+        assert not any(q["blocking"] for q in asking), path
     nearest = Q.minimum_answers_for_one_group(after, b, bundle_dir=bdir)
-    assert set(B.REACTION_REQUIRED_PATHS) <= {f for x in nearest["questions"] for f in x["fields"]}
+    assert not set(B.REACTION_REQUIRED_PATHS) & {f for x in nearest["questions"] for f in x["fields"]}
 
 
 def test_questions_only_about_runs_in_no_live_group_do_not_block_and_are_not_counted(pristine_bundle, tmp_path):

@@ -116,6 +116,15 @@ def _add_curve(bdir: Path, gid: str, *, verdict: str = "pass", flags=(), rid: st
     return res
 
 
+def _weighed(b: dict) -> list[str]:
+    """Slice 5h (DEC-106, review I6): the groups taken because the logbook's own row for the file settles the name in its
+    first line for the file name (the corpus's after500Cycling files: "after 500 cycles" in their rows, #F
+    beforeCycling): yellow, each with its common-sense note. Before 5h they were asked."""
+    return sorted(g["group_id"] for g in b["record_groups"] if g.get("status") == "proposed"
+                  and any(n.get("rule_id") == B.CONDITION_WEIGHT_RULE_ID
+                          for n in (g.get(B.TAKEN_KEY) or {}).get(B.COMMON_SENSE_KEY) or ()))
+
+
 def _result(b: dict, rid: str) -> dict:
     return next(r for r in b["processing_results"] if r["result_id"] == rid)
 
@@ -124,9 +133,10 @@ def _result(b: dict, rid: str) -> dict:
 
 
 def test_the_format_is_1_23_0_with_two_taking_rules_and_the_fill_rule_set_unchanged():
-    assert B.FORMAT_VERSION == "1.26.0" == B._VERSION_ORDER[-1] and B.FILL_RULE_SET == 7  # 1.24.0 (DEC-102)
+    assert B.FORMAT_VERSION == "1.27.0" == B._VERSION_ORDER[-1] and B.FILL_RULE_SET == 8  # 1.24.0 (DEC-102)
     assert "1.23.0" in B.CHANGES_ADDED_IN and "DEC-101" in B.CHANGES_ADDED_IN["1.23.0"]
-    assert set(B.TAKEN_RULES) == {B.GROUP_CLEAN_RULE_ID, B.CURVE_CLEAN_RULE_ID}
+    # slice 5h (DEC-106): a third taking rule, the warned curve (yellow too)
+    assert set(B.TAKEN_RULES) == {B.GROUP_CLEAN_RULE_ID, B.CURVE_CLEAN_RULE_ID, B.CURVE_WARNED_RULE_ID}
     assert set(B.TAKEN_RULES.values()) == {B.COLOUR_YELLOW}  # a choice the skill made: never green
     assert not set(B.TAKEN_RULES) & set(B.FILL_RULES)  # no value's fill rule
     schema = B.bundle_schema()
@@ -147,7 +157,8 @@ def test_a_clean_group_is_taken_by_rule_and_builds_a_record_without_a_confirmati
     assert B.group_problems(b, g) == [] and B.group_builds_record(g) and B.group_colour(g) == B.COLOUR_YELLOW
     assert B.validate_bundle(b) == []
     out = R.build_records(bdir)
-    assert [d["group_id"] for d in out["drafts"]] == [gid]
+    # slice 5h (inverted from "== [gid]"): the groups the logbook's rows settle are taken too
+    assert sorted(d["group_id"] for d in out["drafts"]) == sorted([gid, *_weighed(b)]) and len(_weighed(b)) == 3
     comp = json.loads((bdir / "drafts" / f"{gid}.composition.json").read_text())
     assert comp["grouping"] == {"by_rule": B.GROUP_CLEAN_RULE_ID, "colour": B.COLOUR_YELLOW}
     assert comp["field_colours"][R.GROUPING_PATH] == B.COLOUR_YELLOW
@@ -163,7 +174,9 @@ def test_a_clean_group_is_taken_by_rule_and_builds_a_record_without_a_confirmati
 def test_a_group_with_a_problem_is_still_asked_and_says_why(clean):
     bdir, gid = clean
     b = M.load(bdir)
-    asked = [g for g in b["record_groups"] if g["group_id"] != gid and g["status"] == "proposed"]
+    # slice 5h: the groups the logbook's rows settle are taken (with their note); the rest are still asked
+    asked = [g for g in b["record_groups"] if g["group_id"] != gid and g["status"] == "proposed"
+             and g["group_id"] not in _weighed(b)]
     assert asked and all(B.TAKEN_KEY not in g and B.group_problems(b, g) for g in asked)
     rows = cli.group_list_extras(b)
     assert rows[gid]["taken_by_rule"]["rule_id"] == B.GROUP_CLEAN_RULE_ID
@@ -264,11 +277,28 @@ def test_with_no_processing_time_on_record_the_e0_is_left_out_rather_than_given_
     assert any(m["path"] == "descriptors.outputs" for m in comp["missing_required"])
 
 
-@pytest.mark.parametrize("warning", ["warn", "flag"])
-def test_a_curve_with_a_warning_is_still_put_to_the_scientist(clean, warning):
+def test_a_curve_with_a_qc_warning_goes_in_yellow_with_its_warnings(clean):
+    """INVERTED by slice 5h (DEC-106): this pinned "a curve with a warning is still put to the scientist" for a QC warn.
+    A curve whose only warnings are a QC warn (or a plain review flag) now goes into its record, yellow, by
+    isaac.processing.warned_curve.v1, its warnings kept and shown; the scientist leaves it in (the end review's yes) or
+    out (reject)."""
     bdir, gid = clean
-    _add_curve(bdir, gid, verdict="warn" if warning == "warn" else "pass",
-               flags=("no_energy_reference",) if warning == "flag" else ())
+    _add_curve(bdir, gid, verdict="warn")
+    b = M.load(bdir)
+    r = _result(b, "p-zz")
+    assert B.curve_warnings(b, r) and B.taken_rule(r) == B.CURVE_WARNED_RULE_ID
+    assert r[B.TAKEN_KEY][B.WARNINGS_KEY] == B.curve_warnings(b, r) and B.curve_colour(r) == B.COLOUR_YELLOW
+    assert Q._curve(b, gid)["state"] == "taken" and B.validate_bundle(b) == []
+    R.build_records(bdir)
+    comp = json.loads((bdir / "drafts" / f"{gid}.composition.json").read_text())
+    assert comp["processing"]["by_rule"] == B.CURVE_WARNED_RULE_ID and comp["processing"]["warnings"]
+
+
+def test_a_curve_with_a_caveat_that_needs_its_own_approval_is_still_put_to_the_scientist(clean):
+    """Kept from slice 5b: a review flag a bulk approval refuses (no energy reference) is no QC warning: the curve
+    still waits for the scientist's own approval, with its plot and reasons."""
+    bdir, gid = clean
+    _add_curve(bdir, gid, verdict="pass", flags=("no_energy_reference",))
     b = M.load(bdir)
     r = _result(b, "p-zz")
     assert B.TAKEN_KEY not in r and B.curve_warnings(b, r) and B.curve_colour(r) == B.COLOUR_RED
@@ -334,7 +364,7 @@ def test_status_counts_the_groups_and_curves_taken_by_rule(clean):
     _add_curve(bdir, gid)
     out = ST.status(bdir)
     f = out["facts"]
-    assert f["record_groups"]["taken_by_rule"] == 1 and f["record_groups"]["asked"] >= 1
+    assert f["record_groups"]["taken_by_rule"] == 1 + len(_weighed(M.load(bdir))) and f["record_groups"]["asked"] >= 1
     assert f["processing"]["curves_taken_by_rule"] == 1
     assert any("taken as I grouped them" in line for line in out["lines"])
     assert any("curve(s) with no warning taken into their records" in line for line in out["lines"])
@@ -348,12 +378,15 @@ def test_the_review_lists_the_grouping_and_the_curve_under_their_own_headings(cl
     _add_curve(bdir, gid)
     R.build_records(bdir)
     out = RV.review(bdir)
-    assert [g["group_id"] for g in out["groupings"]] == [gid] and [c["group_id"] for c in out["curves"]] == [gid]
+    # slice 5h: the groups the logbook's rows settle are listed too, each with its common-sense note
+    assert sorted(g["group_id"] for g in out["groupings"]) == sorted([gid, *_weighed(M.load(bdir))])
+    assert [c["group_id"] for c in out["curves"]] == [gid]
+    assert all(g.get("common_sense") for g in out["groupings"] if g["group_id"] != gid)
     text = RV.render(out)
     assert "Grouping I chose" in text and "Curves I processed" in text
     # it says plainly that the yes approves the curves and confirms the groupings
     assert "approves each with QC status valid" in text and "confirms each" in text
-    assert "approve 1 processed curve" in out["next"] and "confirm 1 grouping" in out["next"]
+    assert "approve 1 processed curve" in out["next"] and f"confirm {1 + len(_weighed(M.load(bdir)))} grouping" in out["next"]
     # a --field listing shows values only: no grouping, no curve, and its yes approves neither
     path = out["fields"][0]["path"] if out["fields"] else None
     if path:
@@ -372,11 +405,13 @@ def test_the_end_reviews_one_yes_approves_the_curves_and_confirms_the_groupings_
     listing = RV.review(bdir)
     digest = listing["listing"]
     preview = RV.accept(bdir, by=BY["by"], listing=digest)
-    assert preview["recorded"] is False and preview["curves"] == 1 and preview["groupings"] == 1
+    weighed = _weighed(M.load(bdir))  # slice 5h: the yes covers the groupings the logbook's rows settled too
+    assert preview["recorded"] is False and preview["curves"] == 1 and preview["groupings"] == 1 + len(weighed)
     assert "approve 1 processed curve" in preview["statement"]
     # the digest binds them: a curve re-processed since (other files) refuses the yes
     done = RV.accept(bdir, by=BY["by"], listing=digest, apply=True)
-    assert done["recorded"] and done["curves_approved"] == ["p-zz"] and done["groupings_confirmed"] == [gid]
+    assert done["recorded"] and done["curves_approved"] == ["p-zz"]
+    assert sorted(done["groupings_confirmed"]) == sorted([gid, *weighed])
     b = M.load(bdir)
     assert B.validate_bundle(b) == []
     g = next(x for x in b["record_groups"] if x["group_id"] == gid)
@@ -576,7 +611,8 @@ def test_an_older_bundle_is_stale_until_its_next_write_takes_the_clean_group(cle
     assert "older version of the skill" in RP.visible_text(_page(bdir, expect=1))  # no record built yet
     out = R.build_records(bdir)  # its write raises the label and takes the clean group
     saved = M.load(bdir)
-    assert saved["format_version"] == B.FORMAT_VERSION and [d["group_id"] for d in out["drafts"]] == [gid]
+    assert saved["format_version"] == B.FORMAT_VERSION
+    assert sorted(d["group_id"] for d in out["drafts"]) == sorted([gid, *_weighed(saved)])  # slice 5h
     assert any(B.FORMAT_VERSION in (u.get("to_format_version") or "") for u in saved.get("format_upgrades") or ())
 
 

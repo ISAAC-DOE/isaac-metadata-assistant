@@ -123,7 +123,11 @@ Read this at Step 10. The owner's direction: the scientist reviews the final rec
 - `groupings[]` and `curves[]`: the groups taken as proposed and the curves taken into their records by rule ("Grouping
   I chose", "Curves I processed", both yellow). **The same yes covers them:** `--accept --apply` also confirms each
   grouping and approves each curve listed with QC status valid (their word: say so when you ask), bound by the same
-  digest. A curve with a warning is never listed: it is asked on its own (Step 6.7).
+  digest. A curve with only a QC warning or a plain flag IS listed (1.27.0), with its `warnings`; say
+  `warned_curves.ask` ("these N curves have a warning: say which to leave out, or 'looks right' keeps them"): a curve
+  they leave out is rejected (`decide --target <result_id> --decision reject`) before the yes; the yes keeps the rest,
+  its QC note naming the warnings. Any other warning is asked on its own (Step 6.7). `logbook_remarks[]`: each remark a
+  record keeps, quoted; say them. A grouping's `common_sense` notes: say each as it is.
 - `reviewed_earlier`, `reviewed_changed_since`: values reviewed before, and reviewed values whose value, rule or
   evidence changed since: `listed_again` (filled again, in the listing), `filled_outside_records` (filled again, in no
   built record yet) and `now_asked` (no rule fills them any more: they are back among the questions). An old review

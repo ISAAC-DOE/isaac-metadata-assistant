@@ -135,7 +135,10 @@ Write every finding to ONE JSON file (`isaac.reading_findings`) in a working fol
   as its material; from a logbook it still counts as a reading (a formula label can be the material) and the
   question says it is also the label.
 - The environment: write what the logbook STATES (a line that says "operando" or "in situ"). Never infer one from a
-  potential or a cell: the beamtime's convention question settles those runs. A file's word for a list term is
+  potential or a cell: the code's common-sense rule (operando for held runs, in situ where the notes say so; 1.27.0)
+  and the beamtime's convention question settle those runs. The import keeps every logbook line that names a
+  potential scale (RHE, Ag/AgCl, …) and fills the one scale it names for every run with a potential (two named: asked);
+  a scale stated only in another document is still worth a finding of `context.electrochemistry.potential_scale`. A file's word for a list term is
   mapped, not a disagreement: `NoElectrolyte`, "no electrolyte", "without electrolyte" or "dry" is `ex_situ` ("as is"
   and "as received" are not: they say the sample's history, not where it was measured).
   Write the term (`ex_situ`), strength `inferred` (one written step), with the file's word in `reasoning`; a

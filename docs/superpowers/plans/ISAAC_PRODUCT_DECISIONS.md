@@ -1036,6 +1036,55 @@ is the gate: asked first and alone.** Format 1.26.0, fill rule set 7. Extends `D
   drive and catalysis are offered (not blocking); a reaction from a fill or a beamtime fact is left out unsaid.
 - **Not changed:** the truth plane (`schema/`, `src/isaac_records`) is unedited; question ids are unchanged.
 
+### DEC-106
+*(2026-11-29; slice 5h: resolve by common sense. The owner's direction, after a fresh session on a real 94-run
+beamtime still asked what its files indicate; no real data, file or name is in the repository.)*
+
+**Resolve by common sense, as yellow; ask only what nothing indicates.** Format 1.27.0, fill rule set 8. Extends
+`DEC-98`, `DEC-100`–`DEC-105`. Contract: §9 "What 1.27.0 added".
+
+- **The owner's words (Krish, 29 Nov 2026), quoted:** "all these needs you questions i feel like a lot of it can be
+  observed… remember we mark them as yellow and they can be submitted, it's up to the user because they acknowledge
+  the issues if they don't check it, plus the record can always be edited again so it's okay. Resolve as much of the
+  questions as you can by yourself. Use common sense."
+- **The rules.** Operando for a run held at a potential in electrolyte while no convention is given, in situ where the
+  beamtime's own notes say so (`isaac.fill.operando_from_held_potential.v1`; the scientists' own answer for this
+  beamtime family was operando, another beamtime's sheet said in situ: the beamtime's own words come first); the one
+  potential scale the logbook names (`isaac.fill.scale_from_beamtime.v1`); drive `electrochemical` and catalysis
+  `heterogeneous` for a held electrochemical reaction (`isaac.fill.reaction_kind_from_electrochemistry.v1`); a
+  condition disagreement with a clear weight of evidence, a duplicated file number with different names, and a
+  logbook remark that something went wrong each stop holding their group (`isaac.fill.condition_by_evidence_weight.v1`,
+  `isaac.group.duplicate_number_distinct_names.v1`, `isaac.group.logbook_remark_kept.v1`); a curve whose only warnings
+  are QC warnings goes in (`isaac.processing.warned_curve.v1`).
+- **The bounds.** Every one is yellow, carries its reason and evidence, is listed in the review and the final check,
+  and any scientist answer beats it. Never a value with no evidence at all; an even split (both words, two scales,
+  one witness against one), a disagreement about the sample's identity, a remark that says to discard, and a curve
+  with a QC fail or a caveat that needs its own approval are still asked. The final check is where the scientist
+  acknowledges the yellow values; the records stay editable.
+- **Measured** on a synthetic beamtime shaped like the real one (22 runs, a deduced counter, one number used twice, an
+  RHE section and vs-reference sections, a potentiostat remark, a sample marked bad, a filter disagreement): from 15
+  blocking questions, 25 that need care and 3 held groups (before) to 12, 24 and 1 (the environment convention, the
+  reaction's drive and catalysis, the logbook remark and the two groups of the shared file number no longer asked);
+  and, once the import keeps the logbook's reference lines, 11, 24 and 1 (the scale is filled with no reading); with
+  measured count rates 11, 24 and 0 (the filter group is taken). On the real beamtime (the coordinator's run of the
+  branch, fresh-session readings, no answers): 79 of 93 groups taken, 3 blocking left (the environment, drive and
+  catalysis of runs with no logbook section, and the catalysis of two sibling samples), which the series rule below
+  addresses.
+- **Follow-up (the coordinator, same day):** the import keeps the logbook's potential-reference lines; a held run with
+  no logbook section of its own in a beamtime whose held runs form one electrochemical series takes the operando and
+  reaction-kind fills; a section stating its cell or electrolyte but no reaction takes the beamtime's one stated
+  reaction; an off-list reading that says the same ("electrocatalysis") no longer stops the catalysis; a resolved
+  question is said as "I worked this out: …; tell me if it's wrong". What is left is what nothing in those files indicates: the material names (only
+  sample labels), the sample form, the technique, the people (no folder PI or facility fingerprint in the synthetic
+  files), and the instrument clock's zone.
+- **Independent review (same day), all fixed:** a remark that says to discard holds its group and is asked; a remarked
+  record's curve is approved on its own, never by the one yes, and the record's notes carry only the quoted remark;
+  reaction-kind fills cite what states the reaction; reasons never claim a reaction ran at the held potential; the
+  operando default is scoped to the beamline where the scientists gave it (SSRL BL15-2), asked elsewhere; every
+  reference-electrode name counts toward an even split; a weight only confirms the reading the grouping used, with the
+  file name and its `#F` line as one source and whole numbers; five processing flags keep a curve asked.
+- **Not changed:** the truth plane (`schema/`, `src/isaac_records`) is unedited; question ids are unchanged.
+
 ### DEC-36 — Settings is grouped, not collapsed: "Advanced" is a label on a flat tablist
 *(2026-09-15, in response to the owner's "Settings simplified with developer material under
 Advanced")*

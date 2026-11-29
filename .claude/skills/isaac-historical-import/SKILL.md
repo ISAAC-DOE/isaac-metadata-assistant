@@ -31,9 +31,9 @@ ISAAC's own code reads the files on this computer. You read only what code canno
    (and `upload --guesses-ok`) only with an answer the scientist gave in THIS conversation, never one inferred from a file,
    a hint or an earlier session. No answer: record nothing. `defer` only when they say they don't know. A beamtime fact never goes onto a run.
 3. **A printed command with `<placeholders>` is a template.** Fill it from their answer; never run it as it is.
-4. **Ask only what is missing, conflicting, or a judgment call:** the potential scale when nothing states it, the
-   environment convention, the dose question, an absorber with two possible edges, anything deferred. What a rule
-   filled, guessed or carried over is not asked: it goes to the review. Never default a temperature, a reaction, an electrolyte or a name.
+4. **Resolve by common sense, yellow; ask only what nothing indicates or what is evenly split** (DEC-106): the scale when the logbook names none or two,
+   the convention when the notes say both words, the dose question, an absorber with two edges, anything deferred. What a rule
+   filled, guessed, carried over or took is not asked: it goes to the review. Never default a temperature, a reaction, an electrolyte or a name.
 5. **A reading is evidence; mark its strength honestly.** A stated reading whose quote checks fills its field green; an
    inferred one fills it as a yellow guess ("my reading of the files suggests", never "the files say"), shown apart in
    the review and before upload. Calling an inference `stated` makes a guess look certain. No reading settles a conflict.
@@ -122,7 +122,7 @@ Read `reference/reading-unread-files.md`. `<isaac> bundle list <bundle> unread -
 - **What a logbook usually answers.** Look for each, and report what you found field by field:
   - the samples, and each sample's material and form · the electrolyte and its pH · cycling;
   - the potentials and their scale (RHE, Ag/AgCl, …) · notes on which scans to use;
-  - the environment: only what the logbook STATES. Never infer operando or in situ yourself: the convention question settles it;
+  - the environment: only what the logbook STATES. Never infer operando or in situ yourself: the code fills held runs (yellow);
   - who produced the data (the PI's full name, the group).
 - Write every finding to ONE findings file, naming only fields `<isaac> bundle fields <bundle>` lists. Strength `stated` only when the quote
   states the value word for word; otherwise `inferred` (it fills as a yellow guess: this mark keeps green meaning certain); a parser value its own line does not state: `contradicts_locator`.
@@ -160,9 +160,9 @@ Keep `reference/grouping-and-processing.md` open ("Processing"). Athena is never
    then `process --source <folder> --group <id>` and show the new result. The review (Step 10) lists these decisions again.
 4. **The dose question, before any approval.** When results carry `dose_reading_question`: show two or three of them with their plots and ask ONCE for the beamtime: beam damage, the first scan still settling, or neither.
    Record `decide --target experiment --decision set_dose_reading --value <their pick> --by "<name>"`, then re-process.
-5. **A curve with no warning goes into its record by rule** (`taken_by_rule`, yellow: processed by the skill's documented
+5. **A curve with no warning, or only a QC `warn` / plain flag, goes in by rule** (`taken_by_rule`, yellow, its `warnings` shown: the skill's documented
    protocol, not yet approved; no QC status until the review's yes). Page `<isaac> bundle list <bundle> processing-results --state needs_review --limit 200 --reasons` (every drop's reasons, no `show` each); needs a look:
-   `warn`, `fail`, a flag a bulk approval refuses, or a legacy result (`engine_fallback`: `reference/legacy-processing.md`;
+   `fail`, a flag a bulk approval refuses, or a legacy result (`engine_fallback`: `reference/legacy-processing.md`;
    with `glitch_check_few_scans`, say its sentence).
    - Not for approval: `not_applicable` (not a fail: "no ISAAC processing protocol covers this data yet"), no curve, or a `fail` for `no_edge`, `edge_step_implausible` or `post_edge_not_at_1`. Offer reject or `needs_changes`.
 6. **The curves taken, in one message:** how many, a short table (sample and condition, scans kept and dropped with why, edge
@@ -187,8 +187,7 @@ the answer) and an `answer_command` template; the page has `minimum_for_one_grou
    - The potential scale blocks every record that holds a potential when no file states it: a wrong scale is a scientific error.
    - A beamtime question: "this applies to N groups; one answer for all, or do some differ?" (`--only group:<id>` for one that differs).
    - Offer a suggestion only with its evidence. Record it only on their yes.
-2. **Then the environment convention, as ONE beamtime question** (kind `environment_convention`, kept out of the
-   numbered list): "these N measurements were held at a potential in electrolyte: operando or in situ?" Show two or
+2. **Then the environment convention, as ONE beamtime question, when asked** (kind `environment_convention`; `informational` = the code filled operando, say that in one line): "these N measurements were held at a potential in electrolyte: operando or in situ?" Show two or
    three set-points as the files write them and the checked quote that shows they were electrochemical. Record their
    word (operando, in_situ, or per_run when it differs): `--question <Q> --decision set_environment_convention --value <it>`.
 3. **Values still proposed, not filled** (an absorber, condition labels, start times), in ONE message: ask "yes to all", or what to change. Read `reference/condition-labels.md` first; start times: `reference/start-times-and-clock.md`.
@@ -234,7 +233,7 @@ Read `reference/records-and-validation.md` ("The end review"). After `build-reco
    it reached; the groupings and curves taken by rule (`groupings`, `curves`); the scans kept and dropped, with why. Show
    ALL of it in ONE message, by field, no ids, the page beside it. **Guesses first**, each with its quote.
 2. Ask: "Does all of this look right, or what should change? Your yes also approves these curves (QC status valid) and
-   these groupings." On their yes: run its `next` command (`--accept --by "<name>" --listing <digest>`, a preview), then the same with `--apply`; it is refused if the values changed since you
+   these groupings." Say `warned_curves.ask` and each `common_sense` note and logbook remark as it is. On their yes: run its `next` command (`--accept --by "<name>" --listing <digest>`, a preview), then the same with `--apply`; it is refused if the values changed since you
    showed them. Yes to some fields only: `bundle review --field <each>` (repeatable) and accept that listing. A value to change: `decide` it. A scan to
    keep or drop instead: Step 6.3 (`set_scan_decision`, re-process, approve the new curve on their yes).
 3. Then `build-records` (and `bundle review` again, `--html` too), `validate` and `export`, so the records carry it.
@@ -242,7 +241,7 @@ Read `reference/records-and-validation.md` ("The end review"). After `build-reco
    and any grouping still taken by rule (exit 1, nothing sent). Ask its `question`, in one line ("These N values are my guesses from your files or worked out by
    a rule (G guesses, D worked out by a rule). Send them as they are, or check them first?"). Send: the same with
    `--guesses-ok <digest> --by "<name>"`; check: item 1. "Older than your answers": build-records and export again first.
-   Say it only records their yes: **this build sends nothing**; they upload the records folder through the ISAAC portal, which never runs this check.
+   Say it only records their yes (where they acknowledge the yellow values; records stay editable): **this build sends nothing**; they upload the records folder through the ISAAC portal, which never runs this check.
 
 ## Step 11 · Final summary
 

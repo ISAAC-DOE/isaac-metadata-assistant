@@ -120,6 +120,8 @@ def _label_detail(card: Mapping, q: Mapping) -> str:
 def _kind_card(view: S._View, q: Mapping) -> dict | None:
     """The plain fields of one question, or ``None`` when no wording covers it."""
     kind, path = q.get("kind"), q.get("target_field_path")
+    if q.get("informational") and isinstance(q.get("resolved_by"), Mapping):
+        return _resolved(q)
     if kind in S.VALUE_KINDS and isinstance(path, str) and "[]" not in path:
         return _from_card(_card(S._value_card, view, q), q)
     if kind == "condition_label" and q.get("label") in S.LABEL_ASKS and q.get("proposals"):
@@ -179,6 +181,35 @@ def _kind_card(view: S._View, q: Mapping) -> dict | None:
                 "suggested": None, "about": card["applies_to"]["summary"] if card else f"{len(q.get('group_ids') or ())} measurements",
                 "plain_detail": card["detail"] if card else ""}
     return None
+
+
+def _resolved(q: Mapping) -> dict | None:
+    """1.27.0 (DEC-106): a question a common-sense rule resolved, said as what was worked out ("I worked this out: …;
+    tell me if it's wrong"), with the value as the suggestion and the same choices to change it."""
+    r = q["resolved_by"]
+    because = re.sub(r"\s*\([^)]*\)", "", str(r.get("because") or "")).strip()
+    if q.get("kind") == "environment_convention":
+        n = int(r.get("measurements") or (q.get("applies_to") or {}).get("runs") or 0)
+        word = {"operando": "operando", "in_situ": "in situ"}.get(str(r.get("value")), str(r.get("value")))
+        them = f"the {n} measurements" if n != 1 else "the measurement"
+
+        def said(named: str | None) -> str:
+            return (f"{them}{f' ({named})' if named else ''} held at a potential in electrolyte "
+                    f"{'were' if n != 1 else 'was'} {word}" + (f", because {because}" if because else ""))
+        what, checked = said(q.get("measurements")), said(None)  # the file names are the files' own words
+        labels = {"operando": "operando", "in_situ": "in situ", "per_run": "it differs from one measurement to another"}
+        options = [{"value": v, "label": labels.get(v, v)} for v in q.get("allowed_values") or labels]
+        suggested = {"value": r.get("value"), "label": word, "basis": "worked out by common sense", "reason": because}
+    elif q.get("kind") == "logbook_quality_remark":
+        what = checked = "the records this logbook remark is about are kept, since it does not say to discard them"
+        options = [{"value": "confirm", "label": "keep them"}, {"value": "reject", "label": "leave them out"}]
+        suggested = {"value": "confirm", "label": "keep them", "basis": "worked out by common sense",
+                     "reason": "the remark does not say to discard them"}
+    else:
+        return None
+    return {"ask": P.resolved_ask(what), "_checked_ask": P.resolved_ask(checked),
+            "answer": {"kind": "choice", "options": options}, "suggested": suggested,
+            "about": "", "plain_detail": P.RESOLVED_DETAIL}
 
 
 def _dose_card_of(view: S._View, q: Mapping) -> dict | None:
