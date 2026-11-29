@@ -3682,8 +3682,10 @@ added" says); what changes is the per-computer memory file `~/.isaac/answer-memo
 - `load` refuses a memory file of another major format version (`MemoryRefused`, nothing changed) instead of reading
   and rewriting it.
 
-**Named residue, not built:** tombstones are entry ids, not kept per bundle id (M2; a re-import of a forgotten
-beamtime under a new bundle id is held back by its hashed folder name); the Local Imports website shows neither the
+**Named residue, not built:** a `forget --entry` tombstone is an entry id, and an entry id includes the bundle id, so
+it does not survive a re-import of that beamtime under a new bundle id: the forgotten answer can be backfilled from
+the new bundle (M2). `forget --beamtime` and `--all` do survive it, because they also keep the folder name's sha256.
+The Local Imports website shows neither the
 memory's on/off state nor its notice (M4); a stale remembered value is withdrawn only at the next write to ITS bundle.
 
 Pinned by `apps/api/tests/test_local_import_answer_memory_default_on.py`; the 1.0.0-era tests in
