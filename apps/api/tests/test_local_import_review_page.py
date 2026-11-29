@@ -1120,7 +1120,7 @@ def test_5g_review_the_sample_reads_as_the_files_write_it_name_first():
              "c3": {"evidence": [{"literal_value": "07", "locator": "filename token 4"}]},
              "c4": {"evidence": [{"literal_value": "800mV", "locator": "filename token 6"}]},
              "c5": {"evidence": [{"literal_value": "10", "locator": "line 4 header #P0 key `filter` (field 3)"}]}}
-    g = {"basis": {"sample": {"sample_name": {"value": "irtio2", "kind": "literal", "candidate_ids": ["c1"]},
+    g = {"basis": {"sample": {"sample_name": {"value": "zzox2", "kind": "literal", "candidate_ids": ["c1"]},
                               "loading_or_thickness": {"value": "0p7nm", "kind": "literal", "candidate_ids": ["c2"]},
                               "sample_or_electrode_number": {"value": "07", "kind": "literal", "candidate_ids": ["c3"]}},
                    "conditions": {"potential_magnitude": {"value": 0.8, "kind": "value", "candidate_ids": ["c4"]},
