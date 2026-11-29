@@ -8,6 +8,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import math
 import re
 import shutil
 from pathlib import Path
@@ -261,9 +262,12 @@ def test_a_clean_curve_goes_into_its_draft_yellow_and_its_qc_status_waits_for_a_
 
     report = validate_draft(draft)
     assert not [e for e in report.errors if "processing" in e[0] or e[0].startswith("series")]
-    # the page asks it plainly, once
+    # the page says it plainly, once (slice 5g, item 1): the end review's one yes approves it, never a red ask first
     text = RP.visible_text(_page(bdir))
-    assert "Is the processed curve good to use?" in text
+    head = text[text.index("What needs you first"):text.index("The records")]
+    # (since 5h other records with no curve yet say so there, in one line: that is not this curve's ask)
+    assert "Is the processed curve" not in head and "qc status" not in head
+    assert RP.END_YES_CURVE_ASK in text and "approves this processed curve (QC status valid)" in text
 
 
 def test_with_no_processing_time_on_record_the_e0_is_left_out_rather_than_given_a_made_up_time(clean):
@@ -546,11 +550,15 @@ def test_the_page_is_one_self_contained_file_with_every_colour_labelled_and_no_i
                          page), label
     text = RP.visible_text(page)
     assert not _IDS.findall(text), _IDS.findall(text)
-    # the processed curve's plot is embedded, with the scans kept and left out and why
-    assert 'src="data:image/png;base64,' in page and "the scan stopped early" in text
+    # the processed curve is DRAWN small (an inline SVG from its normalised file; slice 5g, item 9), the full plot is
+    # named by its file in the bundle's processing folder, with the scans kept and left out and why
+    assert '<svg class="curve-svg"' in page and 'src="data:image/png;base64,' not in page
+    assert "review_plot.png" in text and "processing folder" in text and "the scan stopped early" in text
     assert "How to change something" in text and "Tell Claude in the chat" in text
+    assert "How to read this page" in text and "What happens next" in text and "through the ISAAC portal" in text
     # review M2: the example names a sample on this page, never a fixed one
-    assert "ZZ1 is powder" not in text and re.search(r"the form of sample \S+ is powder", text)
+    m = re.search(r"the form of sample (\S+) is powder", text)
+    assert m and m.group(1) in text[text.index("The records"):text.index("Approved by your one")]  # one on this page
 
 
 def test_the_page_puts_what_needs_the_scientist_first(clean):
@@ -560,7 +568,7 @@ def test_the_page_puts_what_needs_the_scientist_first(clean):
     first, records = text.index("What needs you first"), text.index("The records")
     assert first < records
     head = text[first:records]
-    assert "Needs you" in head and "Is it one record?" in head  # a grouping with a problem is asked there
+    assert "Needs you" in head and "one record?" in head  # a grouping with a problem is asked there
     # inside a record, what it needs comes before what it has
     rec = text[records:]
     assert rec.index("Needs you") < rec.index("From your files")
@@ -723,9 +731,15 @@ def test_the_page_says_so_when_the_questions_could_not_be_read(clean, monkeypatc
 def test_the_page_names_the_local_completeness_check_when_it_holds_records():
     page = RP.render_page({"beamtime": "ZZ beamtime", "built": True, "stale": False, "older_format": False,
                            "totals": {}, "needs_first": [], "questions_left": [], "groups_asked": [],
-                           "curves_waiting": [], "guesses": [], "records": [], "completeness_held": 2})
+                           "curves_waiting": [], "guesses": [], "records": [], "completeness_held": 2,
+                           "completeness": {"held": 2, "conditions": {"the potential": 2}, "questions": 1}})
     text = RP.visible_text(page)
-    assert "2 records may still be held back" in text and "Every record has what it needs" not in text
+    # slice 5g (item 4): plainly, with what to do
+    assert "2 records would still be held back" in text and "Every record has what it needs" not in text
+    assert "The potential (in 2): give the potential for each record, or say to leave it out on purpose" in " ".join(
+        text.split())
+    assert "Claude asks 1 question for these next" in text
+    assert "leave it out on purpose" in text and "local completeness check" not in text
 
 
 # --- asked once when some groups have no suggestion (review M3) -------------------------------------------------------
@@ -758,3 +772,477 @@ def test_one_group_with_no_suggestion_stays_apart_from_the_groups_that_share_one
     assert fam["asked_once_for_beamtime"]["suggested"] == "OER"
     assert [e["question_id"] for e in fam["asked_once_for_beamtime"]["exceptions"]] == ["Q-m3"]
     assert questions[2].get("asked_for_sample_by") is None  # asked on its own
+
+
+# --- slice 5g: the review page, polished (what the real 94-run page showed) ----------------------------------------------
+
+
+def _rec(data: dict, gid: str) -> dict:
+    """The page's record of group ``gid`` (since slice 5h the corpus builds several records: groups whose condition
+    disagreement the evidence weighs are taken by rule too)."""
+    [rec] = [r for r in data["records"] if r["group_id"] == gid]
+    return rec
+
+
+def _between(text: str, start: str, end: str) -> str:
+    return text[text.index(start):text.index(end)]
+
+
+def test_5g_1_a_clean_curve_is_approved_by_the_one_yes_said_once_at_the_end_not_as_a_red_ask(clean):
+    bdir, gid = clean
+    _add_curve(bdir, gid)
+    R.build_records(bdir)
+    data = RP.page_data(bdir)
+    assert not [r for r in data["needs_first"] if not r.get("unprocessed") and ("curve" in r["ask"]
+                                                                                 or r["field"] == "qc status")]
+    rec = _rec(data, gid)
+    assert data["end_yes"]["curves"] == [rec["title"]["label"]] and data["end_yes"]["warned"] == []
+    assert rec["title"]["label"] in data["end_yes"]["groupings"]
+    [qc] = [n for n in rec["needs"] if n["path"] == "measurement.qc.status"]
+    assert qc["end_yes"] and qc["ask"] == RP.END_YES_CURVE_ASK and qc["colour"] == B.COLOUR_RED  # the colour stands
+    text = RP.visible_text(RP.render_page(data))
+    box = text[text.index("Approved by your one “looks right”"):text.index("What happens next")]
+    assert text.index("The records") < text.index("Approved by your one “looks right”")
+    assert "Your one “looks right” at the end approves this processed curve (QC status valid) and confirms the " in box
+
+
+def test_5g_1_many_clean_curves_are_one_line_and_warned_curves_one_ask_with_the_list_folded():
+    data = {"end_yes": {"curves": [f"SYN_{i:02d}" for i in range(76)], "groupings": [f"SYN_{i:02d}" for i in range(76)]}}
+    assert "approves these 76 processed curves (QC status valid) and confirms the 76 groupings I chose" in \
+        RP.visible_text(RP._end_yes_box(data))
+    page = RP.render_page({**_empty(), "curves_waiting": [{"label": f"SYN_{i}", "why": ["a single scan"]} for i in range(4)]})
+    text = RP.visible_text(page)
+    head = _between(text, "What needs you first", "What happens next")
+    assert head.count("Needs you") == 1 and "4 processed curves have a warning; look at each." in head
+    assert '<details class="names"><summary>show the 4 curves</summary>' in page
+
+
+def test_5g_1_a_curve_taken_with_a_warning_is_in_the_end_box_with_its_warning_not_an_ask(clean):
+    """Since slice 5h (DEC-106) a curve whose only warning is a QC warn is TAKEN, yellow: the end box says it was taken
+    with a warning (in plain words) and that the yes keeps it unless left out; it is not an ask."""
+    bdir, gid = clean
+    _add_curve(bdir, gid, verdict="warn")
+    R.build_records(bdir)
+    data = RP.page_data(bdir)
+    rec = _rec(data, gid)
+    assert data["curves_waiting"] == [] and data["end_yes"]["curves"] == [rec["title"]["label"]]
+    [w] = data["end_yes"]["warned"]
+    assert w["label"] == rec["title"]["label"] and "its quality checks gave a warning" in w["why"]
+    assert "it rests on a single scan" in w["why"] and rec["curve"]["warnings"] == w["why"]
+    text = " ".join(RP.visible_text(RP.render_page(data)).split())
+    box = text[text.index("Approved by your one “looks right”"):text.index("What happens next")]
+    assert "One of these curves was taken with a warning, shown beside it: say which to leave out first" in box
+    assert "Warning: its quality checks gave a warning." in text
+    head = text[text.index("What needs you first"):text.index("The records")]
+    assert "has a warning; look at each" not in head and "single_scan" not in text
+
+
+def test_5g_1_a_curve_with_a_hard_warning_is_still_said_once_not_as_series_or_outputs_asks(clean):
+    bdir, gid = clean
+    _add_curve(bdir, gid, verdict="pass", flags=("no_energy_reference",))  # a caveat that needs its own approval
+    R.build_records(bdir)
+    data = RP.page_data(bdir)
+    assert data["curves_waiting"] and data["end_yes"]["curves"] == []
+    assert not [r for r in data["needs_first"] if not r.get("unprocessed") and "curve" in r["ask"]]
+    rec = _rec(data, gid)
+    assert all(n.get("curve_warned") for n in rec["needs"] if n["path"] in R.STRUCTURED_REQUIRED)
+    assert rec["waiting_picture"].get("svg")  # the warned curve is drawn too: it is the one to look at
+    text = RP.visible_text(RP.render_page(data))
+    assert "1 processed curve has a warning; look at each." in text
+    assert "no energy reference: no scan of the beamtime was aligned" in text
+
+
+def test_5g_1_a_taken_curve_with_a_logbook_remark_is_asked_one_by_one_never_by_the_one_yes(clean, monkeypatch):
+    """1.27.0 (DEC-106, review.py ``curves_one_by_one``): a curve whose record carries a logbook remark that something
+    went wrong is approved on its own: one ask, the remark quoted; not in the end box."""
+    bdir, gid = clean
+    _add_curve(bdir, gid)
+    R.build_records(bdir)
+    fresh = R.fresh_compositions
+
+    def with_remark(bundle_dir, bundle, **kw):
+        out = fresh(bundle_dir, bundle, **kw)
+        for g, _draft, comp in out:
+            if g == gid:
+                comp["logbook_remarks"] = [{"text": "potentiostat jumped <b>"}]
+        return out
+
+    monkeypatch.setattr(R, "fresh_compositions", with_remark)
+    data = RP.page_data(bdir)
+    rec = _rec(data, gid)
+    [qc] = [n for n in rec["needs"] if n["path"] == "measurement.qc.status"]
+    assert qc.get("one_by_one") and not qc.get("end_yes") and qc["ask"] == RP.ONE_BY_ONE_ASK
+    assert data["end_yes"]["curves"] == [] and data["curves_one_by_one"] == [
+        {"label": rec["title"]["label"], "remarks": ["potentiostat jumped <b>"]}]
+    page = RP.render_page(data)
+    text = " ".join(RP.visible_text(page).split())
+    head = text[text.index("What needs you first"):text.index("The records")]
+    assert ("1 processed curve has a logbook remark that something went wrong: approve each on its own, with its QC "
+            "status in your words, or reject it.") in head and "“potentiostat jumped <b>”" in head
+    assert "potentiostat jumped &lt;b&gt;" in page and "approves this processed curve" not in text
+
+
+def _empty(**kw) -> dict:
+    return {"beamtime": "ZZ beamtime", "built": True, "stale": False, "older_format": False, "records": [],
+            "totals": {}, "needs_first": [], "questions_left": [], "groups_asked": [], "curves_waiting": [],
+            "guesses": [], **kw}
+
+
+def test_5g_2_a_group_that_can_never_be_a_record_is_not_an_ask_but_a_collapsed_note(clean):
+    bdir, gid = clean
+    b = M.load(bdir)
+    ref = next(g for g in b["record_groups"] if g["group_id"] != gid and g["status"] == "proposed")
+    ref["role"] = "reference"
+    runs = {r["run_key"]: r for r in b["runs"]}
+    for k in ref["member_run_keys"]:
+        runs[k]["run_candidate"] = False
+    M.save_bundle(bdir, b)
+    R.build_records(bdir)
+    data = RP.page_data(bdir)
+    label = R.group_labels(M.load(bdir))[ref["group_id"]]
+    assert label not in [g["label"] for g in data["groups_asked"]]
+    assert {"label": label, "why": "a reference standard"} in data["not_records"]
+    page = RP.render_page(data)
+    text = RP.visible_text(page)
+    assert f"Is {label} one record?" not in text and "Not records (standards and alignment)" in text
+    assert '<details class="names not-records"><summary>' in page  # collapsed: closed by default
+
+
+def _env_bundle() -> dict:
+    runs = [{"run_id": f"run-{i}", "stem": f"SYN_{i:02d}"} for i in range(1, 6)]
+    return {"runs": runs, "candidates": [],
+            "missing_values": [{"value_id": f"m{i}", "run_id": f"run-{i}"} for i in range(1, 6)]}
+
+
+def _env_q(qid: str, ids, **kw) -> dict:
+    return {"question_id": qid, "kind": "missing_value", "target_field_path": B.ENVIRONMENT_PATH, "blocking": True,
+            "targets": [{"kind": "missing_value", "id": i} for i in ids], "applies_to": {"runs": len(ids)}, **kw}
+
+
+def test_5g_3_while_the_environment_convention_is_open_its_measurements_are_asked_once():
+    from isaac_api.local_import import plain_questions as PQ
+
+    conv = {"question_id": "Q-conv", "kind": "environment_convention", "blocking": True,
+            "covers_value_ids": ["m1", "m2", "m3"], "applies_to": {"runs": 3},
+            "targets": [{"kind": "experiment", "id": "experiment"}]}
+    every = _env_q("Q-a", ["m1", "m2"])          # every measurement it asks, the convention asks: not shown
+    some = _env_q("Q-b", ["m3", "m4", "m5"])     # m4 and m5 the convention does not reach: shown for those only
+    ask_conv = PQ.environment_convention_ask(3, "SYN_01, SYN_02, SYN_03")
+    asks = RP.open_asks(_env_bundle(), [conv, every, some], [ask_conv, "Was this done operando, in situ, ex situ or "
+                                                             "in silico?", "Was this done operando, in situ, ex situ "
+                                                             "or in silico?"])
+    assert len(asks) == 2
+    [c, own] = asks
+    assert c["about"] == 3 and c["measurements"] == ["SYN_01", "SYN_02", "SYN_03"] and "SYN_01" not in c["ask"]
+    assert own["about"] == 2 and own["measurements"] == ["SYN_04", "SYN_05"] and own["questions"] == 1
+    # a question built from several measurements' questions, its count summed before the convention took its share,
+    # is counted from what it still asks
+    summed = _env_q("Q-c", ["m4", "m5"], applies_to={"runs": 5})
+    [_, own] = RP.open_asks(_env_bundle(), [conv, summed], [ask_conv, "Was this done operando, in situ, ex situ or in "
+                                                             "silico?"])
+    assert own["about"] == 2
+    # with the convention answered (not among the blocking questions), the measurement's own question is shown whole
+    [alone] = RP.open_asks(_env_bundle(), [every], ["Was this done operando, in situ, ex situ or in silico?"])
+    assert alone["about"] == 2
+
+
+def test_5g_4_the_completeness_hold_is_said_only_for_what_the_open_asks_do_not_settle():
+    gates = {"g1": {"ready": False, "conditions": [{"condition": "filter", "state": "open"}]},
+             "g2": {"ready": False, "conditions": [{"condition": "potential_magnitude", "state": "open"},
+                                                   {"condition": "filter", "state": "in_record"}]},
+             "g3": {"ready": True, "conditions": []}}
+    blocking = {"question_id": "Q-1", "blocking": True,
+                "completeness": {"group_ids": ["g1"], "conditions": ["filter"]}}
+    later = {"question_id": "Q-2", "blocking": False,
+             "completeness": {"group_ids": ["g2"], "conditions": ["potential_magnitude"]}}
+    out = RP.held_after_asks(gates, [blocking, later])
+    assert out == {"held": 1, "held_records": 1, "held_groupings": 0, "conditions": {"the potential": 1},
+                   "questions": 1}
+    # everything settled by the open asks: nothing is said
+    assert RP.held_after_asks({"g1": gates["g1"]}, [blocking])["held"] == 0
+    text = RP.visible_text(RP.render_page(_empty(completeness_held=0, completeness={"held": 0})))
+    assert "held back" not in text
+
+
+def test_5g_5_an_ask_is_one_line_with_its_count_and_long_name_lists_fold():
+    from isaac_api.local_import import plain_questions as PQ
+
+    names = ", ".join(f"SYN_{i:02d}" for i in range(8)) + " and 76 more"
+    line, listed = RP.short_ask(PQ.environment_convention_ask(84, names))
+    assert line == "Were these 84 measurements, held at a potential in electrolyte, operando or in situ?"
+    assert listed == names
+    assert RP.short_ask("What form was sample ZZ1 (no. 01) in?") == ("What form was sample ZZ1 (no. 01) in?", None)
+    page = RP.render_page(_empty(questions_left=[{"ask": line, "about": 84, "questions": 1,
+                                                  "measurements": [f"SYN_{i:02d}" for i in range(84)]}]))
+    text = RP.visible_text(page)
+    # review (minor): the ask already says how many, so the count is not repeated
+    assert f"{line} show the 84 measurements" in " ".join(text.split()) and "(84 measurements)" not in text
+    assert '<details class="names"><summary>show the 84 measurements</summary>' in page
+
+
+def test_5g_6_the_measured_data_checks_say_what_they_share_once_and_each_item_in_a_line():
+    import test_local_import_data_checks as DCT
+    from isaac_api.local_import import data_checks as DC
+
+    b = DCT._ladder_bundle()
+    b["conflicts"].append({**DCT._filter_conflict("run-003", 35, 20), "conflict_id": "conf-010"})
+    for r in b["processing_results"]:
+        for s in r["acquisition"]["scans"]:
+            s["i0_gain"] = 2e-9 if r["group_id"] == "g1" else 1e-9
+    series = DCT._gain_series()
+    b["runs"] += series["runs"]
+    b["record_groups"] += series["record_groups"]
+    b["processing_results"] += series["processing_results"]
+    # the sample as the files write it: the reading's literal, and the electrode number said as such
+    b["candidates"] = [{"candidate_id": "c-7", "evidence": [{"literal_value": "ZZ7"}]},
+                       {"candidate_id": "c-7n", "evidence": [{"literal_value": "03"}]}]
+    for g in b["record_groups"]:
+        if g["basis"]["sample"]["sample_name"]["value"] == "zz7":
+            g["basis"]["sample"]["sample_name"]["candidate_ids"] = ["c-7"]
+            g["basis"]["sample"]["sample_or_electrode_number"] = {"value": "03", "kind": "literal",
+                                                                  "candidate_ids": ["c-7n"]}
+    checks = DC.beamtime_checks(b)
+    filters = [i for i in checks["items"] if i["check"] == "filter_count_rate"]
+    assert len(filters) == 2 and checks["shared"]["ladder"] and checks["shared"]["gain_assumption"]
+    for i in checks["items"]:
+        assert "This beamtime's other scans" not in i["brief"] and "A/V sensitivity" not in i["brief"]
+        assert len(i["brief"]) < len(i["said"]) or i["brief"] == i["said"]
+    # every reader but the page keeps the full sentence
+    assert all("This beamtime's other scans" in i["said"] for i in filters)
+    page = RP.render_page(_empty(data_checks=checks))
+    text = RP.visible_text(page)
+    section = text[text.index("What the measured data shows"):]
+    assert page.count('class="fields ladder"') == 1 and section.count("A/V sensitivity") == 1
+    assert "ZZ7, electrode 03:" in section and "Sample zz7" not in section
+
+
+def test_5g_7_a_record_is_collapsed_with_a_summary_and_its_fields_under_plain_headings(clean):
+    bdir, gid = clean
+    _add_curve(bdir, gid)
+    R.build_records(bdir)
+    page = RP.render_page(RP.page_data(bdir))
+    assert '<details class="record">' in page and '<details class="record" open' not in page
+    rec = page[page.index('<details class="record">'):]
+    summary = rec[:rec.index("</summary>")]
+    assert "measurement" in summary and "need you" in summary and "certain" in summary
+    heads = re.findall(r'<h3 class="sec">([^<]+)</h3>', rec)
+    assert set(heads) <= {"Sample", "Conditions", "Measurement", "Attribution", "Processing", "Other"}
+    assert {"Sample", "Attribution", "Processing"} <= set(heads)
+    # the headings with something red come first, and inside each what needs you comes first
+    first = rec[rec.index('<h3 class="sec">'):]
+    first = first[:first.index("</table>")]
+    assert 'class="c-red"' in first
+    body = RP.visible_text(rec)
+    assert body.index("Needs you") < body.index("Worked out")
+    # the long derivation is behind "why"
+    assert '<details class="why"><summary>why</summary>' in rec
+
+
+def test_5g_9_curves_are_drawn_small_so_a_page_of_90_stays_well_under_5_mb(tmp_path):
+    pts = [(11000 + 0.25 * i, min(1.0, i / 800) + 0.01 * ((i * 7) % 5)) for i in range(2400)]  # a dense curve
+    svg = RP.curve_svg(pts, e0=11215.3)
+    assert svg.startswith('<svg class="curve-svg"') and "E0 11,215.3 eV" in svg and len(svg) < 8000
+    assert "http" not in svg  # no namespace URL: inline SVG in HTML needs none, and the page names no URL
+    rec = {"title": {"sample": "ZZ1", "conditions": ["0.4 V"], "label": "SYN_x"}, "measurements": 3, "rows": [],
+           "needs": [], "optional": [], "grouping": {"path": "grouping", "field": "which measurements make this record",
+                                                     "value": "3 measurement(s)", "colour": "yellow", "label": "worked",
+                                                     "section": "Measurement", "source": {"text": "the rule"}},
+           "curve": {"colour": "yellow", "label": "worked", "source": "rule", "svg": svg,
+                     "files": ["processing/x/plot.png"], "scans": {"kept": 3, "dropped": []}, "statement": "S."},
+           "curve_waits": [], "counts": {"green": 1}}
+    page = RP.render_page(_empty(records=[copy.deepcopy(rec) for _ in range(90)]))
+    assert len(page.encode("utf-8")) < 1_500_000, len(page)
+    # a curve with no normalised file: its plot is embedded only when small, and only within the page's budget
+    gdir = tmp_path / "processing" / "g"
+    gdir.mkdir(parents=True)
+    small, big = gdir / "small.png", gdir / "big.png"
+    _png(small)
+    big.write_bytes(small.read_bytes() + b"\0" * (RP.MAX_INLINE_PNG_BYTES + 1))
+
+    def res(p):
+        return {"outputs": {"files": [{"role": "plot", "relative_path": f"processing/g/{p.name}",
+                                       "sha256": hashlib.sha256(p.read_bytes()).hexdigest()}]}}
+
+    budget = RP._PlotBudget()
+    assert RP._picture(tmp_path, res(small), budget)["plot"].startswith("data:image/png;base64,")
+    assert "plot" not in RP._picture(tmp_path, res(big), budget)  # too big: named, not embedded
+    assert RP._picture(tmp_path, res(big), budget)["files"] == ["processing/g/big.png"]
+    empty = RP._PlotBudget(total=10)
+    assert "plot" not in RP._picture(tmp_path, res(small), empty)  # the budget is spent: named, not embedded
+
+
+def test_5g_8_the_page_opens_with_a_legend_and_ends_with_what_happens_next():
+    text = RP.visible_text(RP.render_page(_empty()))
+    assert text.index("How to read this page") < text.index("What needs you first") < text.index("What happens next")
+    legend = _between(text, "How to read this page", "What needs you first")
+    for label in ("From your files", "Your answer", "My guess", "Worked out", "Carried over", "Needs you",
+                  "Not stated — optional"):
+        assert label in legend
+    nxt = text[text.index("What happens next"):]
+    assert "in the chat" in nxt and "“looks right”" in nxt and "final check" in nxt and "ISAAC portal" in nxt
+
+
+# --- slice 5g, the independent review's findings ---------------------------------------------------------------------
+
+
+def test_5g_review_i1_when_only_end_yes_curves_are_red_the_page_never_says_nothing_is_needed(clean):
+    bdir, gid = clean
+    _add_curve(bdir, gid)
+    R.build_records(bdir)
+    data = RP.page_data(bdir)
+    # every other red item answered (synthetic: the asks emptied), the clean curve's QC status still red
+    data.update(needs_first=[], questions_left=[], groups_asked=[], curves_waiting=[], completeness_held=0)
+    text = RP.visible_text(RP.render_page(data))
+    head = _between(text, "What needs you first", "The records")
+    assert "Every record has what it needs" not in head
+    assert ("Nothing to answer now; your one “looks right” at the end approves the 1 processed curve (see the box at "
+            "the end).") in head
+
+
+def test_5g_review_i2_only_the_qc_status_waits_for_the_end_yes_anything_else_a_taken_curve_lacks_is_asked(clean):
+    bdir, gid = clean
+    _add_curve(bdir, gid)
+    (bdir / "processing" / "processing_results.json").unlink()  # no processing time: the measured values are left out
+    R.build_records(bdir)
+    data = RP.page_data(bdir)
+    rec = _rec(data, gid)
+    by_path = {n["path"]: n for n in rec["needs"]}
+    assert by_path["measurement.qc.status"].get("end_yes")
+    out = by_path["descriptors.outputs"]
+    assert not out.get("end_yes") and "could not go into the record" in out["ask"]
+    assert "processing results file" in out["ask"] and "process this record again" in out["ask"]
+    assert [r for r in data["needs_first"] if r["field"] == RV.field_words("descriptors.outputs")]
+
+
+def test_5g_review_i3_a_record_with_no_processing_result_gets_one_line_to_process_it(clean):
+    bdir, gid = clean
+    R.build_records(bdir)  # no curve was ever made for the group
+    data = RP.page_data(bdir)
+    rec = _rec(data, gid)
+    curve_rows = [n for n in rec["needs"] if n["section"] == "Processing"]
+    assert len(curve_rows) == 1 and curve_rows[0]["ask"] == RP.NO_CURVE_ASK
+    # the record's own command (with its group id) is in the data, for Claude; never on the page (no id is shown)
+    assert curve_rows[0]["command"].endswith(f"--group {gid}") and curve_rows[0]["command"].startswith("isaac process")
+    [line] = [r for r in data["needs_first"] if r.get("unprocessed")]
+    n = len(data["records"])  # since 5h every record the corpus builds is one with no curve here
+    assert line["records"] == n and n >= 1
+    page = RP.render_page(data)
+    text = " ".join(RP.visible_text(page).split())
+    assert (f"{n} record{'s' if n != 1 else ''} {'have' if n != 1 else 'has'} no processed curve yet: ask Claude to "
+            f"process {'them' if n != 1 else 'it'}") in text
+    assert "Is the processed curve right?" not in text and "Is the processed curve good to use?" not in text
+    assert gid not in text and not _IDS.findall(text)
+
+
+def test_5g_review_i4_records_and_asked_groupings_are_counted_apart_and_each_condition_says_what_to_answer():
+    gates = {g: {"ready": False, "conditions": [{"condition": "sample_or_electrode_number", "state": "open"},
+                                                {"condition": "filter", "state": "open"}]} for g in ("r1", "r2", "a1")}
+    out = RP.held_after_asks(gates, [], record_ids=["r1", "r2"])
+    assert out["held"] == 3 and out["held_records"] == 2 and out["held_groupings"] == 1
+    assert out["conditions"] == {"the filter": 3, "which electrode or specimen it is": 3}
+    text = " ".join(RP.visible_text(RP.render_page(_empty(
+        records=[], needs_first=[{"field": "organization", "ask": "Which organization?", "records": 2}],
+        completeness_held=3, completeness=out))).split())
+    assert "After you answer these, 2 records on this page and 1 grouping still asked above would still be held back" \
+        in text
+    assert ("Which electrode or specimen it is (in 3): give which electrode or specimen it is for each record, or say "
+            "to leave it out on purpose.") in text and "The filter (in 3)" in text
+
+
+def test_5g_review_i5_a_warned_curve_is_worded_plainly_with_no_id_or_code(clean):
+    bdir, gid = clean
+    res = _add_curve(bdir, gid, verdict="warn", flags=("spots_disagree", "most_scans_dropped"))
+    b = M.load(bdir)
+    r = _result(b, "p-zz")
+    r["qc"]["reasons"] = ["single_scan", "logbook_inferred_note_applied", "some_new_code"]
+    M.save_bundle(bdir, b)
+    R.build_records(bdir)
+    data = RP.page_data(bdir)
+    [c] = data["curves_waiting"]
+    said = "; ".join(c["why"])
+    assert "its quality checks gave a warning" in said and "it rests on a single scan" in said
+    assert "most of its scans were left out" in said and "spots disagree" in said
+    assert "a logbook note was applied as I read it" in said and "some new code" in said
+    assert "ZzTestCat_run scan 2 (the scan stopped early)" in said  # which scans, and why
+    page = RP.render_page(data)
+    shown = RP.visible_text(page)[RP.visible_text(page).index("What needs you first"):]
+    for code in ("p-zz", res["group_id"], "set_scan_decision", "spots_disagree", "most_scans_dropped", "single_scan",
+                 "logbook_inferred_note_applied", "verdict is warn", "some_new_code"):
+        assert code not in shown[:shown.index("The records")], code
+
+
+def test_5g_review_decimation_keeps_the_white_line_maximum_and_the_geometry_holds():
+    peak = (11218.0, 1.42)
+    pts = [(11150 + 0.05 * i, 1 / (1 + math.exp(-(0.05 * i - 65) / 1.5))) for i in range(4000)] + [peak]
+    kept = RP.decimate(pts)
+    assert len(kept) <= RP.SVG_MAX_POINTS + 2 and peak in kept and kept[0] == min(pts) and kept[-1] == max(pts)
+    assert max(v for _e, v in kept) == 1.42
+    svg = RP.curve_svg(pts, e0=11215.0)
+    # a y tick at the curve's maximum; the drawing spans the frame from the first energy to the last
+    assert ">1.42</text>" in svg and ">11,150 eV</text>" in svg and ">11,350 eV</text>" in svg
+    xs = [float(p.split(",")[0]) for p in re.search(r'points="([^"]+)"', svg).group(1).split()]
+    assert xs[0] == RP.SVG_LEFT and xs[-1] == RP.SVG_W - RP.SVG_RIGHT and xs == sorted(xs)
+    # the E0 label sits low, beside the edge's foot, not at the top where the white line peaks
+    e0_y = float(re.search(r'<text class="pt" x="[\d.]+" y="([\d.]+)"[^>]*>E0 ', svg).group(1))
+    assert e0_y > RP.SVG_H / 2
+    assert RP.curve_svg([(1.0, 0.5)]) is None and RP.curve_svg([(1.0, 0.5), (1.0, 0.6)]) is None
+
+
+def test_5g_review_new_fields_are_escaped_and_the_html_keeps_block_content_out_of_inline_elements():
+    bad = '<script>alert(1)</script>"&'
+    rec = {"title": {"sample": None, "files_say": bad, "files_conditions": [bad], "conditions": [], "label": bad},
+           "measurements": 1, "rows": [], "optional": [],
+           "needs": [{"path": "measurement.series", "field": "processed curve", "value": "—", "colour": "red",
+                      "label": "needs", "ask": RP.NO_CURVE_ASK, "command": RP.process_command(bad),
+                      "section": "Processing", "source": {"text": bad}}],
+           "grouping": {"path": "grouping", "field": "which measurements make this record", "value": "1 measurement",
+                        "colour": "green", "label": "answer", "section": "Measurement", "source": {"text": "x"}},
+           "curve": None, "curve_waits": [bad], "counts": {}}
+    page = RP.render_page(_empty(
+        records=[rec], not_records=[{"label": bad, "why": bad}], curves_waiting=[{"label": bad, "why": [bad]}],
+        groups_asked=[{"label": bad, "why": [bad]}],
+        questions_left=[{"ask": bad, "about": 2, "questions": 1, "measurements": [bad, bad + "2"], "listed": bad}],
+        completeness_held=1, completeness={"held": 1, "conditions": {bad: 1}, "questions": 0},
+        end_yes={"curves": [bad], "groupings": [bad]}))
+    assert "<script>alert" not in page and "&lt;script&gt;alert(1)&lt;/script&gt;" in page
+    # no block element inside a <summary> or a <span> (review: <p> in <summary>, <details> in <span>)
+    for summary in re.findall(r"<summary>(.*?)</summary>", page, flags=re.S):
+        assert not re.search(r"<(?:p|div|details|ul|table)\b", summary), summary[:120]
+    for span in re.findall(r"<span[^>]*>((?:(?!</?span).)*)</span>", page, flags=re.S):
+        assert not re.search(r"<(?:p|div|details|ul|table)\b", span), span[:120]
+
+
+def test_5g_review_the_sample_reads_as_the_files_write_it_name_first():
+    from isaac_api.local_import import data_checks as DC
+
+    cands = {"c1": {"evidence": [{"literal_value": "ZzOx2", "locator": "filename token 3"}]},
+             "c2": {"evidence": [{"literal_value": "0p7nm", "locator": "filename token 2"}]},
+             "c3": {"evidence": [{"literal_value": "07", "locator": "filename token 4"}]},
+             "c4": {"evidence": [{"literal_value": "800mV", "locator": "filename token 6"}]},
+             "c5": {"evidence": [{"literal_value": "10", "locator": "line 4 header #P0 key `filter` (field 3)"}]}}
+    g = {"basis": {"sample": {"sample_name": {"value": "zzox2", "kind": "literal", "candidate_ids": ["c1"]},
+                              "loading_or_thickness": {"value": "0p7nm", "kind": "literal", "candidate_ids": ["c2"]},
+                              "sample_or_electrode_number": {"value": "07", "kind": "literal", "candidate_ids": ["c3"]}},
+                   "conditions": {"potential_magnitude": {"value": 0.8, "kind": "value", "candidate_ids": ["c4"]},
+                                  "filter": {"value": 10, "kind": "value", "candidate_ids": ["c5"]}}}}
+    assert DC.sample_said(g, cands) == "ZzOx2, 0p7nm, electrode 07"
+    assert DC.conditions_said(g, cands) == ["800mV", "filter 10"]
+
+
+def test_5g_review_without_the_questions_a_standard_with_a_disagreement_stays_an_ask(clean, monkeypatch):
+    bdir, gid = clean
+    b = M.load(bdir)
+    ref = next(g for g in b["record_groups"] if g["group_id"] != gid and g["status"] == "proposed"
+               and B.group_condition_conflicts(b, g))
+    ref["role"] = "reference"
+    M.save_bundle(bdir, b)
+    R.build_records(bdir)
+
+    def broken(*a, **k):
+        raise RuntimeError("synthetic")
+
+    monkeypatch.setattr(Q, "consolidate", broken)
+    data = RP.page_data(bdir)
+    label = R.group_labels(M.load(bdir))[ref["group_id"]]
+    assert label in [g["label"] for g in data["groups_asked"]] and not data["not_records"]
+    assert any("two ways" in w for g in data["groups_asked"] if g["label"] == label for w in g["why"])

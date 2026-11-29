@@ -65,6 +65,16 @@ CROSS_BEAMTIME_SKIPPED = ("A cross-beamtime energy check is not made: nothing th
                           "memory keeps holds another beamtime's measured white line or edge (the memory keeps "
                           "scientists' answers only), so there is nothing to compare with.")
 NOT_A_DECISION = "This is measured evidence, not a decision: you decide."
+#: slice 5g (the review page): what every check shares, said ONCE above them on the page (each item's ``brief`` leaves it
+#: out; its ``said`` keeps it, for every other reader)
+SHARED_SAID = ("Checks of the measured data across this beamtime, for your look. They are evidence beside your files "
+               "and your logbook, never over them: none changes a value, holds a record back or states a cause. You "
+               "decide.")
+#: slice 5g: the I0 gain assumption, said once for every check that scales by a stated gain
+GAIN_ASSUMPTION = ("Where scans state different I0 gains, the gain is taken to be the I0 amplifier's A/V sensitivity, "
+                   "so the I0 reading scales as one over it: count rates are scaled to one gain before they are "
+                   "compared, and an edge step is compared once the gain is taken out. The normalised curves are "
+                   "unaffected, and nothing is corrected.")
 
 
 # --- reading the bundle ----------------------------------------------------------------------------------------------
@@ -151,6 +161,78 @@ def sample_words(g: Mapping) -> str | None:
     return " ".join(dict.fromkeys(vals)) or None
 
 
+def _literal(part: Mapping, candidates: Mapping[str, Mapping] | None) -> str:
+    """A basis reading as the files write it: the most common literal of its candidates' evidence whose letters match
+    the reading (the reading itself when none does)."""
+    from collections import Counter
+
+    v = part["value"]
+    values = sorted(map(str, v)) if isinstance(v, list) else [str(v)]
+    lits: Counter = Counter()
+    for cid in part.get("candidate_ids") or ():
+        for e in (candidates or {}).get(cid, {}).get("evidence") or ():
+            lit = e.get("literal_value") if isinstance(e, Mapping) and e.get("method") != "ai_interpretation" else None
+            if isinstance(lit, str) and lit.strip():
+                lits[lit.strip()] += 1
+    said = []
+    for x in values:
+        same = [lit for lit, _n in lits.most_common() if lit.casefold() == x.casefold()]
+        said.append(same[0] if same else x)
+    return "/".join(said)
+
+
+def _usable_parts(g: Mapping, cat: str) -> list[tuple[str, Mapping]]:
+    return [(k, part) for k, part in sorted(_basis(g, cat).items())
+            if isinstance(part, Mapping) and part.get("kind") != "conflicting" and part.get("value") is not None]
+
+
+#: the sample readings said first and last ("ZzOx2, 0p7nm, electrode 07": the name, then the rest, the number last)
+_SAMPLE_FIRST, _SAMPLE_LAST = ("sample_name",), ("sample_or_electrode_number",)
+
+
+def sample_said(g: Mapping, candidates: Mapping[str, Mapping] | None = None) -> str | None:
+    """slice 5g: the sample a group measures AS THE FILES WRITE IT ("ZZ2, electrode 03"; "ZzOx2, 0p7nm, electrode
+    07"): each sample reading's literal from its candidates' evidence, the name first, the electrode or specimen number
+    last and said as such. Words only: nothing reads this as a value."""
+    parts = _usable_parts(g, "sample")
+    parts.sort(key=lambda kp: (0 if kp[0] in _SAMPLE_FIRST else 2 if kp[0] in _SAMPLE_LAST else 1, kp[0]))
+    said = [f"electrode {_literal(part, candidates)}" if k in _SAMPLE_LAST else _literal(part, candidates)
+            for k, part in parts]
+    return ", ".join(dict.fromkeys(said)) or None
+
+
+def _token_position(part: Mapping, candidates: Mapping[str, Mapping] | None) -> int:
+    for cid in part.get("candidate_ids") or ():
+        for e in (candidates or {}).get(cid, {}).get("evidence") or ():
+            m = re.search(r"filename token (\d+)", str((e or {}).get("locator") or ""))
+            if m:
+                return int(m.group(1))
+    return 999
+
+
+#: a condition read from a header (a bare number) is said with its name
+_CONDITION_NAMES = {"filter": "filter", "emission_energy": "emission", "potential_magnitude": "potential",
+                    "scan_header_potential": "potential", "ph": "pH", "temperature_statement": "temperature",
+                    "step_number": "step", "flow_rate": "flow"}
+
+
+def conditions_said(g: Mapping, candidates: Mapping[str, Mapping] | None = None) -> list[str]:
+    """slice 5g (review, minor): the conditions a group's grouping basis reads (the potential, the cycling history,
+    the filter, ...) as the files write them: a file-name token as it is ("800mV", "after500Cycling"), a header
+    value with its name ("filter 10"), in the file name's order: what tells two records of one sample apart, for the
+    review page's record summary. Words only."""
+    out = []
+    for k, part in sorted(_usable_parts(g, "conditions"), key=lambda kp: (_token_position(kp[1], candidates), kp[0])):
+        lit = next((str(e.get("literal_value")).strip() for cid in part.get("candidate_ids") or ()
+                    for e in (candidates or {}).get(cid, {}).get("evidence") or ()
+                    if isinstance(e, Mapping) and "filename token" in str(e.get("locator") or "")
+                    and isinstance(e.get("literal_value"), str) and e["literal_value"].strip()), None)
+        v = part["value"]
+        out.append(lit if lit and not re.fullmatch(r"[\d.,+-]+", lit) else f"{_CONDITION_NAMES.get(k, k.replace('_', ' '))} "
+                          f"{'/'.join(map(str, v)) if isinstance(v, list) else v}")
+    return list(dict.fromkeys(out))
+
+
 def named_potential(g: Mapping) -> float | None:
     """The potential a group's file names state (``potential_magnitude``, as the grouping read it), or ``None``."""
     part = _basis(g, "conditions").get("potential_magnitude")
@@ -178,6 +260,7 @@ class _View:
         self.result = {gid: latest_curve(bundle, gid, idx.get(gid, [])) for gid in self.by_gid}
         self.labels = _labels(bundle)
         self.run_stem = {r.get("run_id"): r.get("stem") for r in bundle.get("runs") or () if isinstance(r, Mapping)}
+        self.cands = {c.get("candidate_id"): c for c in bundle.get("candidates") or () if isinstance(c, Mapping)}
 
     def label(self, gid: str) -> str:
         return self.labels.get(gid) or "a record group"
@@ -186,6 +269,11 @@ class _View:
         """A sample key in the files' own words (the first group of that sample says it)."""
         g = next((g for g in self.groups if sample_key(g) == key), None)
         return (sample_words(g) if g is not None else None) or key
+
+    def said(self, key: str) -> str:
+        """slice 5g: a sample key as the files write it (:func:`sample_said`), for the review page's short lines."""
+        g = next((g for g in self.groups if sample_key(g) == key), None)
+        return (sample_said(g, self.cands) if g is not None else None) or self.words(key)
 
     def series(self, role: str = "sample") -> dict[str, list[str]]:
         """``{sample key: [group ids]}`` of the groups of ``role`` with a v1 result."""
@@ -404,6 +492,10 @@ def filter_witness(bundle: Mapping, conflict: Mapping, view: _View | None = None
         head = (f"The scans of {', '.join(runs)} state different filters in their own headers, so each is judged "
                 f"against its own: " + "; ".join(parts) + ". " + ladder_said)
         out["statement"] = head + tail + " " + NOT_A_DECISION
+        # slice 5g: the review page's line, without the ladder and the gain assumption it says once above the checks
+        out["brief"] = (f"The scans of {', '.join(runs)} state different filters in their own headers; each against "
+                        "its own: " + "; ".join(parts) + "." + tail)
+        out["gain_scaled"] = scaled
         return out
     near = [x for x in readings if x["rung"] and x["rung"]["scans"] >= MIN_RUNG_SCANS and x["factor"] <= MATCH_FACTOR]
     one = len({x["filter"] for x in near}) == 1
@@ -434,6 +526,9 @@ def filter_witness(bundle: Mapping, conflict: Mapping, view: _View | None = None
     else:
         tail = " The rate does not single out one reading's filter, so it cannot say which is right."
     out["statement"] = head + tail + " " + NOT_A_DECISION
+    out["brief"] = (f"{', '.join(runs)}: I0 count rate {_fmt_rate(rate)} per s (median of {len(scans)} scan(s), "
+                    f"headers stating filter {own[0] if own else '?'})." + tail)
+    out["gain_scaled"] = scaled
     return out
 
 
@@ -458,7 +553,8 @@ def gain_changes(view: _View) -> list[dict]:
         blk = ((view.result.get(gid) or {}).get("acquisition") or {}).get("i0_gain") or {}
         if blk.get("changes_within"):
             out.append({"check": "i0_gain_change", "title": "I0 gain changes inside one record", "groups": [gid],
-                        "said": f"{view.label(gid)}: {blk.get('statement')}"})
+                        "said": f"{view.label(gid)}: {blk.get('statement')}",
+                        "brief": f"{view.label(gid)}: {blk.get('statement')}"})
     for key, gids in view.series().items():
         with_gain = [(view.first_time(g) or "", g, view.gain(g)) for g in gids if view.gain(g) is not None]
         if len({round(math.log10(abs(x[2])), 6) for x in with_gain if x[2]}) < 2:
@@ -478,8 +574,13 @@ def gain_changes(view: _View) -> list[dict]:
                 + ". A gain change scales the raw IF/I0, so the raw edge step, by the gain ratio ("
                 + ", ".join(f"x{parts[i + 1][0] / parts[i][0]:.3g}" for i in range(len(parts) - 1))
                 + "; assuming the gain is the I0 amplifier's A/V sensitivity, so the I0 reading scales as one over it); the normalised curves are unaffected. Nothing is corrected.")
+        ratios = ", ".join(f"x{parts[i + 1][0] / parts[i][0]:.3g}" for i in range(len(parts) - 1))
+        brief = (f"{view.said(key)}: the I0 gain changes between its records: "
+                 + "; then ".join(f"{_g(gain)} for {', '.join(view.label(g) for g in gs[:4])}"
+                                  + (f" and {len(gs) - 4} more" if len(gs) > 4 else "") for gain, gs in parts)
+                 + f". The raw edge step scales by the gain ratio ({ratios}).")
         out.append({"check": "i0_gain_change", "title": "I0 gain changes within one sample", "groups": [g for _t, g, _ in with_gain],
-                    "sample": key, "rows": rows[:MAX_ROWS], "said": said})
+                    "sample": key, "rows": rows[:MAX_ROWS], "said": said, "brief": brief, "gain_scaled": True})
     return out
 
 
@@ -528,7 +629,8 @@ def repeated_standards(view: _View) -> list[dict]:
                         "rows": [{"record": view.label(g), "e0_eV": view.e0(g)[0],
                                   "white_line_eV": _num(view.white_line(g).get("energy_eV"))} for g in gs][:MAX_ROWS],
                         "said": (f"The standard {view.words(key)} ({edge}) was measured {len(gs)} times in this beamtime: "
-                                 + "; ".join(parts) + ". Shown for your look; nothing is changed.")})
+                                 + "; ".join(parts) + ". Shown for your look; nothing is changed."),
+                        "brief": f"{view.said(key)} ({edge}), measured {len(gs)} times: " + "; ".join(parts) + "."})
     return out
 
 
@@ -591,7 +693,9 @@ def potential_responses(view: _View, ranges: Mapping[str, dict] | None = None) -
                     "said": (f"Sample {view.words(key)}: the {s['quantity']} spans {s['range']:.2f} eV across {len(pots)} named "
                              f"potentials ({pots[0]:g} to {pots[-1]:g} V), " + " and ".join(why)
                              + ". The spectrum barely changes across these potentials; is that expected? A question "
-                               "for you to look at, never an error.")})
+                               "for you to look at, never an error."),
+                    "brief": (f"{view.said(key)}: the {s['quantity']} spans {s['range']:.2f} eV across {len(pots)} "
+                              f"named potentials ({pots[0]:g} to {pots[-1]:g} V), " + " and ".join(why) + ".")})
     return out
 
 
@@ -614,7 +718,12 @@ def edge_step_trends(view: _View) -> list[dict]:
                              + (f"; {corrected:.2f} once the I0 gain each states is taken out (assuming the gain is the I0 amplifier's A/V sensitivity, so the I0 reading scales as one over it: the raw "
                                 "IF/I0 scales with the stated gain)" if corrected is not None and all_gain else
                                 "; not every record states its I0 gain, so it is not gain-corrected")
-                             + ". No cause is stated.")})
+                             + ". No cause is stated."),
+                    "brief": (f"{view.said(key)}: raw edge step, last over first over {len(pts)} records in "
+                              f"measurement order, {raw:.2f}"
+                              + (f"; {corrected:.2f} with the I0 gain taken out" if corrected is not None and all_gain
+                                 else "; not gain-corrected, as not every record states its I0 gain") + "."),
+                    "gain_scaled": corrected is not None and all_gain})
     return out
 
 
@@ -660,7 +769,9 @@ def logbook_vs_data(view: _View, ranges: Mapping[str, dict] | None = None) -> li
                         "groups": [gid], "sample": key, "quote": quote,
                         "said": (f"Sample {view.words(key) if key else view.label(gid)}: the logbook reads "
                                  f"“{quote}”. What the data measured: {data}. Evidence beside the logbook, "
-                                 "never over it.")}
+                                 "never over it."),
+                        "brief": (f"{view.said(key) if key else view.label(gid)}: the logbook reads “{quote}”. "
+                                  f"The data: {data}.")}
                 bad_seen[nk] = item
                 out.append(item)
             elif n.get("action") == "start_from" or EVOLVING_WORDS.search(text):
@@ -699,7 +810,9 @@ def logbook_vs_data(view: _View, ranges: Mapping[str, dict] | None = None) -> li
                             "said": (f"{view.label(gid)}: the logbook reads “{quote}”. The per-scan {label} "
                                      f"in scan order ({n.get('run')}): {trend}{'' if unaligned else ' eV'}{extra}. "
                                      "Evidence beside the logbook, "
-                                     "never over it.")})
+                                     "never over it."),
+                            "brief": (f"{view.label(gid)}: the logbook reads “{quote}”. Per-scan {label} "
+                                      f"({n.get('run')}): {trend}{'' if unaligned else ' eV'}{extra}.")})
     return out
 
 
@@ -713,7 +826,8 @@ def beamtime_checks(bundle: Mapping) -> dict:
     ranges = _ranges(view)
     witnesses = filter_witnesses(bundle, view)
     items: list[dict] = [{"check": "filter_count_rate", "title": "The attenuator, from the I0 count rate",
-                          "groups": [], "said": w["statement"], "witness": w} for w in witnesses]
+                          "groups": [], "said": w["statement"], "brief": w.get("brief") or w["statement"],
+                          "gain_scaled": bool(w.get("gain_scaled")), "witness": w} for w in witnesses]
     for fn in (gain_changes, repeated_standards):
         items += fn(view)
     items += logbook_vs_data(view, ranges)
@@ -721,7 +835,16 @@ def beamtime_checks(bundle: Mapping) -> dict:
     items += potential_responses(view, ranges)
     for it in items:
         it.setdefault("blocks", False)
-    return {"rule_id": RULE_ID, "items": items, "filter_witnesses": witnesses,
+        it.setdefault("brief", it.get("said"))
+    # slice 5g: what the items share, for the review page to say ONCE: the count-rate ladder the filter checks compare
+    # with (every filter witness reads the same one: the beamtime's scans less every run whose filter is in question),
+    # and the gain assumption when any item scales by a stated gain
+    conflicted = {view.run_stem.get(r) for c in _open_filter_conflicts(bundle) for r in c.get("run_ids") or ()}
+    shared = {"said": SHARED_SAID,
+              "ladder": ladder(view, exclude_runs={x for x in conflicted if x}) if witnesses else {},
+              **({"gain_reference": view.gain_ref()} if any(w.get("gain_scaled") for w in witnesses) else {}),
+              **({"gain_assumption": GAIN_ASSUMPTION} if any(it.get("gain_scaled") for it in items) else {})}
+    return {"rule_id": RULE_ID, "items": items, "filter_witnesses": witnesses, "shared": shared,
             "skipped": [{"check": "cross_beamtime_energy", "why": CROSS_BEAMTIME_SKIPPED}],
             "statement": (f"{len(items)} thing(s) the measured data shows across this beamtime, for your look; none "
                           "of them changes a value or holds a record back.") if items else

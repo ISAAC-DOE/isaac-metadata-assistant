@@ -7,9 +7,18 @@ processed), ready to send but not confirmed; red = the record needs it and it is
 is a field the record could carry but does not need and nothing states ("not stated — optional").
 
 ONE self-contained HTML file (default ``<bundle>/review/index.html``): no network, no external font, script or image
-(the curve's plot is embedded as a data URI), works opened from disk, prints, light and dark. It is a page to READ:
+(each processed curve is drawn as a small inline SVG from its normalised file; the full plots stay in the bundle's
+processing folder), works opened from disk, prints, light and dark. It is a page to READ:
 plain colleague wording, never an id, every colour carried by a text label too. Nothing is changed from the page: the
 scientist tells Claude in the chat, Claude records the answer and rebuilds, and the page is written again.
+
+Slice 5g (28 Nov 2026, the real 94-run page): summary before detail. A short legend; "What needs you first" with one
+line per ask (its count; long lists of names behind "show the N"); what the end review's one yes approves (the clean
+curves and the groupings the rule took) said ONCE in its own box at the end, never as red asks; the standards and
+alignment groups that never become records in a collapsed note; the local completeness check said only for what the
+open asks do not settle; the measured-data checks with their shared explanation once; every record collapsed with a
+one-line summary, its fields under plain headings, what needs you first, the derivation behind "why". Nothing here
+changes a value: it changes how things are said and shown.
 
 It reads the bundle as validated and the records as they compose NOW (``records.fresh_compositions``); it writes only
 the page and, as every read that shows parser values does (1.17.0), the exposures beside ``bundle.json``.
@@ -21,6 +30,8 @@ import base64
 import hashlib
 import html
 import json
+import math
+import re
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
@@ -32,8 +43,14 @@ from . import review as RV
 PAGE_DIR = "review"
 PAGE_FILE = "index.html"
 EXPOSURE_COMMAND = "bundle review --html"
-#: the largest plot embedded (bytes); a bigger one is named, not embedded
+#: the largest plot file read (bytes); a bigger one is named, not embedded
 MAX_PLOT_BYTES = 4 * 1024 * 1024
+#: slice 5g (item 9): a curve is DRAWN on the page as a small inline SVG from its normalised file, at most this many
+#: points; a plot PNG is embedded only for a curve with no normalised file, only when it is this small, and only while
+#: the page's PNG budget lasts (else it is named). The full plots stay in the bundle's processing folder.
+SVG_MAX_POINTS = 400
+MAX_INLINE_PNG_BYTES = 48 * 1024
+PNG_BUDGET_BYTES = 2 * 1024 * 1024
 #: each colour's text label, and what it means (never colour alone)
 LABELS: Mapping[str, str] = {"read": "From your files", "answer": "Your answer", "guess": "My guess",
                              "worked": "Worked out", "carried": "Carried over", "needs": "Needs you",
@@ -138,25 +155,168 @@ def _ask(path: str) -> str:
         return f"What is the {RV.field_words(path)}?"
 
 
-def _plot_uri(bundle_dir: Path, result: Mapping) -> str | None:
-    """The curve's plot as a data URI, when the result lists one inside the bundle whose bytes are the ones recorded."""
+def _recorded_file(bundle_dir: Path, f: Mapping) -> Path | None:
+    """A result's output file inside the bundle whose bytes are the ones recorded (``None`` otherwise)."""
     from . import records as R
 
+    path = R.contained_file(bundle_dir, str(f.get("relative_path") or ""))
+    if path is None:
+        return None
+    try:
+        data = path.read_bytes()
+    except OSError:
+        return None
+    if f.get("sha256") and hashlib.sha256(data).hexdigest() != f.get("sha256"):
+        return None
+    return path
+
+
+def _plot_uri(bundle_dir: Path, result: Mapping, *, max_bytes: int = MAX_PLOT_BYTES) -> str | None:
+    """The curve's plot file as a data URI, when the result lists one inside the bundle whose bytes are the ones
+    recorded and it is at most ``max_bytes``."""
     for f in (result.get("outputs") or {}).get("files") or ():
         if not (isinstance(f, Mapping) and "plot" in str(f.get("role") or "")):
             continue
-        path = R.contained_file(bundle_dir, str(f.get("relative_path") or ""))
+        path = _recorded_file(bundle_dir, f)
         if path is None:
             continue
-        try:
-            data = path.read_bytes()
-        except OSError:
-            continue
-        if len(data) > MAX_PLOT_BYTES or (f.get("sha256") and hashlib.sha256(data).hexdigest() != f.get("sha256")):
+        data = path.read_bytes()
+        if len(data) > max_bytes:
             continue
         kind = "image/svg+xml" if path.suffix.lower() == ".svg" else "image/png"
         return f"data:{kind};base64,{base64.b64encode(data).decode('ascii')}"
     return None
+
+
+def _plot_files(result: Mapping) -> list[str]:
+    """The bundle-relative paths of the result's full plots (said on the page: the page shows a small drawing)."""
+    return [str(f.get("relative_path")) for f in (result.get("outputs") or {}).get("files") or ()
+            if isinstance(f, Mapping) and "plot" in str(f.get("role") or "") and f.get("relative_path")]
+
+
+def _normalised_points(bundle_dir: Path, result: Mapping) -> list[tuple[float, float]]:
+    """The normalised curve's ``(energy, norm)`` points from the result's recorded ``normalized`` file (``[]`` when
+    there is none, its bytes are not the recorded ones, or it cannot be read)."""
+    f = next((f for f in (result.get("outputs") or {}).get("files") or ()
+              if isinstance(f, Mapping) and f.get("role") == "normalized"), None)
+    path = _recorded_file(bundle_dir, f) if f is not None else None
+    if path is None:
+        return []
+    try:
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return []
+    pts: list[tuple[float, float]] = []
+    cols = None
+    for line in lines:
+        cells = [c.strip() for c in line.split(",")]
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        if cols is None:
+            try:
+                float(cells[0])
+            except ValueError:
+                cols = cells
+                continue
+            cols = []
+        try:
+            e = float(cells[0])
+            y = float(cells[cols.index("norm")] if "norm" in cols else cells[1])
+        except (ValueError, IndexError):
+            continue
+        if math.isfinite(e) and math.isfinite(y):
+            pts.append((e, y))
+    return pts
+
+
+def decimate(points: Sequence[tuple[float, float]], n: int = SVG_MAX_POINTS) -> list[tuple[float, float]]:
+    """At most ``n`` of ``points`` (sorted by energy) for the drawing: per bucket its lowest and its highest point, so
+    the white-line maximum and every dip stay in the drawing (review, minor); the first and last points always."""
+    pts = sorted(points)
+    if len(pts) <= n:
+        return pts
+    k = math.ceil(len(pts) / max(1, n // 2))
+    out: list[tuple[float, float]] = []
+    for i in range(0, len(pts), k):
+        b = pts[i:i + k]
+        out += sorted({min(b, key=lambda p: p[1]), max(b, key=lambda p: p[1])})
+    if out[0] != pts[0]:
+        out.insert(0, pts[0])
+    if out[-1] != pts[-1]:
+        out.append(pts[-1])
+    return out
+
+
+#: the drawing's frame (viewBox units); the page shows it at most 560 px wide and never under 400 px (it scrolls
+#: sideways in its own box on a phone), so its 12-unit text reads at 10 to 14 px
+SVG_W, SVG_H, SVG_LEFT, SVG_RIGHT, SVG_TOP, SVG_BOTTOM = 480, 190, 40, 10, 10, 28
+
+
+def curve_svg(points: Sequence[tuple[float, float]], *, e0: Any = None) -> str | None:
+    """slice 5g (item 9): the normalised curve as a small inline SVG (a few kB, where a full plot PNG is ~120 kB):
+    the curve, its energy range, the edge-step levels 0 and 1, the curve's maximum, and E0 when the result states one.
+    ``None`` for fewer than two points or no energy range. Drawn from the recorded file's numbers only; the full plots
+    stay in the bundle's processing folder."""
+    pts = decimate(points)
+    if len(pts) < 2:
+        return None
+    w, h, left, right, top, bottom = SVG_W, SVG_H, SVG_LEFT, SVG_RIGHT, SVG_TOP, SVG_BOTTOM
+    e_lo, e_hi = pts[0][0], pts[-1][0]
+    if e_hi <= e_lo:
+        return None
+    ys = [v for _e, v in pts]
+    y_max = max(ys)
+    y_lo, y_hi = min(0.0, min(ys)), max(1.0, y_max)
+    pad = (y_hi - y_lo) * 0.05 or 0.05
+    y_lo, y_hi = y_lo - pad, y_hi + pad
+
+    def x(e: float) -> float:
+        return left + (e - e_lo) / (e_hi - e_lo) * (w - left - right)
+
+    def y(v: float) -> float:
+        return top + (y_hi - v) / (y_hi - y_lo) * (h - top - bottom)
+
+    line = " ".join(f"{x(e):.1f},{y(v):.1f}" for e, v in pts)
+    ticks = [(0, "0"), (1, "1")] + ([(y_max, f"{y_max:.2f}")] if y_max > 1.08 else [])
+    parts = [f'<line class="pa" x1="{left}" y1="{y(v):.1f}" x2="{w - right}" y2="{y(v):.1f}"/>'
+             f'<text class="pt" x="{left - 5}" y="{y(v) + 4:.1f}" text-anchor="end">{_e(t)}</text>' for v, t in ticks]
+    label = f"The normalised curve from {e_lo:,.0f} to {e_hi:,.0f} eV, highest at {y_max:.2f}"
+    e0v = e0 if isinstance(e0, (int, float)) and not isinstance(e0, bool) and e_lo <= e0 <= e_hi else None
+    if e0v is not None:
+        # the E0 label sits low, beside the edge's foot (never on the white line, which rises just after E0)
+        anchor = "end" if x(e0v) > w * 0.7 else "start"
+        tx = x(e0v) - 4 if anchor == "end" else x(e0v) + 4
+        parts.append(f'<line class="pe" x1="{x(e0v):.1f}" y1="{top}" x2="{x(e0v):.1f}" y2="{h - bottom}"/>'
+                     f'<text class="pt" x="{tx:.1f}" y="{y(0) - 6:.1f}" text-anchor="{anchor}">E0 {e0v:,.1f} eV</text>')
+        label += f"; E0 at {e0v:,.1f} eV"
+    parts.append(f'<polyline class="pl" points="{line}"/>')
+    parts.append(f'<text class="pt" x="{left}" y="{h - 8}">{e_lo:,.0f} eV</text>'
+                 f'<text class="pt" x="{w - right}" y="{h - 8}" text-anchor="end">{e_hi:,.0f} eV</text>'
+                 f'<text class="pt" x="{(left + w - right) / 2:.0f}" y="{h - 8}" text-anchor="middle">energy</text>')
+    return (f'<svg class="curve-svg" viewBox="0 0 {w} {h}" role="img" aria-label="{_e(label)}.">'
+            + "".join(parts) + "</svg>")
+
+
+class _PlotBudget:
+    """The bytes of plot PNG the page may still embed (only for a curve with no normalised file to draw from)."""
+
+    def __init__(self, total: int = PNG_BUDGET_BYTES):
+        self.left = total
+
+
+def _picture(bundle_dir: Path, result: Mapping, budget: _PlotBudget) -> dict:
+    """``{"svg"?, "plot"?, "files"}``: the curve drawn small from its normalised file; else, while the page's PNG
+    budget lasts, a small plot file embedded; and always the bundle-relative paths of its full plots."""
+    out: dict = {"files": _plot_files(result)}
+    svg = curve_svg(_normalised_points(bundle_dir, result), e0=(result.get("outputs") or {}).get("e0_eV"))
+    if svg is not None:
+        out["svg"] = svg
+        return out
+    uri = _plot_uri(bundle_dir, result, max_bytes=min(MAX_INLINE_PNG_BYTES, budget.left))
+    if uri is not None:
+        budget.left -= len(uri)
+        out["plot"] = uri
+    return out
 
 
 def _scans(result: Mapping) -> dict:
@@ -251,15 +411,103 @@ def measured_rows(draft: Mapping) -> list[dict]:
     return rows
 
 
-def _curve_warnings(bundle: Mapping, gid: str) -> list[str]:
-    """Why the group's latest undecided curve is put to the scientist (``[]`` when none waits)."""
+def _waiting_curve(bundle: Mapping, gid: str) -> tuple[Mapping | None, list[str]]:
+    """The group's latest undecided curve put to the scientist, and why (``(None, [])`` when none waits)."""
     mine = [r for r in bundle.get("processing_results") or () if r.get("group_id") == gid
             and r.get("state") in B.PROCESSING_UNDECIDED_STATES and not B.processing_not_applicable(r)]
     if not mine or B.taken_rule(mine[-1]) or any(r.get("state") == B.STATE_SCIENTIST_CONFIRMED
                                                  for r in bundle.get("processing_results") or ()
                                                  if r.get("group_id") == gid):
-        return []
-    return B.curve_warnings(bundle, mine[-1])
+        return None, []
+    why = B.curve_warnings(bundle, mine[-1])
+    return (mine[-1], why) if why else (None, [])
+
+
+#: review I5: each warning code a curve can carry (its QC reasons, its review flags), in plain words
+WARNING_WORDS: Mapping[str, str] = {
+    "single_scan": "it rests on a single scan",
+    "most_scans_dropped": "most of its scans were left out",
+    "spots_disagree": "its spots disagree, with no majority (every spot kept)",
+    "logbook_inferred_note_applied": "a logbook note was applied as I read it, not yet confirmed by you",
+    "no_energy_reference": "no energy reference: no scan of the beamtime was aligned",
+    "dose_reading_question": "an open question: beam damage, or the first scan still settling",
+    "outlier_scans": "a scan stands out from the others", "outlier_scans_flagged": "a scan stands out from the others",
+    "only_scan_with_edge": "only one of its scans shows the edge",
+    "edge_from_single_scan": "its edge comes from a single scan",
+    "scan_selection_proposed": "scans I propose to leave out, not yet confirmed by you",
+    "absev_missing_beamline_unconfirmed": "scans read without an absev column while the beamline is not confirmed",
+    "athena_named_by_scientist": "an Athena curve tied to it by the params file, not by its name",
+    "scan_range_truncated": "a scan stops short of the others",
+    "scan_never_reaches_edge": "a scan never reaches the edge",
+    "merged_scan_has_zero_signal_points": "the merged curve has points with no signal",
+    "reference_edges_disagree": "the energy reference's edges disagree",
+    "reference_edge_in_too_few_scans": "the energy reference's edge is in too few scans",
+    "not_an_energy_scan": "it is not an energy scan",
+    "too_few_points_to_evaluate": "it has too few points to check",
+}
+_VERDICT_WORDS = {"warn": "its quality checks gave a warning", "fail": "its quality checks failed"}
+
+
+def _code_words(code: Any) -> str:
+    c = str(code)
+    return WARNING_WORDS.get(c) or c.replace("_", " ")
+
+
+def curve_warning_words(bundle: Mapping, result: Mapping) -> list[str]:
+    """Review I5: why a curve waits for the scientist, in plain words (what happened, which scans), never an id or a
+    code: read from the result itself (its QC verdict and reasons, its review flags, the scans the rule left out)."""
+    from .mutations import SPOT_AS_A_WHOLE_WORDS, spots_judged_as_a_whole, unusable_curve_reasons
+
+    out: list[str] = []
+    if result.get("source") != "isaac_protocol":
+        out.append("it is not the skill's own processing")
+    files = (result.get("outputs") or {}).get("files") or ()
+    if not any(isinstance(f, Mapping) and "normalized" in str(f.get("role") or "") for f in files):
+        out.append("it made no normalised curve")
+    qc = result.get("qc") or {}
+    if qc.get("verdict") != "pass":
+        out.append(_VERDICT_WORDS.get(str(qc.get("verdict")), "its quality checks were not run"))
+    codes = [*(qc.get("reasons") or ()), *(f for f in result.get("review_flags") or () if f not in B.STANDING_REVIEW_FLAGS)]
+    for c in dict.fromkeys(map(str, codes)):
+        out.append(SPOT_AS_A_WHOLE_WORDS if c == "spots_disagree" and spots_judged_as_a_whole(result) else _code_words(c))
+    if result.get("questions"):
+        out.append("it has an open question")
+    if unusable_curve_reasons(result):
+        out.append("its curve is not a usable spectrum")
+    dropped = _scans(result)["dropped"]
+    if dropped:
+        out.append("left out: " + "; ".join(f'{d["scan"]}' + (f' ({"; ".join(d["reasons"])})' if d["reasons"] else "")
+                                            for d in dropped[:8])
+                   + (f"; and {len(dropped) - 8} more" if len(dropped) > 8 else ""))
+    return list(dict.fromkeys(out)) or ["it waits for your look"]
+
+
+#: 1.27.0 (DEC-106): a taken curve whose record carries a logbook remark is approved on its own (review.py)
+ONE_BY_ONE_ASK = ("Approve this curve on its own, with its QC status in your words, or reject it: its record has a "
+                  "logbook remark that something went wrong, so the one “looks right” does not approve it.")
+#: review I3: a record whose group has no processing result yet
+NO_CURVE_ASK = "This record has no processed curve yet: ask Claude to process it."
+
+
+def process_command(gid: str) -> str:
+    return f"isaac process <bundle_dir> --source <the beamtime folder you imported> --group {gid}"
+
+
+def _left_out_ask(proc: Mapping, path: str) -> str:
+    """Review I2: what a curve taken by rule could not give the record (its measured values without a processing time,
+    say), and what to do: never the end review's yes."""
+    first = {"descriptors.outputs": ("e0",), "measurement.series": ("series", "merged_series")}.get(path, ())
+    said = [proc.get(k) for k in first] + list(proc.values())
+    why = next((str(v)[len("not used: "):] for v in said if isinstance(v, str) and v.startswith("not used: ")), None)
+    what = {"descriptors.outputs": "The curve's measured values", "measurement.series": "The processed curve"}.get(
+        path, "Part of the processed curve")
+    return (f"{what} could not go into the record" + (f": {why}" if why else "")
+            + ". Ask Claude to process this record again.")
+
+
+def _curve_warnings(bundle: Mapping, gid: str) -> list[str]:
+    """Why the group's latest undecided curve is put to the scientist (``[]`` when none waits)."""
+    return _waiting_curve(bundle, gid)[1]
 
 
 def _record_title(bundle: Mapping, gid: str, draft: Mapping, label: str) -> dict:
@@ -273,7 +521,59 @@ def _record_title(bundle: Mapping, gid: str, draft: Mapping, label: str) -> dict
     scale = value("context.electrochemistry.potential_scale")
     cond = [RV.value_words(p, value(p), scale) for p in CONDITION_PATHS if value(p) is not None]
     tags = [str(t) for t in draft.get("tags") or () if isinstance(t, str)]
-    return {"sample": str(sample) if sample is not None else None, "conditions": cond + tags, "label": label}
+    from . import data_checks as DC
+
+    g = next((x for x in bundle.get("record_groups") or () if x.get("group_id") == gid), None)
+    cands = {c.get("candidate_id"): c for c in bundle.get("candidates") or () if isinstance(c, Mapping)}
+    # slice 5g: a record with no sample stated is named as its files write the sample ("ZZ3, electrode 03"); and its
+    # summary says the conditions its file names write (the potential, the cycling, the filter), so two records whose
+    # fields read alike still differ at a glance (review, minor). Words only, never a value
+    files_say = DC.sample_said(g, cands) if g is not None and sample is None else None
+    return {"sample": str(sample) if sample is not None else None, "files_say": files_say,
+            "conditions": cond + tags, "files_conditions": DC.conditions_said(g, cands) if g is not None else [],
+            "label": label}
+
+
+#: slice 5g (item 7): the plain headings a record's fields are grouped under, in order, by the start of their path
+SECTIONS: Sequence[tuple[str, tuple[str, ...]]] = (
+    ("Sample", ("sample.",)),
+    ("Conditions", ("context.",)),
+    ("Measurement", ("system.", "measurement.", "timestamps.", "grouping")),
+    ("Attribution", ("attribution.",)),
+    ("Processing", ("measurement.series", "measurement.qc", "descriptors.")),
+)
+_PROCESSING_PATHS = ("measurement.series", "measurement.qc", "descriptors.")
+
+
+def section_of(path: str) -> str:
+    if path.startswith(_PROCESSING_PATHS):
+        return "Processing"
+    for name, starts in SECTIONS:
+        if path.startswith(starts):
+            return name
+    return "Other"
+
+
+#: the order a record's rows are shown in: what needs the scientist, then what is mine to check, then what is certain
+_COLOUR_ORDER = {B.COLOUR_RED: 0, B.COLOUR_YELLOW: 1, B.COLOUR_GREEN: 2, B.COLOUR_GREY: 3}
+#: slice 5g (item 1): a clean curve taken by rule waits only for the end review's one yes
+END_YES_CURVE_ASK = "Your one “looks right” at the end approves this curve (QC status valid)."
+WARNED_CURVE_ASK = "The processed curve has a warning: look at it, then approve it or say what to change."
+#: slice 5g (item 2): why a group can never become a record, in plain words (``questions.cannot_export_reasons``)
+NOT_RECORD_WORDS: Mapping[str, str] = {
+    "not_a_measurement_run": "its runs are not sample measurements",
+    "no_scans": "none of its runs lists a scan",
+    "processing_result_has_no_curve": "no processed curve could be made from it",
+}
+ROLE_WORDS: Mapping[str, str] = {"reference": "a reference standard", "alignment": "an alignment scan"}
+
+
+def _not_record_why(group: Mapping, reason: str | None) -> str:
+    said = [ROLE_WORDS[str(group.get("role"))]] if group.get("role") in ROLE_WORDS else []
+    if reason:
+        said.append("no ISAAC processing protocol covers its data" if reason.startswith("processing_not_applicable")
+                    else NOT_RECORD_WORDS.get(reason, reason.replace("_", " ")))
+    return "; ".join(said) or "it can never become a record"
 
 
 def page_data(bundle_dir: Path) -> dict:
@@ -297,95 +597,148 @@ def page_data(bundle_dir: Path) -> dict:
     exposed: list[tuple[str, str]] = []
     obj_kind = {**{c["candidate_id"]: "candidate" for c in bundle["candidates"]},
                 **{m["value_id"]: "missing_value" for m in bundle["missing_values"]}}
+    budget = _PlotBudget()
     for gid, draft, comp in composed:
         colours = R.field_colours(comp)
         rows: list[dict] = []
+        scale = ((draft.get("fields") or {}).get("context.electrochemistry.potential_scale") or {}).get("value")
         for path, env in sorted((draft.get("fields") or {}).items(), key=lambda kv: (RV.field_words(kv[0]), kv[0])):
             colour = colours.get(path)
             if colour not in (B.COLOUR_GREEN, B.COLOUR_YELLOW) or not isinstance(env, Mapping):
                 continue
             label, source = field_source(env.get("evidence") or (), colour)
-            scale = ((draft.get("fields") or {}).get("context.electrochemistry.potential_scale") or {}).get("value")
             rows.append({"path": path, "field": RV.field_words(path), "value": RV.value_words(path, env.get("value"), scale),
-                         "colour": colour, "label": label, "source": source})
+                         "colour": colour, "label": label, "source": source, "section": section_of(path)})
         for f in comp.get("filled") or ():
             exposed += [(obj_kind[i], i) for i in f.get("from") or () if i in obj_kind]
+        proc = comp.get("processing") or {}
+        r = results.get(proc.get("result")) if proc.get("result") else None
+        curve_taken = r is not None and bool(draft.get("series")) and bool(proc.get("by_rule"))
+        waiting, warned = (None, []) if (r is not None and draft.get("series")) else _waiting_curve(bundle, gid)
+        # review I3: a group with NO processing result at all (joined after processing ran) waits for processing:
+        # one line, never three "is the curve right?" asks about a curve that does not exist
+        unprocessed = r is None and not warned and not any(
+            x.get("group_id") == gid for x in bundle.get("processing_results") or ())
+        # 1.27.0 (DEC-106, review I1 of slice 5h): a taken curve whose record carries a logbook remark that something
+        # went wrong is NOT approved by the one yes: it is approved on its own (review.py ``curves_one_by_one``)
+        remarks = [str(x.get("text")) for x in comp.get("logbook_remarks") or () if x.get("text")] if curve_taken else []
         needs = []
         for m in [*(comp.get("missing_required") or ()), *(comp.get("disagreements") or ())]:
             if any(n["path"] == m["path"] for n in needs):
                 continue
+            from_curve = m.get("from") == "an approved processing result"
+            if from_curve and unprocessed and not m.get("blocked"):
+                if not any(n.get("unprocessed") for n in needs):
+                    needs.append({"path": "measurement.series", "field": "processed curve", "value": "—",
+                                  "colour": B.COLOUR_RED, "label": "needs", "ask": NO_CURVE_ASK, "unprocessed": True,
+                                  "command": process_command(gid), "section": "Processing",
+                                  "source": {"text": "no processing result for this record's measurements"}})
+                continue
             why = ("your files disagree about it" if m in (comp.get("disagreements") or ()) else
-                   "from an approved curve" if m.get("from") == "an approved processing result" else "nobody stated it")
-            needs.append({"path": m["path"], "field": RV.field_words(m["path"]), "value": "—", "colour": B.COLOUR_RED,
-                          "label": "needs", "ask": (_curve_ask(m["path"]) if m.get("from") == "an approved processing result"
-                                                    else _ask(m["path"])), "source": {"text": why}})
+                   "from an approved curve" if from_curve else "nobody stated it")
+            row = {"path": m["path"], "field": RV.field_words(m["path"]), "value": "—", "colour": B.COLOUR_RED,
+                   "label": "needs", "ask": _curve_ask(m["path"]) if from_curve else _ask(m["path"]),
+                   "source": {"text": why}, "section": section_of(m["path"])}
+            if from_curve and curve_taken and m["path"] == "measurement.qc.status" and remarks:
+                row.update(ask=ONE_BY_ONE_ASK, one_by_one=True,
+                           source={"text": "its record has a logbook remark: " + "; ".join(f"“{x}”" for x in remarks)})
+            elif from_curve and curve_taken and m["path"] == "measurement.qc.status":
+                # slice 5g (item 1): approved by the end review's one yes (DEC-101): said once, at the end of the page.
+                # Review I2: ONLY the QC status; anything else a taken curve leaves out stays an ask
+                row.update(ask=END_YES_CURVE_ASK, end_yes=True,
+                           source={"text": "a curve I processed, with no warning, waiting for your look"})
+            elif from_curve and curve_taken:
+                row.update(ask=_left_out_ask(proc, m["path"]))
+            elif from_curve and warned:
+                row.update(ask=WARNED_CURVE_ASK, curve_warned=True, source={"text": "its processed curve has a warning"})
+            needs.append(row)
         optional = [{"path": p, "field": RV.field_words(p), "value": "—", "colour": B.COLOUR_GREY, "label": "optional",
-                     "source": {"text": "not stated in your files"}} for p in comp.get("optional_unknown") or ()]
+                     "source": {"text": "not stated in your files"}, "section": section_of(p)}
+                    for p in comp.get("optional_unknown") or ()]
         grouping = comp.get("grouping") or {}
         member_stems = [labels.get(gid)] if gid in labels else []
         runs = len(comp.get("member_run_ids") or ())
-        group_row = {"field": "which measurements make this record", "value": f"{runs} measurement(s)",
+        group_row = {"path": "grouping", "field": "which measurements make this record", "value": _plural(runs, "measurement"),
                      "colour": B.COLOUR_YELLOW if grouping.get("by_rule") else B.COLOUR_GREEN,
-                     "label": "worked" if grouping.get("by_rule") else "answer",
+                     "label": "worked" if grouping.get("by_rule") else "answer", "section": "Measurement",
                      "source": {"text": (RV.RULE_WORDS[B.GROUP_CLEAN_RULE_ID] + "".join(
-                         # 1.27.0 (DEC-106, the one edit here): what common sense resolved, said beside the grouping
+                         # 1.27.0 (DEC-106): what common sense resolved, said beside the grouping
                          f" {n.get('why') or 'Logbook remark: ' + chr(8220) + str(n.get('text')) + chr(8221)}"
                          for n in grouping.get("common_sense") or ())) if grouping.get("by_rule")
                                 else "you confirmed this grouping"}}
-        proc = comp.get("processing") or {}
         curve = None
-        r = results.get(proc.get("result")) if proc.get("result") else None
         if r is not None and draft.get("series"):
             scans = _scans(r)
             by_rule = bool(proc.get("by_rule"))
             curve = {"colour": B.COLOUR_YELLOW if by_rule else B.COLOUR_GREEN, "label": "worked" if by_rule else "answer",
-                     # 1.27.0 (DEC-106): a curve taken with a warning names its rule and its warnings
-                     "source": (RV.RULE_WORDS.get(proc["by_rule"], RV.RULE_WORDS[B.CURVE_CLEAN_RULE_ID])
-                                + ("".join(f" Warning: {w}." for w in proc.get("warnings") or ()))) if by_rule
-                     else "you approved this curve", "plot": _plot_uri(bundle_dir, r), "scans": scans,
+                     # 1.27.0 (DEC-106): a curve taken with a warning names its rule, and its warnings in plain
+                     # words (what happened, which scans; never a code), shown beside it
+                     "source": RV.RULE_WORDS.get(proc["by_rule"], RV.RULE_WORDS[B.CURVE_CLEAN_RULE_ID]) if by_rule
+                     else "you approved this curve",
+                     "warnings": curve_warning_words(bundle, r) if by_rule and proc.get("warnings") else [],
+                     **_picture(bundle_dir, r, budget), "scans": scans,
                      "statement": _statement(r, scans), **({"quick_merge": qm} if (qm := _quick_merge_line(r)) else {}),
                      "measured": measured_rows(draft)}
-        warned = _curve_warnings(bundle, gid) if curve is None else []
         counts = B.count_colours([colours])
         records.append({"title": _record_title(bundle, gid, draft, labels.get(gid, "a record")), "measurements": runs,
                         "rows": rows, "needs": needs, "optional": optional, "grouping": group_row, "curve": curve,
-                        "curve_waits": warned, "counts": counts, "files": member_stems})
+                        "curve_waits": curve_warning_words(bundle, waiting) if waiting is not None else [],
+                        **({"waiting_picture": _picture(bundle_dir, waiting, budget)} if waiting is not None else {}),
+                        "counts": counts, "files": member_stems, "group_id": gid,
+                        "grouping_by_rule": bool(grouping.get("by_rule")), "curve_by_rule": curve_taken,
+                        "curve_remarks": remarks})
     records.sort(key=lambda x: (x["title"]["sample"] or "~", x["title"]["conditions"], x["title"]["label"]))
     if exposed:
         M.record_exposures(bundle_dir, [(sorted(set(exposed)), EXPOSURE_COMMAND)])
-    # what needs the scientist first: the red items, by field, each with its one-line ask; then the open questions
+    # what needs the scientist first: the red items, by field, each with its one-line ask; then the open questions. A
+    # curve the end review's yes approves, and a warned curve (said once as its own line), are not listed here
     first: dict[str, dict] = {}
     for rec in records:
         for n in rec["needs"]:
-            row = first.setdefault(n["path"], {"field": n["field"], "ask": n["ask"], "records": 0})
+            if n.get("end_yes") or n.get("curve_warned") or n.get("one_by_one"):
+                continue
+            row = first.setdefault("processing:none" if n.get("unprocessed") else n["path"],
+                                   {"field": n["field"], "ask": n["ask"], "records": 0,
+                                    **({"unprocessed": True} if n.get("unprocessed") else {})})
             row["records"] += 1
-    questions_left = []
+    questions_left: list[dict] = []
     questions_unread = False
-    completeness_held = 0
+    completeness: dict = {"held": 0}
+    informational: set[str] = set()
+    payload: Mapping = {}
     try:
-        payload = Q.consolidate(bundle)
+        reports: dict = {}
+        payload = Q.consolidate(bundle, compositions_out=reports)
         blocking = [q for q in payload.get("questions") or () if q.get("blocking")]
         asks = _plain_asks(bundle, bundle_dir, payload, blocking)
         from .records import FIELD_REMAP
 
-        by_ask: dict[str, dict] = {}
-        for q, ask in zip(blocking, asks):
-            row = by_ask.setdefault(ask, {"ask": ask, "about": 0, "questions": 0})
-            row["about"] += int((q.get("applies_to") or {}).get("runs") or 0)
-            row["questions"] += 1
-            path = q.get("target_field_path")
-            if path:
-                first.pop(FIELD_REMAP.get(path, path), None)  # its question asks it: said once, as the question
-        questions_left = list(by_ask.values())
-        # the local completeness check, which can still hold a complete record at export (completeness.py)
-        completeness_held = int((payload.get("record_completeness") or {}).get("held") or 0)
+        questions_left = open_asks(bundle, blocking, asks)
+        for q in blocking:
+            for path in (q.get("target_field_path"), q.get("field")):
+                if path:
+                    first.pop(FIELD_REMAP.get(path, path), None)  # its question asks it: said once, as the question
+        # the local completeness check, which can still hold a complete record at export (completeness.py): said only
+        # for what the open asks above do not settle
+        completeness = held_after_asks(_gates(bundle, reports), payload.get("questions") or (),
+                                       [rec["group_id"] for rec in records])
+        informational = {h["group_id"] for h in Q.held_groups(bundle, payload) if h.get("informational")}
     except Exception:  # noqa: BLE001 - the page still shows the records, and says the questions could not be read
         questions_unread = True
-    asked_groups = []
+        # review (minor): without the questions, a non-sample group is a note only when none of its conditions is
+        # read two ways (a disagreement in it may affect a record, so it stays an ask)
+        informational = {g["group_id"] for g in bundle.get("record_groups") or ()
+                         if (g.get("role") or "sample") != "sample" and not _condition_conflicts(bundle, g)}
+    asked_groups, not_records = [], []
+    never = _never_reasons(bundle)
     for g in bundle.get("record_groups") or ():
         if g.get("status") == "proposed" and not B.group_builds_record(g):
-            asked_groups.append({"label": labels.get(g["group_id"], "a group"),
-                                 "why": B.group_problems(bundle, g) or ["it waits for your look"]})
+            if g["group_id"] in informational:
+                # slice 5g (item 2): a reference or alignment group that can never become a record is not an ask
+                not_records.append({"label": labels.get(g["group_id"], "a group"),
+                                    "why": _not_record_why(g, never.get(g["group_id"]))})
+                continue
+            asked_groups.append({"label": labels.get(g["group_id"], "a group"), "why": _group_why(bundle, g)})
     waiting_curves = [{"label": rec["title"]["label"], "why": rec["curve_waits"]} for rec in records if rec["curve_waits"]]
     guesses: dict[tuple, dict] = {}
     for rec in records:
@@ -406,10 +759,20 @@ def page_data(bundle_dir: Path) -> dict:
             it["records"] = [labels.get(g, "a record group") for g in it.get("groups") or ()]
     except Exception:  # noqa: BLE001 - the page still shows the records
         checks = {"items": [], "skipped": [], "unread": True}
+    # slice 5g (item 1): what the end review's ONE yes approves and confirms (DEC-101), said once at the end
+    end_yes = {"curves": [rec["title"]["label"] for rec in records if rec.get("curve_by_rule") and not rec["curve_remarks"]],
+               "groupings": [rec["title"]["label"] for rec in records if rec.get("grouping_by_rule")],
+               # 1.27.0 (DEC-106): the curves taken WITH a warning: the one yes keeps them unless one is left out
+               "warned": [{"label": rec["title"]["label"], "why": rec["curve"]["warnings"]} for rec in records
+                          if rec.get("curve_by_rule") and not rec["curve_remarks"] and rec["curve"]["warnings"]]}
+    one_by_one = [{"label": rec["title"]["label"], "remarks": rec["curve_remarks"]} for rec in records
+                  if rec["curve_remarks"]]
     return {"beamtime": str(folder), "built": built, "stale": bool(stale), "records": records, "totals": totals,
             "needs_first": sorted(first.values(), key=lambda r: (-r["records"], r["field"])),
             "questions_left": questions_left, "questions_unread": questions_unread,
-            "completeness_held": completeness_held, "groups_asked": asked_groups, "curves_waiting": waiting_curves,
+            "completeness_held": completeness["held"], "completeness": completeness,
+            "groups_asked": asked_groups, "not_records": not_records, "curves_waiting": waiting_curves,
+            "end_yes": end_yes, "curves_one_by_one": one_by_one,
             "guesses": sorted(guesses.values(), key=lambda r: (r["label"] != "guess", -r["records"], r["field"])),
             "older_format": B.needs_format_upgrade(bundle), "format": bundle.get("format_version"),
             "data_checks": checks,
@@ -417,6 +780,136 @@ def page_data(bundle_dir: Path) -> dict:
             "counter_deduction": _counter_said(bundle),
             # slice 5f (final review): the scientist's answers an ex situ record leaves out, said
             "answers_not_in_records": [x["statement"] for x in R.ex_situ_dropped_answers(bundle, composed)]}
+
+
+def _condition_conflicts(bundle: Mapping, g: Mapping) -> list:
+    try:
+        return list(B.group_condition_conflicts(bundle, g))
+    except Exception:  # noqa: BLE001
+        return []
+
+
+_GENERIC_DISAGREEMENT = ("disagree about a condition", "read a condition two ways")
+
+
+def _group_why(bundle: Mapping, g: Mapping) -> list[str]:
+    """Why a grouping is asked, naming the condition its files read two ways (review, minor) instead of "a
+    condition"."""
+    from . import completeness as CP
+
+    problems = list(B.group_problems(bundle, g) or ())
+    named = list(dict.fromkeys(CP.words(str(c.get("condition"))) for c in _condition_conflicts(bundle, g)))
+    if named:
+        problems = [p for p in problems if not any(x in p for x in _GENERIC_DISAGREEMENT)]
+        problems.insert(0, f"its files read {', '.join(named)} two ways")
+    return problems or ["it waits for your look"]
+
+
+def _never_reasons(bundle: Mapping) -> dict[str, str]:
+    from . import questions as Q
+
+    try:
+        return Q.cannot_export_reasons(bundle)
+    except Exception:  # noqa: BLE001 - the words are a nicety
+        return {}
+
+
+def _gates(bundle: Mapping, reports: Mapping) -> dict:
+    """The local completeness gate per group, from the compositions ``questions.consolidate`` already made."""
+    from . import completeness as CP
+
+    try:
+        return CP.gates(bundle, reports)
+    except Exception:  # noqa: BLE001 - the page then says nothing about it
+        return {}
+
+
+def held_after_asks(gate_of: Mapping[str, Mapping], questions: Sequence[Mapping],
+                    record_ids: Iterable[str] | None = None) -> dict:
+    """slice 5g (item 4): the local completeness check AFTER the open asks are answered: ``{"held", "held_records",
+    "held_groupings", "conditions": {words: groups}, "questions"}``: the groups still held by a distinguishing
+    condition no BLOCKING question fills (a blocking question marked with ``completeness`` fills its conditions for
+    its groups), counted apart as the page's records (``record_ids``; all of them when ``None``) and the groupings
+    still asked (review I4), and how many later answers fill them (``completeness.answers_needed`` over the questions
+    that are not blocking). Pure."""
+    from . import completeness as CP
+
+    settled = {(gid, c) for q in questions if q.get("blocking") and isinstance(q.get("completeness"), Mapping)
+               for gid in q["completeness"].get("group_ids") or () for c in q["completeness"].get("conditions") or ()}
+    held, by_words, held_ids = 0, {}, []
+    for gid, gate in gate_of.items():
+        if gate.get("ready"):
+            continue
+        left = [r for r in gate.get("conditions") or () if r.get("state") == CP.OPEN and (gid, r.get("condition")) not in settled]
+        if not left:
+            continue
+        held += 1
+        held_ids.append(gid)
+        for w in dict.fromkeys(CP.words(str(r.get("condition"))) for r in left):
+            by_words[w] = by_words.get(w, 0) + 1
+    later = [q for q in questions if q.get("completeness") and not q.get("blocking") and not q.get("informational")]
+    recs = set(record_ids) if record_ids is not None else set(held_ids)
+    on_page = sum(1 for g in held_ids if g in recs)
+    return {"held": held, "held_records": on_page, "held_groupings": held - on_page,
+            "conditions": dict(sorted(by_words.items(), key=lambda kv: (-kv[1], kv[0]))),
+            "questions": CP.answers_needed(later)["answers"] if later else 0}
+
+
+def _run_of_targets(bundle: Mapping) -> dict[str, Any]:
+    out: dict[str, Any] = {c["candidate_id"]: c.get("run_id") for c in bundle.get("candidates") or () if "candidate_id" in c}
+    out.update({m["value_id"]: m.get("run_id") for m in bundle.get("missing_values") or () if "value_id" in m})
+    return out
+
+
+#: an ask's parenthesis this long (or naming this many items) is a list of names: folded behind "show the N"
+_LONG_PAREN = re.compile(r"\s*\(([^()]{48,}|[^()]*,[^()]*,[^()]*)\)")
+
+
+def short_ask(ask: str) -> tuple[str, str | None]:
+    """slice 5g (item 5): ``(the ask in one line, the list it named or None)``: a long parenthesis (file names, "files
+    88-91", "no. 01, 02, …") is taken out of the line and shown behind a disclosure."""
+    m = _LONG_PAREN.search(ask)
+    if m is None:
+        return ask, None
+    return (ask[:m.start()] + ask[m.end():]).strip(), m.group(1).strip()
+
+
+def open_asks(bundle: Mapping, blocking: Sequence[Mapping], asks: Sequence[str]) -> list[dict]:
+    """slice 5g (items 3 and 5): the blocking questions as the page's asks: ``{"ask", "about", "questions",
+    "measurements", "listed"?}``, one per distinct ask (one line each, with the count; the measurements it names, to
+    show behind "show the N measurements"). While the beamtime's environment convention is open, a measurement's own
+    environment question is shown only for the measurements the convention does not reach (none: not shown). Pure."""
+    runs = {r.get("run_id"): r for r in bundle.get("runs") or ()}
+    run_of = _run_of_targets(bundle)
+    env_q = next((q for q in blocking if q.get("kind") == "environment_convention"), None)
+    covered = set(env_q.get("covers_value_ids") or ()) if env_q is not None else set()
+
+    def stems(ids: Sequence[str]) -> list[str]:
+        rids = list(dict.fromkeys(r for i in ids if (r := run_of.get(i)) is not None))
+        return [str((runs.get(r) or {}).get("stem") or r) for r in rids]
+
+    by_ask: dict[str, dict] = {}
+    for q, ask in zip(blocking, asks):
+        ids = [str(t.get("id")) for t in q.get("targets") or () if t.get("kind") in ("candidate", "missing_value")]
+        about = int((q.get("applies_to") or {}).get("runs") or 0)
+        if q.get("kind") == "environment_convention":
+            ids = list(q.get("covers_value_ids") or ())
+        elif env_q is not None and q.get("target_field_path") == B.ENVIRONMENT_PATH:
+            left = [i for i in ids if i not in covered]
+            if not left:
+                continue  # the convention asks every measurement it asks about: one ask, not two
+            # counted from what it still asks (a question built from several measurements' questions sums their
+            # counts as they were before the convention took its share)
+            ids = left
+            about = len(stems(left)) or about
+        line, listed = short_ask(ask)
+        row = by_ask.setdefault(line, {"ask": line, "about": 0, "questions": 0, "measurements": []})
+        row["about"] += about
+        row["questions"] += 1
+        row["measurements"] += [s for s in stems(ids) if s not in row["measurements"]]
+        if listed and not row.get("listed"):
+            row["listed"] = listed
+    return list(by_ask.values())
 
 
 def _counter_said(bundle: Mapping) -> str | None:
@@ -465,72 +958,140 @@ def _e(x: Any) -> str:
     return html.escape(str(x), quote=True)
 
 
+def _plural(n: int, one: str, many: str | None = None) -> str:
+    return f"{n} {one if n == 1 else (many or one + 's')}"
+
+
 def _marker(colour: str, label: str) -> str:
     return (f'<span class="mark mark-{_e(colour)}"><span class="dot" aria-hidden="true"></span>'
             f'{_e(LABELS.get(label, label))}</span>')
 
 
+#: a source's words longer than this show their first clause, the rest behind "why"
+_SHORT_SOURCE = 90
+
+
 def _source(src: Mapping) -> str:
-    out = _e(src.get("text") or "")
-    if src.get("quote"):
-        out += f'<q>{_e(src["quote"])}</q>'
-    if src.get("where"):
-        out += f'<span class="where">{_e(src["where"])}</span>'
-    return out
+    """Where a value came from: one short line (the file and line, or the rule's first clause), the full derivation
+    and its quote behind a "why" disclosure (slice 5g, item 7)."""
+    text = str(src.get("text") or "")
+    where, quote = src.get("where"), src.get("quote")
+    head = re.split(r"[:;]| \(", text, maxsplit=1)[0].strip() if text else ""
+    if where:
+        line = f'<span class="where">{_e(where)}</span>'
+    elif head and len(head) <= _SHORT_SOURCE:
+        line = _e(head[:1].upper() + head[1:])
+    else:
+        line = ""
+    more = quote or (text and (where or head != text or len(head) > _SHORT_SOURCE))
+    if not more:
+        return line
+    inner = _e(text[:1].upper() + text[1:]) if text else ""
+    if quote:
+        inner += f'<q>{_e(quote)}</q>'
+    return f'{line}<details class="why"><summary>why</summary><p>{inner}</p></details>'
 
 
 def _row(r: Mapping) -> str:
     ask = f'<span class="ask">{_e(r["ask"])}</span>' if r.get("ask") else ""
+    cmd = ""  # a record's own process command names its group id: kept in the data for Claude, never shown
     return (f'<tr class="c-{_e(r["colour"])}"><td class="m">{_marker(r["colour"], r["label"])}</td>'
             f'<th scope="row">{_e(r["field"])}</th><td class="v">{_e(r["value"])}</td>'
-            f'<td class="s">{ask}{_source(r["source"])}</td></tr>')
+            f'<td class="s">{ask}{_source(r["source"])}{cmd}</td></tr>')
 
 
-def _counts(c: Mapping, *, big: bool = False) -> str:
+def _counts(c: Mapping, *, big: bool = False, tag: str = "p") -> str:
     parts = []
     for colour, label in ((B.COLOUR_GREEN, "certain"), (B.COLOUR_YELLOW, "to glance at"), (B.COLOUR_RED, "need you"),
                           (B.COLOUR_GREY, "not stated, optional")):
         parts.append(f'<span class="count mark-{colour}"><span class="dot" aria-hidden="true"></span>'
                      f'<b>{int(c.get(colour) or 0)}</b> {label}</span>')
-    return f'<p class="{"counts big" if big else "counts"}">' + "".join(parts) + "</p>"
+    return f'<{tag} class="{"counts big" if big else "counts"}">' + "".join(parts) + f"</{tag}>"
 
 
-def _record(rec: Mapping, open_: bool) -> str:
+def _list_disclosure(names: Sequence[str], what: str = "measurement", *, listed: str | None = None) -> str:
+    """"show the N measurements": a long list of names behind a disclosure (item 5)."""
+    if names:
+        shown = ", ".join(names[:200]) + (f", and {len(names) - 200} more" if len(names) > 200 else "")
+        return (f'<details class="names"><summary>show the {_plural(len(names), what)}</summary>'
+                f"<p>{_e(shown)}</p></details>")
+    if listed:
+        return f'<details class="names"><summary>show the list</summary><p>{_e(listed)}</p></details>'
+    return ""
+
+
+def _sections(rec: Mapping) -> list[tuple[str, list[Mapping]]]:
+    """The record's rows under their plain headings: within one, what needs you, then mine to check, then certain;
+    the headings with something red first, then yellow, then in their usual order (item 7)."""
+    rows = [*rec["needs"], rec["grouping"], *rec["rows"]]
+    order = [name for name, _ in SECTIONS] + ["Other"]
+    by: dict[str, list[Mapping]] = {}
+    for r in rows:
+        by.setdefault(r.get("section") or section_of(str(r.get("path") or "")), []).append(r)
+    for rs in by.values():
+        rs.sort(key=lambda r: _COLOUR_ORDER.get(r["colour"], 9))
+    return sorted(by.items(), key=lambda kv: (min(_COLOUR_ORDER.get(r["colour"], 9) for r in kv[1]),
+                                              order.index(kv[0]) if kv[0] in order else 99))
+
+
+def _picture_html(p: Mapping, alt: str) -> str:
+    if p.get("svg"):
+        fig = p["svg"]
+    elif p.get("plot"):
+        fig = f'<img src="{p["plot"]}" alt="{_e(alt)}">'
+    else:
+        fig = '<p class="muted">No drawing of this curve could be made from its files.</p>'
+    files = list(dict.fromkeys(Path(f).name for f in p.get("files") or ()))
+    note = (f'<p class="muted small">The full plot (each scan, the merged curve and the normalised result) is in the '
+            f'bundle\'s processing folder for this record: {_e(", ".join(files))}.</p>' if files else "")
+    return f'<figure class="pic">{fig}{note}</figure>'
+
+
+def _record(rec: Mapping, open_: bool = False) -> str:
     t = rec["title"]
-    head = _e(t["sample"] or "sample not stated")
+    head = _e(t["sample"] or t.get("files_say") or "sample not stated")
+    by_files = (' <span class="muted by-files">(as the file names write it)</span>'
+                if not t["sample"] and t.get("files_say") else "")
     cond = " · ".join(_e(c) for c in t["conditions"]) or "conditions not stated"
-    body = ['<table class="fields"><thead><tr><th scope="col">Colour</th><th scope="col">Field</th>'
-            '<th scope="col">Value</th><th scope="col">Where it came from</th></tr></thead><tbody>']
-    body += [_row(r) for r in rec["needs"]]
-    body.append(_row(rec["grouping"]))
-    body += [_row(r) for r in rec["rows"]]
-    body.append("</tbody></table>")
+    if t.get("files_conditions"):
+        cond += (f' <span class="muted">· file names: {" · ".join(_e(c) for c in t["files_conditions"])}</span>')
+    body = []
+    cols = ('<colgroup><col class="c1"><col class="c2"><col class="c3"><col></colgroup>')
+    for k, (name, rows) in enumerate(_sections(rec)):
+        # one table per heading, the columns aligned across them; the column names are shown above the first only
+        body.append(f'<h3 class="sec">{_e(name)}</h3><table class="fields rec">{cols}<thead{"" if k == 0 else " class=sr"}>'
+                    '<tr><th scope="col">Colour</th><th scope="col">Field</th><th scope="col">Value</th>'
+                    '<th scope="col">Where it came from</th></tr></thead><tbody>'
+                    + "".join(_row(r) for r in rows) + "</tbody></table>")
     if rec["optional"]:
         body.append(f'<details class="optional"><summary>{len(rec["optional"])} field(s) not stated — optional, '
-                    'nothing needed</summary><table class="fields"><tbody>'
+                    'nothing needed</summary><table class="fields rec"><tbody>'
                     + "".join(_row(r) for r in rec["optional"]) + "</tbody></table></details>")
     c = rec.get("curve")
     if c:
         drops = "".join(f'<li>{_e(d["scan"])} left out by {_e(d["by"])}'
                         + (f': {_e("; ".join(d["reasons"]))}' if d["reasons"] else "") + "</li>"
                         for d in c["scans"]["dropped"])
-        plot = (f'<img src="{c["plot"]}" alt="The processed curve: each scan, the merged curve and the normalised result">'
-                if c.get("plot") else '<p class="muted">No plot file was made for this curve.</p>')
-        body.append(f'<section class="curve"><h4>The processed curve {_marker(c["colour"], c["label"])}</h4>'
-                    f'<p>{_e(c["source"])}</p><p class="statement">{_e(c["statement"])}</p>'
+        body.append(f'<section class="curve"><h3>The processed curve {_marker(c["colour"], c["label"])}</h3>'
+                    f'<p>{_e(str(c["source"])[:1].upper() + str(c["source"])[1:])}</p><p class="statement">{_e(c["statement"])}</p>'
                     + (f'<p class="quick-merge">{_e(c["quick_merge"])}</p>' if c.get("quick_merge") else "")
-                    + f'{plot}'
-                    f'<p>{c["scans"]["kept"]} scan(s) kept' + (f', {len(c["scans"]["dropped"])} left out:</p><ul>{drops}</ul>'
-                                                              if drops else ", none left out.</p>")
+                    + ('<ul class="plain warnings">' + "".join(f"<li><b>Warning:</b> {_e(w)}.</li>"
+                                                              for w in c.get("warnings") or ()) + "</ul>"
+                       if c.get("warnings") else "")
+                    + _picture_html(c, "The processed curve: each scan, the merged curve and the normalised result")
+                    + f'<p>{c["scans"]["kept"]} scan(s) kept' + (f', {len(c["scans"]["dropped"])} left out:</p><ul>{drops}</ul>'
+                                                                if drops else ", none left out.</p>")
                     + _measured_table(c.get("measured") or ()) + "</section>")
     elif rec.get("curve_waits"):
-        body.append('<section class="curve"><h4>The processed curve ' + _marker(B.COLOUR_RED, "needs")
-                    + '</h4><p>It has a warning, so I did not put it in: '
-                    + _e("; ".join(rec["curve_waits"])) + ".</p></section>")
+        body.append('<section class="curve"><h3>The processed curve ' + _marker(B.COLOUR_RED, "needs")
+                    + '</h3><p>It has a warning, so I did not put it in: '
+                    + _e("; ".join(rec["curve_waits"])) + ".</p>"
+                    + (_picture_html(rec["waiting_picture"], "The processed curve that has a warning")
+                       if rec.get("waiting_picture") else "") + "</section>")
     n = rec["counts"]
-    summary = (f'<summary><span class="rt">{head}</span><span class="rc">{cond}</span>'
-               f'<span class="rm">{rec["measurements"]} measurement(s) · {_e(t["label"])}</span>'
-               f'<span class="rn">{_counts(n)}</span></summary>')
+    summary = (f'<summary><span class="rt">{head}{by_files}</span><span class="rc">{cond}</span>'
+               f'<span class="rm">{_plural(rec["measurements"], "measurement")} · {_e(t["label"])}</span>'
+               f'<span class="rn">{_counts(n, tag="span")}</span></summary>')
     return f'<details class="record"{" open" if open_ else ""}>{summary}<div class="rb">{"".join(body)}</div></details>'
 
 
@@ -541,29 +1102,55 @@ def _measured_table(rows: Sequence[Mapping]) -> str:
                    + (f'<span class="where">relative to {_e(r["relative_to"])}</span>' if r.get("relative_to") else "")
                    + f'</td><td class="v">{_e(r["uncertainty"])}</td><td class="s">{_e(r["how"])}</td></tr>'
                    for r in rows)
-    return ('<h4>Measured from this curve</h4><table class="fields measured"><thead><tr><th scope="col">What</th>'
-            '<th scope="col">Value</th><th scope="col">Uncertainty</th><th scope="col">How it was made</th></tr>'
-            f"</thead><tbody>{body}</tbody></table>")
+    return ('<h3>Measured from this curve</h3><div class="tablewrap"><table class="fields measured"><thead><tr>'
+            '<th scope="col">What</th><th scope="col">Value</th><th scope="col">Uncertainty</th>'
+            f'<th scope="col">How it was made</th></tr></thead><tbody>{body}</tbody></table></div>')
+
+
+def _rate(x: Any) -> str:
+    return f"{x:,.0f}" if isinstance(x, (int, float)) and x >= 100 else f"{x:.3g}" if isinstance(x, (int, float)) else "—"
 
 
 def _checks_section(checks: Mapping) -> list[str]:
-    """slice 5e (DEC-104): the beamtime's measured-data checks, for a look. Never counted as needing you."""
+    """slice 5e (DEC-104): the beamtime's measured-data checks, for a look. Never counted as needing you. slice 5g
+    (item 6): what they share is said once at the top (the count-rate ladder as a small table, the gain assumption);
+    each item is one or two lines with its numbers, under its check's title."""
     items = [i for i in checks.get("items") or () if isinstance(i, Mapping)]
+    shared = checks.get("shared") if isinstance(checks.get("shared"), Mapping) else {}
     out = ['<h2>What the measured data shows</h2>',
-           '<p class="lede">Checks of the measured data across this beamtime, for your look. They are evidence: none '
-           "changes a value or holds a record back.</p>"]
+           f'<p class="lede">{_e(shared.get("said") or "Checks of the measured data across this beamtime, for your look. They are evidence: none changes a value or holds a record back.")}</p>']
     if checks.get("unread"):
         out.append("<p>The measured-data checks could not be read just now.</p>")
+    lad = shared.get("ladder") or {}
+    if items and lad:
+        rows = "".join(f'<tr><th scope="row">filter {_e(f)}</th><td class="v">{_rate(r.get("median"))}</td>'
+                       f'<td class="v">{_rate(r.get("min"))} – {_rate(r.get("max"))}</td><td class="v">{_e(r.get("scans"))}</td></tr>'
+                       for f, r in lad.items())
+        ref = shared.get("gain_reference")
+        out.append('<div class="shared"><p>The I0 count rate per second at each filter setting, as this beamtime\'s '
+                   "scans state it in their headers (leaving out every run whose filter is in question)"
+                   + (f"; rates at another stated I0 gain are scaled to gain {ref:.3g}" if isinstance(ref, (int, float)) else "")
+                   + '. Each filter check below compares a run\'s rate with these:</p><div class="tablewrap">'
+                   '<table class="fields ladder"><thead><tr><th scope="col">Filter</th><th scope="col">Median per s</th>'
+                   '<th scope="col">Range</th><th scope="col">Scans</th></tr></thead><tbody>'
+                   f'{rows}</tbody></table></div></div>')
+    if items and shared.get("gain_assumption"):
+        out.append(f'<p class="muted">{_e(shared["gain_assumption"])}</p>')
     if items:
-        lis = []
-        for i in items[:60]:
-            recs = i.get("records") or []
-            q = f'<span class="ask">{_e(i["question"])}</span>' if i.get("question") else ""
-            lis.append(f'<li class="check"><b>{_e(i.get("title") or "")}</b>{q} {_e(i.get("said") or "")}'
-                       + (f' <span class="muted">({_e(", ".join(recs[:6]))}'
-                          + (f" and {len(recs) - 6} more" if len(recs) > 6 else "") + ")</span>" if recs else "")
-                       + "</li>")
-        out.append('<ul class="plain checks">' + "".join(lis) + "</ul>")
+        by_title: dict[str, list[Mapping]] = {}
+        for i in items[:80]:
+            by_title.setdefault(str(i.get("title") or ""), []).append(i)
+        for title, its in by_title.items():
+            lis = []
+            for i in its:
+                recs = i.get("records") or []
+                q = f'<span class="ask">{_e(i["question"])}</span>' if i.get("question") else ""
+                lis.append(f'<li class="check">{q}{_e(i.get("brief") or i.get("said") or "")}'
+                           + (f' <span class="muted">({_e(", ".join(recs[:4]))}'
+                              + (f" and {len(recs) - 4} more" if len(recs) > 4 else "") + ")</span>" if recs else "")
+                           + "</li>")
+            out.append(f'<h3>{_e(title)} <span class="muted">({len(its)})</span></h3><ul class="plain checks">'
+                       + "".join(lis) + "</ul>")
     elif not checks.get("unread"):
         out.append("<p>Nothing across this beamtime's measured data needs your look.</p>")
     for sk in checks.get("skipped") or ():
@@ -583,10 +1170,13 @@ body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 -apple-system,B
 ::selection{background:var(--focus);color:var(--bg)}
 main{max-width:1120px;margin:0 auto;padding:24px 16px 64px}
 h1{font-size:1.6rem;line-height:1.2;margin:0 0 4px;text-wrap:balance}
-h2{font-size:1.15rem;margin:32px 0 8px}
-h4{font-size:1rem;margin:16px 0 6px;display:flex;gap:10px;align-items:center}
+h2{font-size:1.15rem;margin:36px 0 8px;text-wrap:balance}
+h3{font-size:1rem;margin:20px 0 4px}
+.rb h3,h4{font-size:1rem;margin:16px 0 6px;display:flex;gap:10px;align-items:center}
+.rb h3.sec{font-size:.95rem;margin:20px 0 2px}
 p{margin:6px 0;max-width:75ch}
 .muted,.where{color:var(--muted)}
+.small{font-size:.85rem}
 .lede{color:var(--muted);margin-bottom:12px}
 .counts{display:flex;flex-wrap:wrap;gap:6px 16px;margin:8px 0;max-width:none}
 .counts.big{font-size:1.05rem}
@@ -597,16 +1187,33 @@ p{margin:6px 0;max-width:75ch}
 .mark-grey .dot{background:var(--n)}
 .mark.mark-green{background:var(--g-bg);color:var(--g)}.mark.mark-yellow{background:var(--y-bg);color:var(--y)}
 .mark.mark-red{background:var(--r-bg);color:var(--r)}.mark.mark-grey{background:var(--n-bg);color:var(--n)}
-ul.plain{margin:6px 0;padding:0;list-style:none}ul.plain li{margin:5px 0}
+ul.plain{margin:6px 0;padding:0;list-style:none}ul.plain li{margin:6px 0}
+ul.plain li,details.names p,.rm,.rt,.statement,.pic p{overflow-wrap:anywhere}
+ul.asks li{display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px;align-items:baseline}
+.note ul.plain{margin:4px 0 0}
+ul.asks li details.names{display:inline;margin-left:6px}ul.asks li details.names[open]{display:block;margin:2px 0 0}
 .ask{display:block;font-weight:600}
 q{display:block;font-style:normal;quotes:"\\201C" "\\201D"}
 q::before{content:open-quote}q::after{content:close-quote}
 .where{display:block;font-size:.85rem}
+details>summary{cursor:pointer}
+details.why,details.names{margin-top:2px}
+details.why>summary,details.names>summary{color:var(--muted);font-size:.85rem;width:fit-content;max-width:100%}
+details.why>summary:hover,details.names>summary:hover{color:var(--fg)}
+details.why p,details.names p{font-size:.9rem;margin:4px 0}
+.legend{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:6px 20px;margin:8px 0 0;padding:0;
+list-style:none}.legend li{display:flex;flex-direction:column;gap:2px}.legend li span.muted{font-size:.9rem}
+.box{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:12px 16px;margin-top:16px}
+.box h2{margin-top:4px}
+.note{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:10px 14px;margin:12px 0}
 details.record{background:var(--panel);border:1px solid var(--line);border-radius:6px;margin:10px 0}
-details.record>summary{cursor:pointer;padding:10px 14px;display:grid;grid-template-columns:1fr auto;gap:2px 16px;
-list-style:none}
+details.record>summary{padding:10px 14px;display:grid;grid-template-columns:1fr auto;gap:2px 16px;list-style:none}
 details.record>summary::-webkit-details-marker{display:none}
-.rt{font-weight:700;font-size:1.05rem}.rc{grid-column:1}.rm{grid-column:1;color:var(--muted);font-size:.9rem}
+details.record>summary .rt::before{content:"";display:inline-block;width:0;height:0;margin-right:8px;
+vertical-align:middle;border-left:6px solid var(--muted);border-top:5px solid transparent;
+border-bottom:5px solid transparent;transition:transform .15s ease-out}
+details.record[open]>summary .rt::before{transform:rotate(90deg)}
+.rt{font-weight:700;font-size:1.05rem}.by-files{font-weight:400;font-size:.85rem}.rc{grid-column:1}.rm{grid-column:1;color:var(--muted);font-size:.9rem}
 .rn{grid-column:2;grid-row:1/4;align-self:center}.rn .counts{margin:0;justify-content:flex-end;font-size:.85rem}
 .rb{padding:0 14px 14px}
 table.fields{width:100%;border-collapse:collapse;margin:6px 0}
@@ -614,20 +1221,33 @@ table.fields th,table.fields td{text-align:left;vertical-align:top;padding:7px 8
 table.fields thead th{font-size:.8rem;color:var(--muted);font-weight:600;border-top:0}
 table.fields th[scope=row]{font-weight:600;width:22%}
 td.m{width:1%;white-space:nowrap}td.v{width:24%;overflow-wrap:anywhere}td.s{overflow-wrap:anywhere}
-details.optional{margin-top:8px}details.optional summary{cursor:pointer;color:var(--muted)}
-.curve img{max-width:100%;height:auto;border:1px solid var(--line);border-radius:4px;background:#fff}
+table.rec{table-layout:fixed}table.rec col.c1{width:9.5rem}table.rec col.c2{width:22%}table.rec col.c3{width:22%}
+table.rec th[scope=row],table.rec td.v,table.rec td.m{width:auto}
+thead.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+table.ladder{max-width:560px}table.ladder th[scope=row]{width:auto}table.ladder td.v{width:auto}
+details.optional{margin-top:8px}details.optional summary{color:var(--muted)}
+.pic{margin:8px 0;overflow-x:auto}.tablewrap{overflow-x:auto}
+.curve li,.curve p{overflow-wrap:anywhere}.curve img{max-width:100%;height:auto;border:1px solid var(--line);border-radius:4px;background:#fff}
+.curve-svg{display:block;width:100%;max-width:560px;min-width:400px;height:auto;border:1px solid var(--line);border-radius:4px;
+background:var(--bg)}.curve-svg .pl{fill:none;stroke:var(--fg);stroke-width:1.6;stroke-linejoin:round}
+.curve-svg .pa{stroke:var(--line);stroke-width:1}.curve-svg .pe{stroke:var(--y);stroke-width:1;stroke-dasharray:4 3}
+.curve-svg .pt{fill:var(--muted);font-size:12px}
 .statement{color:var(--muted)}
 ul.checks li{margin:8px 0}
-.how{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:12px 16px;margin-top:24px}
 :focus-visible{outline:2px solid var(--focus);outline-offset:2px}
 @media (max-width:720px){details.record>summary{grid-template-columns:1fr}.rn{grid-column:1;grid-row:auto}
-.rn .counts{justify-content:flex-start}table.fields thead{display:none}table.fields tr{display:grid;
-grid-template-columns:auto 1fr;gap:2px 8px;border-top:1px solid var(--line);padding:6px 0}table.fields th,
-table.fields td{border:0;padding:2px 4px;width:auto}td.s{grid-column:1/3}}
-@media print{body{background:#fff;color:#000;font-size:11px}main{max-width:none;padding:0}
+.rn .counts{justify-content:flex-start}table.rec thead{display:none}table.rec tr{display:grid;
+grid-template-columns:auto 1fr;gap:2px 8px;border-top:1px solid var(--line);padding:6px 0}table.rec th,
+table.rec td{border:0;padding:2px 4px;width:auto}table.rec td.v{grid-column:2}table.rec td.s{grid-column:1/3}
+table.rec,table.rec tbody{display:block}table.rec colgroup{display:none}
+table.measured,table.ladder{min-width:520px}table.ladder{min-width:360px}}
+@media (prefers-reduced-motion:reduce){details.record>summary .rt::before{transition:none}}
+@media print{:root,:root:not([data-theme="light"]){--bg:#fff;--fg:#000;--muted:#444;--line:#999;--panel:#fff;
+--g:#1f7a3f;--g-bg:#e6f3ea;--y:#7a5600;--y-bg:#fbf1d6;--r:#b3261e;--r-bg:#fbe7e5;--n:#444;--n-bg:#ececea}
+body{background:#fff;color:#000;font-size:11px}main{max-width:none;padding:0}
 details.record{break-inside:avoid-page;border-color:#999}details.record>summary{padding:6px 0}
 details>*:not(summary){display:block!important}details.optional>table{display:table!important}
-.how{display:none}}
+details.why>summary,details.names>summary{display:none}.how-change{display:none}}
 """
 
 
@@ -637,19 +1257,168 @@ PRINT_SCRIPT = ("<script>(function(){var o=[];addEventListener('beforeprint',fun
                 "document.querySelectorAll('details:not([open])'));o.forEach(function(d){d.open=true})});"
                 "addEventListener('afterprint',function(){o.forEach(function(d){d.open=false})})})()</script>")
 
+#: slice 5g (item 8): the four states, each with its text labels (never colour alone)
+LEGEND: Sequence[tuple[str, tuple[str, ...], str]] = (
+    (B.COLOUR_GREEN, ("read", "answer"), "Certain: read word for word from your files, or your own answer."),
+    (B.COLOUR_YELLOW, ("guess", "worked", "carried"),
+     "Mine to check: a guess, something I worked out, or carried over from an answer. Ready to send, not confirmed."),
+    (B.COLOUR_RED, ("needs",), "The record needs it and nobody knows it yet."),
+    (B.COLOUR_GREY, ("optional",), "Not stated in your files, and the record does not need it."),
+)
+
+
+def _legend() -> str:
+    lis = "".join("<li><span>" + " ".join(_marker(colour, k) for k in keys) + f'</span><span class="muted">{_e(words)}</span></li>'
+                  for colour, keys, words in LEGEND)
+    return ('<section class="box legend-box" aria-labelledby="how-to-read"><h2 id="how-to-read">How to read this page</h2>'
+            "<p>Every field of every record, with its colour, its words and where it came from. Each record opens on "
+            f'a click.</p><ul class="legend">{lis}</ul></section>')
+
+
+#: review I4: what to answer for each distinguishing condition the completeness check still wants
+def _condition_answer(words: str) -> str:
+    return f"give {words} for each record, or say to leave it out on purpose"
+
+
+def _asks_section(data: Mapping) -> list[str]:
+    """What needs you first: one line per ask with its count; long lists folded (items 1, 2, 4, 5)."""
+    out = ['<h2>What needs you first</h2>']
+    red = _marker(B.COLOUR_RED, "needs")
+    items = []
+    for r in data["needs_first"]:
+        if r.get("unprocessed"):
+            # review I3: one line for the records with no processed curve yet
+            items.append(f'<li>{red} <div>{_plural(r["records"], "record")} {"has" if r["records"] == 1 else "have"} no '
+                         f'processed curve yet: ask Claude to process {"it" if r["records"] == 1 else "them"} '
+                         '<span class="muted">(<code>isaac process &lt;bundle_dir&gt; --source &lt;the beamtime folder&gt; '
+                         "--group &lt;its group&gt;</code>; each record names its own)</span></div></li>")
+            continue
+        items.append(f'<li>{red} <div><b>{_e(r["field"])}</b>: {_e(r["ask"])} '
+                     f'<span class="muted">({_plural(r["records"], "record")})</span></div></li>')
+    for q in data["questions_left"]:
+        n = len(q.get("measurements") or ())
+        about = int(q.get("about") or 0)
+        count = (f' <span class="muted">({_plural(about, "measurement")})</span>' if about else
+                 f' <span class="muted">({_plural(n, "measurement")})</span>' if n else "")
+        if q.get("questions", 1) > 1 and not about:
+            count = f' <span class="muted">(asked {q["questions"]} times, one for each measurement)</span>'
+        if about and re.search(rf"\b{about} measurements?\b", str(q["ask"])):
+            count = ""  # the ask already says how many (the beamtime's convention question)
+        items.append(f'<li>{red} <div>{_e(q["ask"])}{count}'
+                     + _list_disclosure(q.get("measurements") or (), listed=q.get("listed")) + "</div></li>")
+    groups = data.get("groups_asked") or []
+    for g in groups[:30]:
+        items.append(f'<li>{red} <div>Is {_e(g["label"])} one record? <span class="muted">'
+                     f'{_e("; ".join(g["why"]))}</span></div></li>')
+    if len(groups) > 30:
+        items.append(f'<li class="muted">…and {len(groups) - 30} more groupings.</li>')
+    curves = data.get("curves_waiting") or []
+    if curves:
+        lis = "".join(f'<li><b>{_e(c["label"])}</b>: {_e("; ".join(c["why"]))}.</li>' for c in curves)
+        items.append(f'<li>{red} <div>{_plural(len(curves), "processed curve")} '
+                     f'{"has" if len(curves) == 1 else "have"} a warning; look at each.'
+                     f'<details class="names"><summary>show the {_plural(len(curves), "curve")}</summary>'
+                     f'<ul class="plain">{lis}</ul></details></div></li>')
+    ones = data.get("curves_one_by_one") or []
+    if ones:
+        lis = "".join(f'<li><b>{_e(c["label"])}</b>: ' + "; ".join(f"“{_e(x)}”" for x in c["remarks"]) + "</li>"
+                      for c in ones)
+        items.append(f'<li>{red} <div>{_plural(len(ones), "processed curve")} '
+                     f'{"has" if len(ones) == 1 else "have"} a logbook remark that something went wrong: approve each '
+                     "on its own, with its QC status in your words, or reject it."
+                     f'<details class="names"><summary>show the {_plural(len(ones), "curve")}</summary>'
+                     f'<ul class="plain">{lis}</ul></details></div></li>')
+    if data.get("questions_unread"):
+        out.append("<p><b>The questions could not be read just now</b>, so this list may be missing some. Ask Claude "
+                   "to run <code>isaac bundle questions</code> to see them.</p>")
+    end_yes = len((data.get("end_yes") or {}).get("curves") or ())
+    if items:
+        out.append('<ul class="plain asks">' + "".join(items) + "</ul>")
+    elif end_yes:
+        # review I1: the only red left waits for the end review's one yes: never "nothing, every record has it"
+        out.append(f"<p>Nothing to answer now; your one “looks right” at the end approves the "
+                   f"{_plural(end_yes, 'processed curve')} (see the box at the end).</p>")
+    else:
+        out.append("<p>Nothing to answer here.</p>" if data.get("questions_unread") or data.get("completeness_held")
+                   else "<p>Nothing. Every record has what it needs.</p>")
+    held = int(data.get("completeness_held") or 0)
+    if held:
+        cp = data.get("completeness") or {}
+        conds = cp.get("conditions") or {}
+        recs = int(cp.get("held_records", held) or 0)
+        grps = int(cp.get("held_groupings") or 0)
+        who = " and ".join(x for x in (
+            (_plural(recs, "record") + (" on this page" if grps else "")) if recs else "",
+            f"{_plural(grps, 'grouping')} still asked above" if grps else "") if x)
+        later = int(cp.get("questions") or 0)
+        lis = "".join(f"<li><b>{_e(w[:1].upper() + w[1:])}</b> (in {n}): {_e(_condition_answer(w))}.</li>"
+                      for w, n in list(conds.items())[:8])
+        out.append(f'<div class="note"><p><b>{"After you answer these, " if items else ""}{_e(who)} would still be '
+                   "held back when the records are written.</b> Each is one of several records of the same sample, and "
+                   "nothing in it says yet what tells it apart from the others. "
+                   + (f"Claude asks {_plural(later, 'question')} for these next." if later else "Tell Claude in the chat.")
+                   + (" What to answer:</p>" f'<ul class="plain">{lis}</ul>' if lis else "</p>") + "</div>")
+    nr = data.get("not_records") or []
+    if nr:
+        lis = "".join(f'<li><b>{_e(x["label"])}</b>: {_e(x["why"])}</li>' for x in nr[:200])
+        out.append(f'<details class="names not-records"><summary>Not records (standards and alignment): '
+                   f'{_plural(len(nr), "group")}, nothing to answer</summary><p class="muted">These measurements never '
+                   'become a record of their own; they stay in the bundle as evidence (a standard can still give a '
+                   f'record its edge shift).</p><ul class="plain">{lis}</ul></details>')
+    return out
+
+
+def _end_yes_box(data: Mapping) -> str:
+    """slice 5g (item 1): what the end review's ONE yes approves and confirms (DEC-101), in one line."""
+    ey = data.get("end_yes") or {}
+    curves, groups = list(ey.get("curves") or ()), list(ey.get("groupings") or ())
+    if not curves and not groups:
+        return ""
+    what = []
+    if curves:
+        what.append(f"approves {'this processed curve' if len(curves) == 1 else f'these {len(curves)} processed curves'}"
+                    " (QC status valid)")
+    if groups:
+        what.append(f"confirms {'the grouping' if len(groups) == 1 else f'the {len(groups)} groupings'} I chose")
+    names = list(dict.fromkeys(curves + groups))
+    warned = list(ey.get("warned") or ())
+    said_warned = ""
+    if warned:
+        # 1.27.0 (DEC-106): curves taken WITH a warning: kept by the yes unless the scientist leaves one out
+        lis = "".join(f'<li><b>{_e(w["label"])}</b>: {_e("; ".join(w["why"]))}.</li>' for w in warned)
+        said_warned = (f"<p>{'One of these curves was' if len(warned) == 1 else f'{len(warned)} of these curves were'} "
+                       "taken with a warning, shown beside it: say which to leave out first, or your yes keeps "
+                       f'{"it" if len(warned) == 1 else "them"}.</p><details class="names"><summary>show the '
+                       f'{_plural(len(warned), "curve")} with a warning</summary><ul class="plain">{lis}</ul></details>')
+    return ('<section class="box end-yes"><h2>Approved by your one “looks right”</h2>'
+            f"<p>Your one “looks right” at the end {' and '.join(what)}. Nothing else is needed for them; a curve or "
+            "grouping you want changed, say so first.</p>" + said_warned + _list_disclosure(names, "record")
+            + "</section>")
+
+
+def _next_box(example: str) -> str:
+    """slice 5g (item 8): what happens next, and how to change something."""
+    return ('<section class="box how"><h2>What happens next</h2><ol class="steps">'
+            "<li>Answer the asks above in the chat, in your own words. Claude records each answer and builds the "
+            "records again; then open this page again.</li>"
+            "<li>For everything else, say “looks right”. A yellow value you leave as it is goes in as it is.</li>"
+            "<li>Before anything is sent, Claude runs a final check and asks you once about every yellow value still "
+            "left.</li><li>You upload the records yourself, through the ISAAC portal.</li></ol>"
+            '<div class="how-change"><h3>How to change something</h3><p>Tell Claude in the chat, in your own words, '
+            f"for example: <i>the form of sample {_e(example)} is powder</i>, or <i>the curve of the second "
+            "measurement looks wrong</i>.</p></div></section>")
+
 
 def render_page(data: Mapping) -> str:
     """The page, as one self-contained HTML document (module docstring)."""
     t = data["totals"]
+    n_rec = len(data["records"])
     parts = [f'<h1>Review of the records: {_e(data["beamtime"])}</h1>',
-             f'<p class="lede">{len(data["records"])} record(s). Every field of every record, with where it came from. '
-             "Green is certain, yellow is mine to check, red needs you, grey is optional and not stated.</p>",
-             _counts(t, big=True),
-             '<ul class="plain">' + "".join(f'<li>{_marker(c, k)} {_e(COLOUR_WORDS[c])}</li>' for k, c in
-                                            (("read", B.COLOUR_GREEN), ("guess", B.COLOUR_YELLOW),
-                                             ("needs", B.COLOUR_RED), ("optional", B.COLOUR_GREY))) + "</ul>"]
+             f'<p class="lede">{_plural(n_rec, "record")}. What needs you comes first; then the guesses to glance at, '
+             "what the measured data shows, and every field of every record with where it came from.</p>",
+             _counts(t, big=True)]
     if data.get("older_format"):
-        parts.append(f'<p><b>This beamtime was saved by an older version of the skill ({_e(data.get("format"))}).</b> '
+        parts.append(f'<p class="note"><b>This beamtime was saved by an older version of the skill ({_e(data.get("format"))}).</b> '
                      "Ask Claude to build the records again: it brings the beamtime up to date, takes the groupings and "
                      "curves that need nothing from you, and writes this page again.</p>")
     if not data["built"]:
@@ -658,37 +1427,13 @@ def render_page(data: Mapping) -> str:
     elif data["stale"]:
         parts.append("<p><b>Your answers changed the records since they were last built.</b> Ask Claude to build them "
                      "again; this page already shows them as they would be.</p>")
-    first = ['<h2>What needs you first</h2>']
-    items = [f'<li>{_marker(B.COLOUR_RED, "needs")} <b>{_e(r["field"])}</b>: {_e(r["ask"])} '
-             f'<span class="muted">({r["records"]} record(s))</span></li>' for r in data["needs_first"]]
-    items += [f'<li>{_marker(B.COLOUR_RED, "needs")} {_e(q["ask"])}'
-              + (f' <span class="muted">(asked {q["questions"]} times, one for each measurement)</span>'
-                 if q.get("questions", 1) > 1 else
-                 f' <span class="muted">({q["about"]} measurement(s))</span>' if q.get("about") else "") + "</li>"
-              for q in data["questions_left"]]
-    items += [f'<li>{_marker(B.COLOUR_RED, "needs")} The grouping of {_e(g["label"])}: '
-              f'{_e("; ".join(g["why"]))}. Is it one record?</li>' for g in data["groups_asked"][:30]]
-    if len(data["groups_asked"]) > 30:
-        items.append(f'<li class="muted">…and {len(data["groups_asked"]) - 30} more groupings.</li>')
-    items += [f'<li>{_marker(B.COLOUR_RED, "needs")} The curve of {_e(c["label"])} has a warning: '
-              f'{_e("; ".join(c["why"]))}.</li>' for c in data["curves_waiting"]]
-    if data.get("questions_unread"):
-        first.append("<p><b>The questions could not be read just now</b>, so this list may be missing some. Ask Claude "
-                     "to run <code>isaac bundle questions</code> to see them.</p>")
-    if data.get("completeness_held"):
-        n = data["completeness_held"]
-        first.append(f"<p>{n} record{'s' if n != 1 else ''} may still be held back when the records are written: "
-                     "the local completeness check wants each condition that tells two records of one sample apart "
-                     "to be in the record, or declined.</p>")
-    first.append('<ul class="plain">' + "".join(items) + "</ul>" if items else
-                 "<p>Nothing to answer here.</p>" if data.get("questions_unread") or data.get("completeness_held") else
-                 "<p>Nothing. Every record has what it needs.</p>")
-    parts += first
+    parts.append(_legend())
+    parts += _asks_section(data)
     if data["guesses"]:
         parts.append("<h2>Guesses to glance at</h2>")
         parts.append('<ul class="plain">' + "".join(
             f'<li>{_marker(B.COLOUR_YELLOW, g["label"])} <b>{_e(g["field"])}</b>: {_e(g["value"])} '
-            f'<span class="muted">({g["records"]} record(s))</span> — {_source(g["source"])}</li>'
+            f'<span class="muted">({_plural(g["records"], "record")})</span> {_source(g["source"])}</li>'
             for g in data["guesses"][:60]) + "</ul>")
     if data.get("answers_not_in_records"):
         parts.append("<h2>Your answers not in a record</h2>")
@@ -702,14 +1447,13 @@ def render_page(data: Mapping) -> str:
         parts += _checks_section(data["data_checks"])
     if data["records"]:
         parts.append("<h2>The records</h2>")
-        parts += [_record(rec, open_=bool(rec["needs"]) or len(data["records"]) <= 3) for rec in data["records"]]
-    example = next((r["title"]["sample"] for r in data["records"] if r["title"].get("sample")), None) or "X"
-    parts.append('<section class="how"><h2>How to change something</h2><p>Tell Claude in the chat, in your own words, '
-                 f"for example: <i>the form of sample {_e(example)} is powder</i>, or <i>the curve of the second "
-                 "measurement looks wrong</i>. Claude records your answer and builds the records again; then open this page again.</p>"
-                 "<p>Your one yes to the review approves the curves I processed and the groupings I chose; a yellow value you "
-                 "leave as it is goes in as it is, and before anything is sent Claude asks you once about every yellow "
-                 "value still left.</p></section>")
+        parts.append('<p class="muted">Each record opens on a click. Inside, its fields are grouped under plain '
+                     "headings, what needs you first; “why” shows how a value was worked out.</p>")
+        parts += [_record(rec) for rec in data["records"]]
+    parts.append(_end_yes_box(data))
+    example = next((r["title"]["sample"] for r in data["records"] if r["title"].get("sample")), None) or next(
+        (str(r["title"]["files_say"]).split(",")[0] for r in data["records"] if r["title"].get("files_say")), None) or "X"
+    parts.append(_next_box(example))
     return ("<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">"
             "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
             f"<title>Record review</title><style>{CSS}</style></head><body><main>"
@@ -734,15 +1478,11 @@ def write_page(bundle_dir: Path, out: Path | None = None) -> dict:
 
 def visible_text(page: str) -> str:
     """The text a reader sees (tags, the style block and data URIs stripped): what a test checks for ids."""
-    import re
-
     body = re.sub(r"<style>.*?</style>", " ", page, flags=re.S)
     body = re.sub(r"<[^>]+>", " ", body)
     return html.unescape(body)
 
 
 def iter_urls(page: str) -> Iterable[str]:
-    import re
-
     stripped = re.sub(r"data:[a-z/+.-]+;base64,[A-Za-z0-9+/=]+", "", page)
     return re.findall(r"""(?:https?:)?//[^\s"'<>)]+""", stripped)
