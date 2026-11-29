@@ -186,7 +186,8 @@ def _open(bundle: Mapping, kind: str, obj: Mapping, value: Any, ctx: Mapping, de
     if B.is_answer_slot(obj) or is_label_slot(obj):
         return False
     rule = (obj.get("fill") or {}).get("rule_id")
-    if obj.get("value_state") in B.FILL_STATES and rule not in replaceable:
+    # 1.28.0 (DEC-107): Claude's anchored knowledge never beats a carried answer: a carry replaces it
+    if obj.get("value_state") in B.FILL_STATES and rule not in replaceable and rule != B.FILL_KNOWLEDGE_RULE_ID:
         return False
     if B.is_reviewed_fill(obj):
         return False
@@ -264,8 +265,8 @@ def _sources(bundle: Mapping, decision_of: Mapping, conflict_ids_of: Mapping,
             src.update(source="answer", value=value, decision_id=d.get("decision_id"), by=_decided_by(d))
         else:
             rule = (obj.get("fill") or {}).get("rule_id")
-            if rule is None or rule in B.CARRY_RULES:
-                continue
+            if rule is None or rule in B.CARRY_RULES or rule == B.FILL_KNOWLEDGE_RULE_ID:
+                continue  # 1.28.0: knowledge is never carried (each value's own anchor is checked)
             if obj.get("value_state") not in B.FILL_STATES and not B.is_reviewed_fill(obj):
                 continue
             src.update(source="guess" if obj.get("value_state") == B.STATE_GUESSED else "fill",

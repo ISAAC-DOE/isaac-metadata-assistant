@@ -236,7 +236,7 @@ def series_context(bundle: Mapping, ctx: Mapping) -> dict | None:
             # review I2: what states the reaction, and a couple of the series' own witnesses (what shows those runs
             # electrochemical), so a fill resting on the series cites them
             witnesses = list(dict.fromkeys(ref for r in sorted(sectioned)[:2]
-                                           for ref in [*facts[r]["corroboration"], *(beamtime.get("corroboration") or ())][:2]))
+                                           for ref in B.run_corroboration(held, r)[:2]))
             out = {"runs": sorted(sectioned), "reaction": reaction,
                    "reaction_refs": (values.get(reaction) or [])[:3] if reaction else [], "witnesses": witnesses}
     if isinstance(ctx, dict):
@@ -344,8 +344,8 @@ def operando_candidate_basis(bundle: Mapping, c: Mapping, ctx: Mapping) -> dict 
     beamtime = held.get("beamtime") or {}
     if not facts or facts["blocked"] or beamtime.get("blocked") or not facts["setpoints"]:
         return None
-    corroboration = list(dict.fromkeys([*facts["corroboration"], *(beamtime.get("corroboration") or ())]))
-    if not corroboration or B._other_reading_dissents(c, ctx):
+    corroboration = B.run_corroboration(held, rid)  # 1.28.0: the run's own section before a general line
+    if not B.run_corroboration_any(held, rid) or B._other_reading_dissents(c, ctx):
         return None
     if B._ai_disagrees(ctx, ("candidate", str(c.get("candidate_id"))), B.ENVIRONMENT_PATH, value):
         return None
@@ -353,6 +353,7 @@ def operando_candidate_basis(bundle: Mapping, c: Mapping, ctx: Mapping) -> dict 
     if {k for k, v in words.items() if v} == {"operando", "in_situ"}:
         return None
     return {"setpoints": list(facts["setpoints"]), "corroboration": corroboration, "env_readings": [],
+            **({"corroboration_note": n} if (n := B.corroboration_note(held, rid)) else {}),
             "value": value, "words": words.get(value, [])[:_MAX_WHERE],
             "because": f"the beamtime's own notes say {value.replace('_', ' ')} ({'; '.join(words.get(value, [])[:3])})"}
 
@@ -499,9 +500,9 @@ def reaction_kind_fill_basis(bundle: Mapping, m: Mapping, ctx: Mapping) -> dict 
     beamtime = held.get("beamtime") or {}
     if not facts or facts["blocked"] or beamtime.get("blocked") or not facts["setpoints"]:
         return None
-    corroboration = list(dict.fromkeys([*facts["corroboration"], *(beamtime.get("corroboration") or ())]))
+    corroboration = B.run_corroboration(held, rid)  # 1.28.0: the run's own section before a general line
     series_note = None
-    if not corroboration:
+    if not B.run_corroboration_any(held, rid):
         sb = _series_basis(bundle, rid, ctx)  # 1.27.0: a run with no section of its own in one electrochemical series
         if sb is None:
             return None
@@ -546,6 +547,7 @@ def reaction_kind_fill_basis(bundle: Mapping, m: Mapping, ctx: Mapping) -> dict 
         return None
     return {"value": value, "reactions": sorted(names), "reaction_refs": refs[:_MAX_WHERE],
             "setpoints": list(facts["setpoints"]), "corroboration": corroboration,
+            **({"corroboration_note": n} if not series_note and (n := B.corroboration_note(held, rid)) else {}),
             **({"series": series_note} if series_note else {})}
 
 

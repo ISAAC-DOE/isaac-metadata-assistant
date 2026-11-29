@@ -126,6 +126,7 @@ Read `reference/reading-unread-files.md`. `<isaac> bundle list <bundle> unread -
   - who produced the data (the PI's full name, the group).
 - Write every finding to ONE findings file, naming only fields `<isaac> bundle fields <bundle>` lists. Strength `stated` only when the quote
   states the value word for word; otherwise `inferred` (it fills as a yellow guess: this mark keeps green meaning certain); a parser value its own line does not state: `contradicts_locator`.
+  `knowledge` (what you KNOW, DEC-107) only for the PI's full name in the group, an organization's or the facility's full name, or a stated formula's long name; only when confident; always with its `anchor` (the exact folder-name token or file word it rests on). Never anything measured, anything the files could state, or with any doubt.
   Load it with `annotate --from-readings --root <folder>`: the preview first, then `--apply` (its `after_loading` says what filled). A quote not in its file is refused: fix it.
 - Tell the scientist, field by field, what you found and where, what fit no field (with line numbers), and which files nobody could read.
 - **Step 6 does not start until this step is done.** End its message with how many scan notes you loaded, or that there are none.

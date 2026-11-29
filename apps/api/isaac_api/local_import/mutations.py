@@ -1251,6 +1251,12 @@ def annotate_from_readings(bundle_dir: Path, findings: Mapping, *, model_id: str
                 f"{against} value(s) a parser read are marked as not supported by the line they were read from "
                 f"(strength {B.CONTRADICTS_LOCATOR}): none of them is filled from that line; each is asked, with "
                 "the line shown beside its question. Tell the scientist which and why.")
+        if out.get("knowledge_disagreements"):
+            # 1.28.0 (review I4): a knowledge group naming another person than the folder's PI: a disagreement, asked
+            payload["knowledge_disagreements"] = list(out["knowledge_disagreements"])
+            payload["knowledge_disagreements_statement"] = (
+                "These knowledge findings name another person than the folder's PI: each is kept as a disagreement and "
+                "never fills; the folder's group is not filled either, and the group is asked. Tell the scientist.")
         if derived_seen:
             payload["derived_files"] = dict(derived_seen)
             payload["derived_files_statement"] = (
@@ -1286,11 +1292,14 @@ def annotate_from_readings(bundle_dir: Path, findings: Mapping, *, model_id: str
                 raise MutationRefused(f"An AI interpretation cannot target a {kind}.")
             extra = {k: f.get(k) for k in ("source_path", "quote", "strength", "finding_id", "field_path", "run_ids", "scope",
                                         "finding_field_path")}
+            knowledge = f.get("strength") == B.KNOWLEDGE
+            if knowledge:
+                extra["anchor"] = dict(f["anchor"])  # 1.28.0 (DEC-107): the token it rests on, and where
             # 1.19.0 (design item 6): THE CHECK THIS WRITE MADE, KEPT ON THE READING, so it stays checkable later and a
             # fill rule can rest on it (bundle.reading_quote_checked). Only a check this call ran is stored:
             # `check_quotes=False` (this package's synthetic tests) stores none, and such a reading never fills.
-            extra["quote_check"] = stored_quote_check(bundle, by_finding.get(f["finding_id"]), quote=f.get("quote"),
-                                                      pass_id=pass_id, findings=findings)
+            extra["quote_check"] = None if knowledge else stored_quote_check(
+                bundle, by_finding.get(f["finding_id"]), quote=f.get("quote"), pass_id=pass_id, findings=findings)
             entry = _add_interpretation(
                 bundle, kind, obj, t["id"], value=f["proposed_value"], rationale=f["rationale"],
                 source_refs=f["source_refs"], excerpt_locator=f["excerpt_locator"], model_id=model_id,
@@ -1300,6 +1309,14 @@ def annotate_from_readings(bundle_dir: Path, findings: Mapping, *, model_id: str
             if "quote_check" in entry:
                 # D4: the reading AS CHECKED (target, value, strength, scope, citation, quote, files and lines)
                 entry["quote_check"]["reading_sha256"] = B.reading_sha256(entry)
+            checked_anchor = by_finding.get(f["finding_id"]) or {}
+            if knowledge and checked_anchor.get("result") == "pass" and checked_anchor.get("anchor") is True:
+                # 1.28.0 (DEC-107): THE ANCHOR CHECK THIS WRITE MADE (the token is really in the folder's name or the
+                # file at its locator), kept on the reading over the reading as checked
+                entry["anchor"]["check"] = {"result": "pass", "checker": B.ANCHOR_CHECKER_ID, "reading_pass_id": pass_id,
+                                            "findings_sha256": findings_sha256(findings),
+                                            "at": str(checked_anchor.get("at") or "")[:300]}
+                entry["anchor"]["check"]["reading_sha256"] = B.knowledge_reading_sha256(entry)
         notes_new, notes_repeated = 0, 0
         if out.get("scan_notes"):
             held = len(bundle.get("scan_notes") or ())
@@ -1337,6 +1354,11 @@ def _why_reading_not_filled(bundle: Mapping, ctx: Mapping, kind: str, obj: Mappi
         return "loaded as a suggestion only (its file may be derived, or no strength was given)"
     if all(r.get("strength") == B.CONTRADICTS_LOCATOR for r in readings):
         return "the reading says the parser's line does not support the value: asked"
+    if all(r.get("strength") == B.KNOWLEDGE for r in readings):
+        # 1.28.0 (DEC-107): why Claude's anchored knowledge does not fill it (another rule fills it, or it is refused)
+        if obj.get("value_state") in B.FILL_STATES:
+            return "another rule fills it from the files: knowledge fills only what nothing else fills"
+        return "knowledge, anchored: " + (B.knowledge_refusal(bundle, kind, obj, ctx) or "not filled")
     stated = [r for r in readings if r.get("strength") == "stated"]
     if not stated:
         dissent = _dissent_of(bundle, ctx, kind, obj, readings)

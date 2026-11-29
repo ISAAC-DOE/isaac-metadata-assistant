@@ -532,6 +532,10 @@ GUESS_BASIS = ("guessed from a Claude reading of the files that infers the value
                "word); the quote was checked against the file the import read; no scientist decided it. It is a guess: "
                "the scientist checks it in the end review or says to send it as it is in the final check, and any "
                "decision replaces it")
+#: 1.28.0 (DEC-107): the basis of a value from Claude's general knowledge, anchored on a token of the files
+KNOWLEDGE_BASIS = ("from Claude's general knowledge, anchored on the exact token of the files it rests on (checked to be "
+                   "there); no file states the value and no scientist decided it. It is a guess: the scientist checks it "
+                   "in the end review or says to send it as it is in the final check, and any decision replaces it")
 #: 1.24.0 (DEC-102): the basis of a value CARRIED OVER from an answer or a value given elsewhere (bundle.CARRY_RULES)
 CARRY_BASIS = ("carried over from {source}; no scientist decided it for this value. It is yellow: the scientist checks "
                "it in the end review or says to send it as it is in the final check, and any decision replaces it")
@@ -639,6 +643,17 @@ def fill_derivation(obj: Mapping, id_key: str, note: str | None = None, index: M
         entry["basis"] = CARRY_BASIS.format(source=entry["source"] or "an answer given elsewhere")
         if rule_id in B.GUESS_RULES or carried.get("source") == "guess":
             entry["guess"] = True  # review minor 3: a guess carried within its sample stays a guess
+    elif rule_id == B.FILL_KNOWLEDGE_RULE_ID:
+        # 1.28.0 (DEC-107): a guess of its own kind, "from my general knowledge", with the anchor it rests on
+        entry["guess"] = True
+        entry["knowledge"] = True
+        entry["basis"] = KNOWLEDGE_BASIS
+        first = next((i for iid in fill.get("readings") or ()
+                      if (i := ((index or {}).get("reading_of") or {}).get(iid)) is not None), None)
+        if first is not None:
+            a = first.get("anchor") or {}
+            entry["anchor"] = {k: a.get(k) for k in ("token", "where", "path", "locator") if a.get(k) is not None}
+            entry["note"] = B.knowledge_reason(first)
     elif rule_id in B.GUESS_RULES:
         entry["guess"] = True
         entry["basis"] = GUESS_BASIS
@@ -666,6 +681,9 @@ def reading_witnesses(obj: Mapping, index: Mapping) -> list[dict]:
     for iid in (obj.get("fill") or {}).get("readings") or ():
         i = (index.get("reading_of") or {}).get(iid)
         if i is None:
+            continue
+        if i.get("strength") == B.KNOWLEDGE:
+            out.append(B.knowledge_anchor_witness(i))  # 1.28.0: the anchor it rests on, never a quote of a value
             continue
         qc = i.get("quote_check") or {}
         f = next(iter(qc.get("files") or ()), {})
@@ -906,7 +924,8 @@ def composition_index(bundle: Mapping, decision_of: Mapping[tuple[str, str], Map
                    **{m["value_id"]: ("missing_value", m) for m in bundle["missing_values"]}},
         # 1.19.0: the AI readings a fill names (fill.readings), by id: each becomes a quoted witness of the value
         "reading_of": {i.get("interpretation_id"): i for i in bundle.get("ai_interpretations") or ()
-                       if isinstance(i, Mapping) and i.get("quote_check") is not None},
+                       if isinstance(i, Mapping) and (i.get("quote_check") is not None
+                                                      or isinstance(i.get("anchor"), Mapping))},  # 1.28.0: knowledge
         # 1.21.0: the end review decisions by id: each reviewed fill cites its review as a confirmation
         "review_decisions": {d.get("decision_id"): d for d in B.review_decisions(bundle)},
         # read when first needed, then kept: B.required_record_paths(control_mode=...) per mode (it reads the

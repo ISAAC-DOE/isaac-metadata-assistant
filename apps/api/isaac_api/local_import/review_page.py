@@ -53,9 +53,11 @@ MAX_INLINE_PNG_BYTES = 48 * 1024
 PNG_BUDGET_BYTES = 2 * 1024 * 1024
 #: each colour's text label, and what it means (never colour alone)
 LABELS: Mapping[str, str] = {"read": "From your files", "answer": "Your answer", "guess": "My guess",
+                             "knowledge": RV.KNOWLEDGE_LABEL,  # 1.28.0 (DEC-107)
                              "worked": "Worked out", "carried": "Carried over", "needs": "Needs you",
                              "optional": "Not stated — optional"}
 COLOUR_OF_LABEL: Mapping[str, str] = {"read": B.COLOUR_GREEN, "answer": B.COLOUR_GREEN, "guess": B.COLOUR_YELLOW,
+                                      "knowledge": B.COLOUR_YELLOW,
                                       "worked": B.COLOUR_YELLOW, "carried": B.COLOUR_YELLOW, "needs": B.COLOUR_RED,
                                       "optional": B.COLOUR_GREY}
 COLOUR_WORDS: Mapping[str, str] = {
@@ -111,6 +113,16 @@ def field_source(entries: Sequence[Mapping], colour: str) -> tuple[str, dict]:
 
             said = carried.get("source") or source_words(carried.get(B.CARRIED_FROM_KEY)) or "carried over from an answer"
             return "carried", {"text": said[:1].upper() + said[1:]}
+        known = next((d for d in derivations if d.get("knowledge") is True or d.get("rule") == B.FILL_KNOWLEDGE_RULE_ID),
+                     None)
+        if known is not None:
+            # 1.28.0 (DEC-107): "From my general knowledge", the anchor token and where it is
+            a = known.get("anchor") or {}
+            where = ("the folder name" if a.get("where") == "folder_name"
+                     else ", ".join(str(x) for x in (a.get("path"), a.get("locator")) if x))
+            return "knowledge", {"text": str(known.get("note") or RV.RULE_WORDS[B.FILL_KNOWLEDGE_RULE_ID]),
+                                 **({"quote": str(a["token"])} if a.get("token") else {}),
+                                 **({"where": where} if where else {})}
         guess = next((d for d in derivations if d.get("guess") is True or d.get("rule") in B.GUESS_RULES), None)
         if guess is not None:
             q = guess.get("quote") or (quote or {}).get("quote")
@@ -773,7 +785,8 @@ def page_data(bundle_dir: Path) -> dict:
             "completeness_held": completeness["held"], "completeness": completeness,
             "groups_asked": asked_groups, "not_records": not_records, "curves_waiting": waiting_curves,
             "end_yes": end_yes, "curves_one_by_one": one_by_one,
-            "guesses": sorted(guesses.values(), key=lambda r: (r["label"] != "guess", -r["records"], r["field"])),
+            "guesses": sorted(guesses.values(), key=lambda r: (r["label"] not in ("guess", "knowledge"),
+                                                               r["label"] != "guess", -r["records"], r["field"])),
             "older_format": B.needs_format_upgrade(bundle), "format": bundle.get("format_version"),
             "data_checks": checks,
             # slice 5f (DEC-105): the counter deduced from a file sequence (yellow), said in plain words
@@ -1260,8 +1273,9 @@ PRINT_SCRIPT = ("<script>(function(){var o=[];addEventListener('beforeprint',fun
 #: slice 5g (item 8): the four states, each with its text labels (never colour alone)
 LEGEND: Sequence[tuple[str, tuple[str, ...], str]] = (
     (B.COLOUR_GREEN, ("read", "answer"), "Certain: read word for word from your files, or your own answer."),
-    (B.COLOUR_YELLOW, ("guess", "worked", "carried"),
-     "Mine to check: a guess, something I worked out, or carried over from an answer. Ready to send, not confirmed."),
+    (B.COLOUR_YELLOW, ("guess", "knowledge", "worked", "carried"),
+     "Mine to check: a guess, something from my general knowledge (anchored on a word of your files), something I "
+     "worked out, or carried over from an answer. Ready to send, not confirmed."),
     (B.COLOUR_RED, ("needs",), "The record needs it and nobody knows it yet."),
     (B.COLOUR_GREY, ("optional",), "Not stated in your files, and the record does not need it."),
 )

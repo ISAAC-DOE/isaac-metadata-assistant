@@ -220,7 +220,16 @@ FORMAT_ID = "isaac.local-import-bundle"
 #: only warnings are QC warnings or review flags is taken by :data:`CURVE_WARNED_RULE_ID` with its ``warnings``. A 1.26.0
 #: validator refuses the rule ids and the block keys, hence the version; :data:`FILL_RULE_SET` 8, and the taken block is
 #: held to this build's derivation from a 1.27.0 label (:data:`TAKEN_REVISED_AT`).
-FORMAT_VERSION = "1.27.0"
+#: 1.28.0 (slice 5i, DEC-107): ANCHORED KNOWLEDGE, the middle ground between the deterministic rules and Claude's own
+#: knowledge. A reading's ``strength`` may be :data:`KNOWLEDGE` (Claude's general knowledge), only for the fields of
+#: :data:`KNOWLEDGE_FIELDS` (the producing group, the organization, the facility's full name, a stated formula's long name)
+#: and only with an ``anchor``: the exact token in the files it rests on (a folder-name token, or a word of a file at a
+#: locator) and the check the load made of it (:func:`knowledge_anchor_problem`; no anchor, refused at load). A checked
+#: one fills a missing value YELLOW, as a guess, by :data:`FILL_KNOWLEDGE_RULE_ID`, after every other rule, a group that
+#: extends the folder's surname replacing the folder's fill. A run's corroboration that it was electrochemical cites its
+#: own section before a beamtime-wide line about the same fact (:func:`run_corroboration`). A 1.27.0 validator refuses
+#: the strength, the block and the rule, hence the version; :data:`FILL_RULE_SET` 9.
+FORMAT_VERSION = "1.28.0"
 #: The electrochemical control mode. Its allowed values are the official schema's enum (read at
 #: runtime by :func:`value_problem`); the schema's conditional rules key the set-point a record
 #: requires on it (:func:`required_record_paths`). Never defaulted, never derived.
@@ -246,7 +255,7 @@ VALUE_IDS_APPEND_FROM = "1.5.0"
 IMPORT_RULES_ADDED_IN: Mapping[str, tuple] = {
     "1.4.0": (("generic:ssrl_xdc_v1", "ssrl_xdc_scan_start_v1"),),
 }
-_VERSION_ORDER = ("1.0.0", "1.1.0", "1.2.0", "1.3.0", "1.4.0", "1.5.0", "1.6.0", "1.7.0", "1.8.0", "1.9.0", "1.10.0", "1.11.0", "1.12.0", "1.13.0", "1.14.0", "1.15.0", "1.16.0", "1.17.0", "1.18.0", "1.19.0", "1.20.0", "1.21.0", "1.22.0", "1.23.0", "1.24.0", "1.25.0", "1.26.0", "1.27.0")
+_VERSION_ORDER = ("1.0.0", "1.1.0", "1.2.0", "1.3.0", "1.4.0", "1.5.0", "1.6.0", "1.7.0", "1.8.0", "1.9.0", "1.10.0", "1.11.0", "1.12.0", "1.13.0", "1.14.0", "1.15.0", "1.16.0", "1.17.0", "1.18.0", "1.19.0", "1.20.0", "1.21.0", "1.22.0", "1.23.0", "1.24.0", "1.25.0", "1.26.0", "1.27.0", "1.28.0")
 #: A change a format version made that moves no eligibility and adds no import rule, but that the
 #: first save by a newer build still DISCLOSES in its ``format_upgrades`` entry (never silently).
 CHANGES_ADDED_IN: Mapping[str, str] = {
@@ -317,6 +326,7 @@ CHANGES_ADDED_IN: Mapping[str, str] = {
     "1.25.0": "1.25.0: strength contradicts_locator; a bare label no longer stops a fill (DEC-103)",
     "1.26.0": "1.26.0: the file-name counter deduced from a file sequence, yellow until confirmed (DEC-105)",
     "1.27.0": "1.27.0: common sense, yellow: operando, the logbook's one scale, reaction kind, weighed conditions (DEC-106)",
+    "1.28.0": "1.28.0: anchored knowledge, yellow: the group, organization or facility long name, a formula's name (DEC-107)",
 }
 #: A field composed into a draft only beside another of the SAME run (interim decision for the
 #: set-point, pending domain-owner review; ``records.compose_group`` applies it). The CURRENT
@@ -669,9 +679,48 @@ CARRIED_FROM_KEY = "carried_from"
 #: bundle's derivation reads, written by every write while the memory is on and removed while it is off.
 EARLIER_ANSWERS_KEY = "earlier_answers"
 
+# --- anchored knowledge (1.28.0, slice 5i, DEC-107) ------------------------------------------------------------------
+#
+# THE OWNER'S DIRECTION (2026-11-29): "the skill should be a mix between deterministic and also AI, so find a medium that
+# combines them that gets the best results." A folder named <FACILITY>_<BEAMLINE>_<date>_<Surname>_<topic> fills
+# "<Surname> group" from the folder; the scientist's answer is "<Firstname> <Surname> group", a first name no file holds
+# and common knowledge for that facility's staff. Claude may say what it KNOWS, only for a few fields where knowledge is
+# safe, always ANCHORED on a token the files hold, and it fills yellow, never over anything the files or the scientist say.
+
+#: 1.28.0: the reading strength of Claude's general knowledge (never a reading of a file: it rests on an anchor token).
+KNOWLEDGE = "knowledge"
+#: 1.28.0: the fields knowledge may fill, and why each is safe. NEVER a measured or scientific value (a potential, an
+#: energy, a concentration, a pH, QC, a timestamp, a composition, the environment, a scan decision).
+KNOWLEDGE_FIELDS: Mapping[str, str] = {
+    "attribution.produced_by.group": "the producing group, the PI written in full ('<Firstname> <Surname> group')",
+    "attribution.produced_by.organization": "the producing organization's full name",
+    "system.facility.facility_name": "the facility's full name",
+    "system.facility.organization": "the organization that runs the facility",
+    "sample.material.name": "the standard long name of a chemical formula a file states ('TiO2': 'titanium dioxide')",
+}
+#: 1.28.0: the field knowledge names only as the long name of a formula the files themselves state
+KNOWLEDGE_FORMULA_FIELD = "sample.material.name"
+#: 1.28.0: the anchor checker (``reading_check.check_anchor``, run by ``annotate --from-readings``)
+ANCHOR_CHECKER_ID = "isaac.anchor_check.v1"
+#: 1.28.0: where an anchor may be: a token of the imported folder's name, or a word of a file at a locator
+ANCHOR_WHERE = ("folder_name", "file")
+#: 1.28.0: the longest anchor token
+MAX_ANCHOR_TOKEN = 120
+FILL_KNOWLEDGE_RULE_ID = "isaac.fill.anchored_knowledge.v1"
+FILL_KNOWLEDGE_RULE = (
+    f"{FILL_KNOWLEDGE_RULE_ID}: a value Claude gives from its general knowledge (reading strength knowledge) fills a "
+    "missing value (or a field the files read no value of), YELLOW, as a guess, only for the producing group, the organization, the facility's full name, the "
+    "facility's organization or the standard long name of a formula the files state, and only when it is anchored on the "
+    "exact token it rests on (a token of the imported folder's name, or a word of a file at a locator) and the check "
+    "found that token there; never over a stated reading, a parser value, another rule's fill, a carried answer or any "
+    "decision (a group that EXTENDS the folder's '<Surname> group', the same surname, replaces that yellow fill; one "
+    "naming another person blocks it, asked), never where a file or a reading states another value, never where two "
+    "knowledge readings disagree (asked), never a measured or scientific value."
+)
+
 #: 1.22.0: the rules whose fill is a GUESS (:data:`STATE_GUESSED`), not a fill (:data:`STATE_FILLED`). 1.24.0: the
 #: sibling-answer offer (DEC-102: "offered as a yellow guess").
-GUESS_RULES = frozenset({FILL_READING_INFERRED_RULE_ID, FILL_SIBLING_ANSWER_RULE_ID})
+GUESS_RULES = frozenset({FILL_READING_INFERRED_RULE_ID, FILL_SIBLING_ANSWER_RULE_ID, FILL_KNOWLEDGE_RULE_ID})
 #: 1.22.0: the fields an inferred reading never guesses: the environment (DEC-98's convention question settles it; the
 #: slice 2 replay guessed "in situ" from lines that state no environment), plus every field no reading fills
 #: (:func:`reading_never_fills`).
@@ -824,6 +873,7 @@ FILL_RULES: Mapping[str, str] = {
     FILL_OPERANDO_RULE_ID: FILL_OPERANDO_RULE,
     FILL_SCALE_RULE_ID: FILL_SCALE_RULE,
     FILL_REACTION_KIND_RULE_ID: FILL_REACTION_KIND_RULE,
+    FILL_KNOWLEDGE_RULE_ID: FILL_KNOWLEDGE_RULE,
 }
 
 # --- one colour for every value (1.22.0, DEC-100) ----------------------------------------------------------------
@@ -866,6 +916,8 @@ FILL_RULE_COLOURS: Mapping[str, str] = {
     FILL_OPERANDO_RULE_ID: COLOUR_YELLOW,
     FILL_SCALE_RULE_ID: COLOUR_YELLOW,
     FILL_REACTION_KIND_RULE_ID: COLOUR_YELLOW,
+    # 1.28.0 (DEC-107): Claude's general knowledge is yellow, a guess, never green
+    FILL_KNOWLEDGE_RULE_ID: COLOUR_YELLOW,
 }
 #: The rules whose fill is yellow because the rule DEDUCES the value (not a guess, not a read).
 DEDUCTION_RULES = frozenset(r for r, c in FILL_RULE_COLOURS.items() if c == COLOUR_YELLOW) - GUESS_RULES
@@ -1420,7 +1472,9 @@ def _derive_taken(bundle: dict, status_of: Mapping, state_of: Mapping) -> None:
 #: from a file sequence (:data:`NAMING_SETTLED` ``deduced``), and unit-only spellings of one value agree.
 #: 8: slice 5h (DEC-106, format 1.27.0): common sense, as yellow (operando from the held potential, the one scale the
 #: logbook names, the reaction kind of a held electrochemical run; ``common_sense.py``).
-FILL_RULE_SET = 8
+#: 9: slice 5i (DEC-107, format 1.28.0): anchored knowledge, yellow (:data:`FILL_KNOWLEDGE_RULE_ID`), and a run's own
+#: section cited before a beamtime-wide line about the same fact (:func:`run_corroboration`).
+FILL_RULE_SET = 9
 #: The format a bundle STORES fills at. A 1.2.0-1.17.0 bundle (one the next save raises to this build's version) is
 #: derived with fills too, so its stored states disagree with this build's: STALE, not INVALID (:func:`stale_eligibility`).
 FILLS_FROM_FORMAT = "1.18.0"
@@ -2038,6 +2092,8 @@ REFERENCE_NAMES: tuple[tuple[re.Pattern, str], ...] = (
 VS_REFERENCE = re.compile(r"(?i)\bvs\.?\s+(?:the\s+)?reference\b")
 MAX_REFERENCE_LINES = 500
 MAX_LOGBOOK_FILE_ROWS = 5000
+#: 1.28.0: the most logbooks, and sample headings per logbook, ``experiment.logbook_sections`` keeps
+MAX_LOGBOOK_SECTION_FILES, MAX_LOGBOOK_SECTIONS = 50, 2000
 
 
 def reference_scales(text: Any) -> set[str]:
@@ -2056,15 +2112,20 @@ def _logbook_lines(root: Path | None, manifest: Sequence[Mapping], sid_of: Mappi
     * ``logbook_file_rows``: every row of a ``Step / File Number / E-chem Procedure / Notes`` table that names a file
       number, with the row's procedure and notes cells as written (review I6: "after 1500 mV cycling" in a row).
 
-    ``(None, None)`` without ``root`` (nothing was read)."""
+    * 1.28.0 ``logbook_sections``: per logbook, the lines its ``Sample N`` headings are on, so a reading whose quote
+      sits before the first heading (a protocol or general part) is known to be about the whole beamtime even when it
+      was scoped to runs (:func:`run_corroboration`).
+
+    ``(None, None, None)`` without ``root`` (nothing was read)."""
     if root is None:
-        return None, None
+        return None, None, None
     from ..bl15 import archive
     from ..bl15 import notes as N
     from ..bl15.inventory import ArchiveInventory, SourceRecord
 
     out: list[dict] = []
     file_rows: list[dict] = []
+    sections: list[dict] = []  # 1.28.0: where each logbook's sample sections start (logbook_sections)
     for row in manifest:
         kind = row.get("source_type")
         if kind not in ("beamtime_notes", "shared_readme"):
@@ -2102,6 +2163,10 @@ def _logbook_lines(root: Path | None, manifest: Sequence[Mapping], sid_of: Mappi
                                   "locator": f"table {t} row {r}", "file_number": cell["file_number"],
                                   "text": " ".join(dict.fromkeys(cell["parts"]))[:1000]})
         headings = [n for n, line in enumerate(lines, start=1) if N._SAMPLE_HEADING.match(line.strip())]
+        if kind == "beamtime_notes" and len(sections) < MAX_LOGBOOK_SECTION_FILES:
+            sections.append({"source_id": sid_of.get(row["archive_path"]),
+                             "relative_path": _safe_relative(row["archive_path"]),
+                             "heading_lines": headings[:MAX_LOGBOOK_SECTIONS]})
         for number, line in enumerate(lines, start=1):
             scales = sorted(reference_scales(line))
             if (not scales and not VS_REFERENCE.search(line)) or len(out) >= MAX_REFERENCE_LINES:
@@ -2113,7 +2178,7 @@ def _logbook_lines(root: Path | None, manifest: Sequence[Mapping], sid_of: Mappi
             out.append({"source_id": sid_of.get(row["archive_path"]), "relative_path": _safe_relative(row["archive_path"]),
                         "locator": f"line {number}", "literal": line.strip()[:500],
                         "scale": scales[0] if len(scales) == 1 else None, "file_numbers": numbers})
-    return out, file_rows
+    return out, file_rows, sections
 
 
 def _titled_processed_output(row: Mapping, sid_of: Mapping, title: tuple[int, str]) -> tuple[dict, dict]:
@@ -3374,6 +3439,8 @@ def fill_context(bundle: Mapping, decision_of: Mapping | None = None) -> dict:
             rid, path = where.get(key, (None, None))
             if label_reading_no_dissent(i, path, rid, labels_by_run):
                 continue  # slice 5d (finding 2, review I4): the name token's label, read as such, is no dissent
+            if i.get("strength") == KNOWLEDGE:
+                continue  # 1.28.0 (DEC-107): knowledge never stops what the files give (its own rule weighs it)
             # slice 5d (finding 3): a reading that says the parser's locator does not support the value dissents
             # from that value (``None`` states no value: it blocks the fill, ``_ai_disagrees``)
             ai.setdefault(key, []).append(None if i.get("strength") == CONTRADICTS_LOCATOR else i.get("proposed_value"))
@@ -3394,7 +3461,8 @@ def fill_context(bundle: Mapping, decision_of: Mapping | None = None) -> dict:
                           if c.get("target_field_path") == DOMAIN_PATH and c.get("value") is not None},
         # 1.19.0 (DEC-97): the readings a reading fill may rest on, and every reading of a field for a run
         **(_reading_context(bundle, source_of, labels_by_run) if apply else {"checked": {}, "checked_inferred": {}, "ai_field": {},
-                                                             "run_sources": {}, "target_of": {}}),
+                                                             "run_sources": {}, "target_of": {}, "knowledge": {},
+                                                             "knowledge_by_path": {}}),
         "source_of": source_of,
         # D3 / D5: each run's own sample labels, and whether the beamtime has exactly one sample
         "sample_labels": labels_by_run if apply else {},
@@ -3471,6 +3539,8 @@ def reading_sha256(i: Mapping) -> str:
     payload = {k: i.get(k) for k in READING_SHA_FIELDS}
     payload["files"] = [{k: f.get(k) for k in ("path", "source_id", "content_sha256", "lines")}
                         for f in qc.get("files") or () if isinstance(f, Mapping)]
+    if isinstance(i.get("anchor"), Mapping):  # 1.28.0: a knowledge reading's anchor is part of what it says
+        payload["anchor"] = {k: i["anchor"].get(k) for k in ANCHOR_KEYS if i["anchor"].get(k) is not None}
     canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=str)
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
@@ -3538,6 +3608,8 @@ def _reading_context(bundle: Mapping, source_of: Mapping, labels_by_run: Mapping
     checked: dict[tuple[str, str], list] = {}
     checked_inferred: dict[tuple[str, str], list] = {}  # 1.22.0 (DEC-100): what a guess may rest on
     ai_field: dict[tuple, list] = {}
+    knowledge: dict[tuple[str, str], list] = {}  # 1.28.0 (DEC-107)
+    knowledge_by_path: dict[tuple, list] = {}
     if labels_by_run is None:
         labels_by_run = _sample_labels_by_run(bundle)
     for i in bundle.get("ai_interpretations") or ():
@@ -3550,6 +3622,13 @@ def _reading_context(bundle: Mapping, source_of: Mapping, labels_by_run: Mapping
         rid, path = where[key]
         if i.get("strength") == CONTRADICTS_LOCATOR:
             continue  # slice 5d: a locator contradiction speaks of ITS target only (fill_context), and fills nothing
+        if i.get("strength") == KNOWLEDGE:
+            # 1.28.0 (DEC-107): Claude's general knowledge is weighed by its own rule only (knowledge_refusal), never a
+            # reading of the files a fill rests on or a dissent of one
+            knowledge.setdefault(key, []).append(i)
+            if path:
+                knowledge_by_path.setdefault((rid, path), []).append(i)
+            continue
         # slice 5d (finding 2, review I4): the name token's label read as such is no dissent (it stays in the checked
         # pools, where fill_value_problem refuses it and says why); a label read from anywhere else still dissents
         if path and not label_reading_no_dissent(i, path, rid, labels_by_run):
@@ -3562,7 +3641,7 @@ def _reading_context(bundle: Mapping, source_of: Mapping, labels_by_run: Mapping
                                                  *(sc.get("source_id") for sc in r.get("scans") or ())] if x}
                    for r in bundle.get("runs") or ()}
     return {"checked": checked, "checked_inferred": checked_inferred, "ai_field": ai_field, "run_sources": run_sources,
-            "target_of": target_of}
+            "target_of": target_of, "knowledge": knowledge, "knowledge_by_path": knowledge_by_path}
 
 
 def _readings_of(bundle: Mapping, decision_of: Mapping) -> dict[tuple[str | None, str], list[tuple[str, Any]]]:
@@ -4296,6 +4375,470 @@ def _with_readings(rule_id: str, value: Any, readings: Sequence[Mapping]) -> tup
     return rule_id, value, ids, passes
 
 
+# --- anchored knowledge (1.28.0, slice 5i, DEC-107) -------------------------------------------------------------------
+
+_FORMULA_TOKEN = re.compile(r"(?:[A-Z][a-z]?(?:\d+(?:\.\d+)?|[xyz])?)+")
+
+
+def looks_like_formula(token: Any) -> bool:
+    """1.28.0: a chemical formula as a file writes it (``TiO2``, ``IrO2``, ``NiO``, ``LaNiO3``): element symbols
+    (:data:`ELEMENT_SYMBOLS`), each with an optional count, at least two symbols or one count (``In`` or ``Pt`` alone is
+    no formula a long name may be given for)."""
+    if not isinstance(token, str) or not _FORMULA_TOKEN.fullmatch(token):
+        return False
+    symbols = re.findall(r"[A-Z][a-z]?", token)
+    return all(sym in ELEMENT_SYMBOLS for sym in symbols) and (len(symbols) >= 2 or bool(re.search(r"\d", token)))
+
+
+def _names_word(text: Any, word: Any) -> bool:
+    """Whether ``text`` holds ``word`` as a whole word, without case."""
+    return (isinstance(text, str) and isinstance(word, str) and bool(word.strip())
+            and re.search(rf"(?i)(?<![\w]){re.escape(word.strip())}(?![\w])", text) is not None)
+
+
+def folder_name_tokens(label: Any) -> list[str]:
+    """1.28.0: the tokens of the imported folder's name an anchor may be (``SSRL_BL152_2031-01_Quillfeather_X``:
+    ``SSRL``, ``BL152``, ``2031-01``, ``Quillfeather``, ``X``; a ZIP's name without ``.zip``), each part of a dashed
+    token too."""
+    text = str(label or "").strip()
+    if text.lower().endswith(".zip"):
+        text = text[:-4]
+    out: list[str] = []
+    for t in _folder_tokens(text):
+        out.append(t)
+        out += [x for x in re.split(r"[-.]", t) if x and x != t]
+    return list(dict.fromkeys(out))
+
+
+def anchor_in_folder_name(token: Any, label: Any) -> bool:
+    """1.28.0: whether ``token`` is, without case, one of :func:`folder_name_tokens` of ``label``."""
+    if not isinstance(token, str) or not token.strip():
+        return False
+    return token.strip().casefold() in {t.casefold() for t in folder_name_tokens(label)}
+
+
+#: 1.28.0: the anchor's keys a knowledge reading's check covers (everything but the check itself)
+ANCHOR_KEYS = ("token", "where", "path", "source_id", "locator", "content_sha256", "lines", "folder_label", "line_text")
+
+
+def knowledge_reading_sha256(i: Mapping) -> str:
+    """1.28.0: the sha256 of a KNOWLEDGE reading as its anchor was checked: :data:`READING_SHA_FIELDS` and the anchor's
+    :data:`ANCHOR_KEYS`, in canonical JSON. Written by ``annotate --from-readings --apply``, recomputed by the
+    validator."""
+    anchor = i.get("anchor") if isinstance(i.get("anchor"), Mapping) else {}
+    payload = {k: i.get(k) for k in READING_SHA_FIELDS}
+    payload["anchor"] = {k: anchor.get(k) for k in ANCHOR_KEYS if anchor.get(k) is not None}
+    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=str)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+#: 1.28.0 (review C1): the SHAPES a knowledge value may take, so nothing measured rides in through a free-text field
+_GIVEN_NAME = r"[A-Z][a-zà-ÿ'’-]*\.?"
+KNOWLEDGE_GROUP_SHAPE = re.compile(rf"^(?P<given>(?:{_GIVEN_NAME} ){{1,4}})(?P<surname>[A-Z][A-Za-zÀ-ÿ'’-]+) "
+                                   r"(?P<kind>group|lab|Lab)$")
+KNOWLEDGE_NAME_SHAPE = re.compile(r"^[A-Za-z][A-Za-z&'’.-]*(?: [A-Za-z&'’.-]+){0,11}$")
+#: 1.28.0 (re-review): numbers written out, pH and unit words: never in an organization or facility name
+NOT_A_NAME_WORD = re.compile(
+    r"(?i)(?<![A-Za-z])(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|"
+    r"fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|"
+    r"thousand|million|half|ph|volts?|millivolts?|mv|ev|kev|amps?|amperes?|ma|mm|nm|um|wt|mol|molar|kelvin|celsius|"
+    r"degrees?|hours?|minutes?|seconds?|percent|ppm)(?![A-Za-z])|(?<![A-Za-z])(?-i:V|K|M|C)(?![A-Za-z])")
+_ROMAN = r"\((?:I|II|III|IV|V|VI|VII|VIII)(?:,(?:I|II|III|IV|V|VI|VII|VIII))?\)"
+KNOWLEDGE_MATERIAL_SHAPE = re.compile(rf"^[a-z]+(?:{_ROMAN})?(?:[ -][a-z]+(?:{_ROMAN})?){{0,7}}$")
+#: 1.28.0 (review I3): the element words a material's long name may use, by element symbol (a small table: a formula
+#: whose element is not in it is never named from knowledge)
+ELEMENT_WORDS: Mapping[str, tuple[str, ...]] = {
+    "Ti": ("titanium",), "Ir": ("iridium",), "Ru": ("ruthenium",), "Pt": ("platinum",), "Ni": ("nickel",),
+    "Fe": ("iron",), "Co": ("cobalt",), "Mn": ("manganese",), "Cu": ("copper",), "Zn": ("zinc",),
+    "La": ("lanthanum",), "Ce": ("cerium",), "Sr": ("strontium",), "Ba": ("barium",), "Ca": ("calcium",),
+    "Mg": ("magnesium",), "Al": ("aluminium", "aluminum"), "Si": ("silicon",), "Mo": ("molybdenum",),
+    "W": ("tungsten",), "V": ("vanadium",), "Cr": ("chromium",), "Pd": ("palladium",), "Au": ("gold",),
+    "Ag": ("silver",), "Rh": ("rhodium",), "Sn": ("tin",), "Bi": ("bismuth",), "Zr": ("zirconium",),
+    "Nb": ("niobium",), "Ta": ("tantalum",), "Y": ("yttrium",), "Li": ("lithium",), "Na": ("sodium",),
+    "K": ("potassium",), "Ga": ("gallium",), "In": ("indium",), "Pb": ("lead",), "C": ("carbon",),
+    "N": ("nitrogen",), "H": ("hydrogen",), "S": ("sulfur", "sulphur"), "P": ("phosphorus",), "O": ("oxygen",),
+}
+#: the anion and compound words, and the elements each names
+COMPOUND_WORDS: Mapping[str, frozenset] = {
+    "oxide": frozenset({"O"}), "monoxide": frozenset({"O"}), "dioxide": frozenset({"O"}), "trioxide": frozenset({"O"}),
+    "tetroxide": frozenset({"O"}), "tetraoxide": frozenset({"O"}), "pentoxide": frozenset({"O"}),
+    "sesquioxide": frozenset({"O"}), "peroxide": frozenset({"O"}), "hydroxide": frozenset({"O", "H"}),
+    "oxyhydroxide": frozenset({"O", "H"}), "sulfide": frozenset({"S"}), "sulphide": frozenset({"S"}),
+    "disulfide": frozenset({"S"}), "sulfate": frozenset({"S", "O"}), "sulphate": frozenset({"S", "O"}),
+    "nitride": frozenset({"N"}), "nitrate": frozenset({"N", "O"}), "carbide": frozenset({"C"}),
+    "carbonate": frozenset({"C", "O"}), "phosphide": frozenset({"P"}), "phosphate": frozenset({"P", "O"}),
+    "hydride": frozenset({"H"}), "titanate": frozenset({"Ti", "O"}), "chloride": frozenset({"Cl"}),
+    "fluoride": frozenset({"F"}),
+}
+_ELEMENT_OF_WORD = {w: sym for sym, words in ELEMENT_WORDS.items() for w in words}
+
+
+def formula_elements(token: Any) -> set[str]:
+    """The element symbols a formula writes (``TiO2`` -> ``{Ti, O}``)."""
+    return set(re.findall(r"[A-Z][a-z]?", str(token or "")))
+
+
+def long_name_elements(value: Any) -> set[str] | None:
+    """1.28.0 (review I3): the elements a material's long name names, by :data:`ELEMENT_WORDS` and
+    :data:`COMPOUND_WORDS`, or ``None`` when a word is neither (it is not a chemical name this build can check)."""
+    out: set[str] = set()
+    for word in re.split(r"[ -]+", re.sub(_ROMAN, "", str(value or ""))):
+        if not word:
+            continue
+        if word in _ELEMENT_OF_WORD:
+            out.add(_ELEMENT_OF_WORD[word])
+        elif word in COMPOUND_WORDS:
+            out |= COMPOUND_WORDS[word]
+        else:
+            return None
+    return out
+
+
+def group_shape_problem(value: Any) -> str | None:
+    """1.28.0 (review C1, I1): a group from knowledge is "<one to four given names> <Surname> group" (or ``lab``): the
+    PI's name, nothing else (no digits, no second person, no condition)."""
+    if not isinstance(value, str) or not KNOWLEDGE_GROUP_SHAPE.match(value.strip()) or re.search(r"\d", value):
+        return ("a group from knowledge is the PI's name and 'group' ('<one to four given names> <Surname> group', or "
+                "'lab'): no digits, no second person, nothing measured")
+    return None
+
+
+def knowledge_group_surname(value: Any) -> str | None:
+    m = KNOWLEDGE_GROUP_SHAPE.match(str(value or "").strip())
+    return m.group("surname") if m else None
+
+
+def _initials(value: str) -> str:
+    return "".join(w[0] for w in re.findall(r"[A-Za-z][A-Za-z'’.-]*", value) if w[0].isupper())
+
+
+def knowledge_value_problem(path: Any, value: Any, token: Any, where: Any) -> str | None:
+    """1.28.0: why a knowledge value may not be given for ``path`` on the anchor ``token`` (found ``where``), else
+    ``None``: only :data:`KNOWLEDGE_FIELDS`, and only in the SHAPE each takes (review C1): a group "<given names>
+    <Surname> group|lab" (:func:`group_shape_problem`; whose person it names is weighed by the fill, so one naming
+    another person is kept, as a disagreement); an organization or facility name in words only (no digits, no units)
+    that writes its anchor or whose capitalised words' initials are it (review I2: "ZZLS" for "Zz Zeta Light Source"); a
+    material's long name in lower-case chemical words, hyphens and Roman-numeral parentheses only, for a FORMULA a file
+    states, naming exactly that formula's elements (review I3: TiO2 is titanium and an oxide)."""
+    if path not in KNOWLEDGE_FIELDS:
+        allowed = ", ".join(KNOWLEDGE_FIELDS)
+        return (f"knowledge never gives {path}: it may give only {allowed}. Anything measured or scientific (a "
+                "potential, an energy, a concentration, a pH, QC, a time, a composition, the environment, a scan "
+                "decision) is read from the files or asked")
+    if not isinstance(value, str) or not value.strip() or value != value.strip():
+        return "a knowledge value is a name, written as text"
+    if (problem := value_problem(str(path), value)) is not None:
+        return problem
+    if path == GROUP_FILL_PATH:
+        return group_shape_problem(value)
+    if path == KNOWLEDGE_FORMULA_FIELD:
+        if where != "file":
+            return "a material's long name rests on the formula a FILE states (anchor where: file), never on a name"
+        if not looks_like_formula(token):
+            return f"the anchor {token!r} is not a chemical formula (a material's long name is given only for one)"
+        if not KNOWLEDGE_MATERIAL_SHAPE.match(value):
+            return ("a material's long name from knowledge is lower-case chemical words only ('titanium dioxide', "
+                    "'iron(III) oxide'): no digits, %, units, commas or conditions")
+        words = re.split(r"[ -]+", re.sub(_ROMAN, "", value))
+        if len(words) != len(set(words)):
+            return f"{value!r} repeats a word: a long name names each part once"
+        named = long_name_elements(value)
+        if named is None:
+            return (f"{value!r} holds a word that is not a chemical name this build can check against {token!r} (element "
+                    "names and oxide, hydroxide, sulfide, ... only)")
+        if named != formula_elements(token):
+            return f"{value!r} does not name the elements of {token!r} ({', '.join(sorted(formula_elements(token)))})"
+        return None
+    # the organization, the facility's name or organization: words only, and the anchor in it or its initials
+    if not KNOWLEDGE_NAME_SHAPE.match(value) or re.search(r"\d", value) or NOT_A_NAME_WORD.search(value):
+        return ("an organization or facility name from knowledge is words only: no digits, numbers written out, pH or "
+                "units")
+    t = str(token or "").strip()
+    if not (_names_word(value, t) or (len(t) >= 2 and _initials(value).casefold() == re.sub(r"[^A-Za-z]", "", t).casefold())):
+        return (f"the anchor {t!r} is neither a word of {value!r} nor its initials: an organization or facility name "
+                "rests on the token that names it")
+    return None
+
+
+def _folder_label_of(bundle: Mapping) -> str:
+    return str((bundle.get("source_root") or {}).get("label") or "")
+
+
+def knowledge_anchor_problem(i: Mapping, bundle: Mapping, source_of: Mapping, path: Any = None) -> str | None:
+    """1.28.0 (DEC-107): why the KNOWLEDGE reading ``i`` may not fill (its anchor), else ``None``: an anchor naming its
+    token and where it is; the check ``annotate --from-readings`` made of it passed, by :data:`ANCHOR_CHECKER_ID`, over
+    this very reading (``reading_sha256``), in the reading pass its model and findings give; a folder-name token IS a
+    token of the bundle's own folder name (re-read here); a file's token is in one of the bundle's own sources with the
+    bytes the import read; and the value is one knowledge may give (:func:`knowledge_value_problem`)."""
+    if i.get("strength") != KNOWLEDGE:
+        return "not a knowledge reading"
+    a = i.get("anchor")
+    if not isinstance(a, Mapping):
+        return "no anchor: a knowledge reading names the exact token in the files it rests on"
+    token = a.get("token")
+    if not isinstance(token, str) or not token.strip():
+        return "its anchor names no token"
+    check = a.get("check")
+    if not isinstance(check, Mapping) or check.get("result") != "pass":
+        return "its anchor was not checked, or the check did not find the token"
+    if check.get("checker") != ANCHOR_CHECKER_ID:
+        return f"its anchor was checked by {check.get('checker')!r}, not {ANCHOR_CHECKER_ID}"
+    if check.get("reading_sha256") != knowledge_reading_sha256(i):
+        return "the reading is not the one whose anchor was checked (reading_sha256)"
+    if check.get("reading_pass_id") != reading_pass_id_of((i.get("model") or {}).get("model_id"),
+                                                           check.get("findings_sha256")):
+        return "its reading-pass id is not the one its model and findings give"
+    where = a.get("where")
+    if where == "folder_name":
+        if not anchor_in_folder_name(token, _folder_label_of(bundle)):
+            return f"the anchor {token!r} is not a token of the imported folder's name"
+    elif where == "file":
+        src = source_of.get(a.get("source_id")) if a.get("source_id") is not None else None
+        if src is None:
+            return "its anchor is in a file the import did not read: no hash ties it to this bundle"
+        if src.get("relative_path") != a.get("path") or not src.get("content_sha256") or (
+                src.get("content_sha256") != a.get("content_sha256")):
+            return "its anchor check names bytes that are not this bundle's source"
+    else:
+        return "its anchor says neither folder_name nor file"
+    return knowledge_value_problem(path, i.get("proposed_value"), token, where) if path is not None else None
+
+
+def knowledge_anchor_errors(i: Mapping, bundle: Mapping, source_of: Mapping, path_of: Mapping) -> list[str]:
+    """1.28.0: the CONTRACT errors of a knowledge reading (the validator's): no anchor; a checked anchor whose reading,
+    pass id, folder token or source bytes no longer match (an edit, a copy, a stale check); a field knowledge never
+    gives. A reading whose anchor check did not pass is no error (it never fills)."""
+    if i.get("strength") != KNOWLEDGE:
+        return [f"interpretation: {i.get('interpretation_id')} carries an anchor but its strength is not "
+                f"{KNOWLEDGE}"] if i.get("anchor") is not None else []
+    iid = i.get("interpretation_id")
+    a = i.get("anchor")
+    if not isinstance(a, Mapping):
+        return [f"interpretation: {iid} has strength {KNOWLEDGE} and no anchor (the exact token in the files it rests on)"]
+    out = []
+    t = i.get("target") or {}
+    path = path_of.get((str(t.get("kind")), str(t.get("id"))))
+    if path is not None and path not in KNOWLEDGE_FIELDS:
+        out.append(f"interpretation: {iid} gives {path} from knowledge, which knowledge never gives")
+    elif path is not None and (problem := knowledge_value_problem(path, i.get("proposed_value"), a.get("token"),
+                                                                  a.get("where"))) is not None:
+        out.append(f"interpretation: {iid} gives a value knowledge may not give: {problem}")
+    check = a.get("check") if isinstance(a.get("check"), Mapping) else {}
+    if check.get("result") != "pass":
+        return out
+    if check.get("reading_sha256") != knowledge_reading_sha256(i):
+        out.append(f"interpretation: {iid} anchor.check.reading_sha256 is not the sha256 of the reading it keeps (its "
+                   "target, value, scope or anchor was edited, or the block was copied from another reading)")
+    if check.get("reading_pass_id") != reading_pass_id_of((i.get("model") or {}).get("model_id"),
+                                                           check.get("findings_sha256")):
+        out.append(f"interpretation: {iid} anchor.check.reading_pass_id is not rp- + sha256(model id, newline, "
+                   "findings_sha256)")
+    if a.get("where") == "folder_name" and not anchor_in_folder_name(a.get("token"), _folder_label_of(bundle)):
+        out.append(f"interpretation: {iid} anchor {a.get('token')!r} is not a token of the imported folder's name")
+    if a.get("where") == "file" and a.get("source_id") is not None:
+        src = source_of.get(a.get("source_id"))
+        if src is None:
+            out.append(f"reference: interpretation {iid} anchor names unknown source {a.get('source_id')}")
+        elif src.get("relative_path") != a.get("path") or src.get("content_sha256") != a.get("content_sha256"):
+            out.append(f"interpretation: {iid} anchor names {a.get('source_id')} at {a.get('path')!r} with bytes that "
+                       "are not the bundle's own source (a stale or edited check)")
+    return out
+
+
+def _knowledge_value_key(path: Any, value: Any) -> str:
+    return " ".join(value.split()).casefold() if isinstance(value, str) else json.dumps(value, sort_keys=True)
+
+
+def knowledge_refusal(bundle: Mapping, kind: str, obj: Mapping, ctx: Mapping, *, over_group: Any = None) -> str | None:
+    """1.28.0 (DEC-107): why the knowledge readings of ``obj`` do not fill it (:data:`FILL_KNOWLEDGE_RULE`), else
+    ``None``; ``"no knowledge reading"`` when there is none. ``over_group``: the folder's yellow '<Surname> group' this
+    one would replace (it must extend it: the same surname, more words). In this order: only a MISSING value (never over
+    a parser value) of :data:`KNOWLEDGE_FIELDS`; an anchor whose check holds (:func:`knowledge_anchor_problem`); every
+    knowledge reading of the field for the run (or the beamtime) giving ONE value (two that disagree: asked); a scope that
+    reaches the target; nothing else of the field for the run (or the beamtime) stating another value (a file, a reading,
+    an answer, a disagreement of the sources); a group naming the folder's PI and never another full name the files give;
+    a material's formula the run's own files do not state otherwise."""
+    key = (kind, str(obj.get("candidate_id") if kind == "candidate" else obj.get("value_id")))
+    readings = (ctx.get("knowledge") or {}).get(key) or []
+    if not readings:
+        return "no knowledge reading"
+    path = obj.get("target_field_path")
+    if kind == "candidate" and obj.get("value") is not None:
+        return "knowledge never fills over a value the files give"
+    if path not in KNOWLEDGE_FIELDS:
+        return f"knowledge never gives {path}"
+    if kind == "missing_value" and (obj.get("extracted_state", STATE_MISSING) != STATE_MISSING or is_answer_slot(obj)):
+        return "not a missing value"
+    if path not in ctx["writable"]:
+        return "not a field this build writes"
+    source_of = ctx.get("source_of") or {}
+    problems = [knowledge_anchor_problem(i, bundle, source_of, path) for i in readings]
+    usable = [i for i, p in zip(readings, problems) if p is None]
+    if not usable:
+        return next(p for p in problems if p)
+    rid = obj.get("run_id")
+    pools = [(rid, path)] + ([(None, path)] if rid is not None else [])
+    field = ctx.get("knowledge_by_path") or {}
+    values = {_knowledge_value_key(path, i.get("proposed_value")) for p in pools for i in field.get(p, ())
+              if i.get("proposed_value") is not None}
+    if rid is None:  # a beamtime value: every knowledge reading of the field, on any run, must agree
+        values |= {_knowledge_value_key(path, i.get("proposed_value")) for (_, p), rs in field.items() if p == path
+                   for i in rs if i.get("proposed_value") is not None}
+    if len(values) > 1:
+        return "two knowledge readings of this field disagree: asked"
+    value = usable[0].get("proposed_value")
+    if not any(reading_scope_problem(i, obj, str(path), ctx) is None for i in usable):
+        return "no knowledge reading names this target in a scope that reaches it"
+    if rid is not None and not ctx["naming_settled"] and not any(
+            i.get("scope") != "runs" or (i.get("anchor") or {}).get("source_id") in ctx["run_sources"].get(rid, set())
+            for i in usable):
+        # the naming gate of a reading (reading_scope_problem): bound to its run by the run's name
+        return "bound to its run by the run's name, before the naming is settled"
+    if _ai_disagrees(ctx, key, path, value):
+        return "a reading of the files gives this value otherwise"
+    if not _reading_target_open(bundle, kind, key, obj, value, ctx):
+        return "a file, a reading or a disagreement of the sources states this field otherwise"
+    if rid is None and _path_disputed(bundle, ctx, str(path), lambda v: _same_fill_value(path, v, value)):
+        return "a file, an answer or a reading names another value for this field"
+    if path == GROUP_FILL_PATH:
+        pi = folder_pi(bundle)
+        surname = knowledge_group_surname(value)
+        if pi is not None and (surname or "").casefold() != pi["surname"].casefold():
+            return f"it names another person than the folder's PI {pi['surname']!r}: asked"
+        if pi is None and not any((surname or "").casefold() == str((i.get("anchor") or {}).get("token")).casefold()
+                                  for i in usable):
+            return "it does not name the person its anchor names"
+        found = ctx.get("group") or {}
+        person = value.rsplit(" ", 1)[0]
+        if found.get("full_name") and not same_person(found["full_name"], person):
+            return f"the files name the PI in full otherwise ({found.get('full_name')!r})"
+        other = sorted(n for n in files_full_names(bundle, ctx, surname) if not same_person(n, person))
+        if other:
+            return f"a file names another person of that surname ({other[0]!r}): asked"
+        if over_group is not None:
+            folder_person = str(over_group).rsplit(" ", 1)[0]
+            longer = len(person) > len(folder_person)
+            if _same_text(value, over_group) or not longer or not (len(folder_person.split()) == 1
+                                                                   or same_person(folder_person, person)):
+                return "it does not extend the folder's group (the same person, named in full)"
+    if path == KNOWLEDGE_FORMULA_FIELD:
+        tokens = {str((i.get("anchor") or {}).get("token")) for i in usable}
+        stated = [v for (_, v) in (ctx.get("readings_of") or {}).get((rid, "sample.material.formula"), ()) if v is not None]
+        if stated and not any(_same_text(v, t) for v in stated for t in tokens):
+            return "the run's own files state another formula"
+        # review I3: the formula is one stated FOR these runs: their formula value, or a line naming their sample
+        if not any(formula_stated_for(i, rid, ctx, stated) for i in usable):
+            return "the anchor's formula is not stated for this sample (its line names another sample, or none)"
+    return None
+
+
+def formula_stated_for(i: Mapping, rid: Any, ctx: Mapping, stated: Sequence[Any] = ()) -> bool:
+    """1.28.0 (review I3): whether a knowledge reading's anchor formula is stated FOR run ``rid``: the run's own formula
+    value is it, or the anchor's line names the run's sample (its label or a ``Sample N <code>`` heading code), and
+    names no other sample of the beamtime."""
+    from .reading_tie import heading_codes, label_key
+
+    a = i.get("anchor") or {}
+    token = a.get("token")
+    if any(_same_text(v, token) for v in stated):
+        return True
+    line = a.get("line_text")
+    if not isinstance(line, str) or rid is None:
+        return False
+    keys = {label_key(w) for w in re.findall(r"[A-Za-z0-9][A-Za-z0-9_.-]*", line)} | heading_codes(line)
+    keys.discard("")
+    mine = sample_labels(rid, ctx)
+    others = set().union(*(v for r, v in (ctx.get("sample_labels") or {}).items() if r != rid)) - mine
+    return bool(keys & mine) and not (keys & others)
+
+
+def same_person(a: Any, b: Any) -> bool:
+    """1.28.0: two full names of one person: the same surname and given names that agree word for word, an initial
+    standing for its name ("D. Quillfeather" and "Dora Quillfeather"); never two different given names."""
+    wa, wb = str(a or "").split(), str(b or "").split()
+    if not wa or not wb or wa[-1].casefold() != wb[-1].casefold():
+        return False
+    for x, y in zip(wa[:-1], wb[:-1]):
+        x, y = x.rstrip(".").casefold(), y.rstrip(".").casefold()
+        if not (x == y or (len(x) == 1 and y.startswith(x)) or (len(y) == 1 and x.startswith(y))):
+            return False
+    return True
+
+
+def files_full_names(bundle: Mapping, ctx: Mapping, surname: Any) -> set[str]:
+    """1.28.0 (review minor): every full name ending in ``surname`` the files give at a labelled position (``PI:``,
+    ``Users:``, "group of ...", in the readme's header lines or a checked reading's quote) or as a contributor: another
+    such person stops a knowledge group of that surname. Never any capitalised words (round 5 of the group rule)."""
+    if not isinstance(surname, str) or not surname:
+        return set()
+    out: set[str] = set()
+    for p, _t, _kind in _labelled_people(_people_texts(bundle, ctx)):
+        if _ends_in(p, surname) and len(p.split()) > 1:
+            out.add(p)
+    for t in _contributor_texts(bundle):
+        if _ends_in(t["name"], surname) and len(t["name"].split()) > 1:
+            out.add(t["name"])
+    return out
+
+
+def knowledge_fill_for(bundle: Mapping, kind: str, obj: Mapping, ctx: Mapping, *,
+                       over_group: Any = None) -> tuple | None:
+    """1.28.0 (DEC-107): ``(rule id, value, reading ids, reading-pass ids)`` of :data:`FILL_KNOWLEDGE_RULE_ID` for ONE
+    undecided missing value, else ``None`` (:func:`knowledge_refusal` says why)."""
+    if knowledge_refusal(bundle, kind, obj, ctx, over_group=over_group) is not None:
+        return None
+    key = (kind, str(obj.get("candidate_id") if kind == "candidate" else obj.get("value_id")))
+    path = obj.get("target_field_path")
+    usable = [i for i in ctx["knowledge"][key]
+              if knowledge_anchor_problem(i, bundle, ctx.get("source_of") or {}, path) is None
+              and reading_scope_problem(i, obj, str(path), ctx) is None]
+    ids = sorted({str(i.get("interpretation_id")) for i in usable})[:MAX_FILL_READINGS]
+    passes = sorted({str(((i.get("anchor") or {}).get("check") or {}).get("reading_pass_id")) for i in usable})
+    return FILL_KNOWLEDGE_RULE_ID, usable[0].get("proposed_value"), ids, passes[:MAX_FILL_READINGS]
+
+
+def knowledge_group_dissents(bundle: Mapping, ctx: Mapping) -> bool:
+    """1.28.0: a knowledge reading of the producing group whose anchor holds and that names ANOTHER person than the
+    folder's PI: it is a disagreement, so the folder's group is not filled either (asked)."""
+    pi = folder_pi(bundle)
+    if pi is None:
+        return False
+    source_of = ctx.get("source_of") or {}
+    for (_, path), readings in (ctx.get("knowledge_by_path") or {}).items():
+        if path != GROUP_FILL_PATH:
+            continue
+        for i in readings:
+            if (knowledge_anchor_problem(i, bundle, source_of, path) is None
+                    and (knowledge_group_surname(i.get("proposed_value")) or "").casefold() != pi["surname"].casefold()):
+                return True
+    return False
+
+
+def knowledge_anchor_witness(i: Mapping) -> dict:
+    """1.28.0: the draft evidence of a knowledge fill's anchor: the folder's name, or the file and locator, with the
+    token as its quote, and the reading it rests on."""
+    a = i.get("anchor") or {}
+    folder = a.get("where") == "folder_name"
+    return {"source_type": "file_listing" if folder else "document",
+            "source_file": str(a.get("folder_label") or "(the imported folder)") if folder else str(a.get("path") or "(unlocated)"),
+            "locator": "the imported folder's name" if folder else a.get("locator"),
+            "quote": str(a.get("token")), "method": "ai_interpretation",
+            "method_id": (i.get("model") or {}).get("model_id"), "relation": "supports",
+            "interpretation_id": i.get("interpretation_id"), "strength": KNOWLEDGE,
+            "reading_pass_id": (a.get("check") or {}).get("reading_pass_id"),
+            "anchor_check": {"result": (a.get("check") or {}).get("result"), "checker": (a.get("check") or {}).get("checker"),
+                             **({"content_sha256": a.get("content_sha256")} if not folder else {})}}
+
+
+def knowledge_reason(i: Mapping) -> str:
+    """1.28.0: the plain reason of a knowledge fill: "from Claude's general knowledge, anchored on '<token>' in
+    <where>"."""
+    a = i.get("anchor") or {}
+    where = ("the folder name" if a.get("where") == "folder_name"
+             else ", ".join(str(x) for x in (a.get("path"), a.get("locator")) if x) or "a file")
+    return f"from Claude's general knowledge, anchored on '{a.get('token')}' in {where}"
+
+
 # --- folder and people, and the held potential (1.20.0, slice 3 of DEC-96, DEC-98) ----------------------------------
 #
 # Four rules over what the import already holds: the run's own set-point beside corroboration that it was
@@ -4642,6 +5185,13 @@ def _held_potential_facts(bundle: Mapping, ctx: Mapping, decision_of: Mapping) -
     runs = {r.get("run_id"): r for r in bundle.get("runs") or () if isinstance(r, Mapping)}
     facts = {rid: {"setpoints": [], "corroboration": [], "blocked": None, "env_readings": []} for rid in runs}
     beamtime = {"corroboration": [], "blocked": None, "env_readings": []}
+    ref_paths: dict[tuple, str | None] = {}  # 1.28.0 (review of slice 5h): the field each corroboration speaks to
+    ref_classes: dict[tuple, set] = {}  # 1.28.0 (review I5): the electrolyte kind (acid / base) each one says
+    ref_values: dict[tuple, Any] = {}  # 1.28.0 (re-review): the value each one gives, and its words
+    ref_said: dict[tuple, str] = {}
+    general: set[tuple] = set()  # 1.28.0 (review I5): readings quoting a logbook line before any sample section
+    heading_lines = {x.get("source_id"): [int(n) for n in x.get("heading_lines") or ()]
+                     for x in (bundle.get("experiment") or {}).get("logbook_sections") or () if isinstance(x, Mapping)}
 
     def at(rid):
         return beamtime if rid is None else facts.get(rid)
@@ -4651,10 +5201,15 @@ def _held_potential_facts(bundle: Mapping, ctx: Mapping, decision_of: Mapping) -
         if f is not None and f["blocked"] is None:
             f["blocked"] = why
 
-    def corroborate(rid, ref):
+    def corroborate(rid, ref, path=None, said=None, value=None):
         f = at(rid)
         if f is not None:
             f["corroboration"].append(ref)
+            ref_paths.setdefault(ref, path)
+            if path in _ELECTROLYTE_FACT_PATHS:
+                ref_classes.setdefault(ref, electrolyte_kinds(path, said))
+                ref_values.setdefault(ref, value if value is not None else said)
+                ref_said.setdefault(ref, str(said or "")[:200])
 
     context = context_run_ids(bundle)
     for rid, r in runs.items():
@@ -4685,7 +5240,7 @@ def _held_potential_facts(bundle: Mapping, ctx: Mapping, decision_of: Mapping) -
         if path == POTENTIAL_SETPOINT_PATH and rid in facts and _setpoint_reading_ok(c, ctx):
             facts[rid]["setpoints"].append(str(c.get("candidate_id")))
         if _corroborates(path, value):
-            corroborate(rid, ("candidate", str(c.get("candidate_id"))))
+            corroborate(rid, ("candidate", str(c.get("candidate_id"))), path, value)
     for m in bundle.get("missing_values") or ():
         path, rid = m.get("target_field_path"), m.get("run_id")
         if path not in ECHEM_CORROBORATION_PATHS:
@@ -4698,7 +5253,7 @@ def _held_potential_facts(bundle: Mapping, ctx: Mapping, decision_of: Mapping) -
         if said:
             block(rid, f"a scientist answered {said}")
         elif _corroborates(path, value):
-            corroborate(rid, ("decision", str(d.get("decision_id"))))
+            corroborate(rid, ("decision", str(d.get("decision_id"))), path, value)
     for i in bundle.get("ai_interpretations") or ():
         t = i.get("target") if isinstance(i, Mapping) else None
         if not isinstance(t, Mapping):
@@ -4715,14 +5270,18 @@ def _held_potential_facts(bundle: Mapping, ctx: Mapping, decision_of: Mapping) -
         quote_checked = isinstance(i, Mapping) and reading_quote_problem(i, ctx["source_of"]) is None
         by_quote, quote_runs = _quote_corroboration(i, path, ctx) if quote_checked else (False, None)
         ref = ("reading", str(i.get("interpretation_id")))
+        if _quotes_general_line(i, heading_lines):
+            general.add(ref)
+
+        reading_words = f"{v} {i.get('quote') or ''}"  # what the reading says, for its electrolyte kind
 
         def by_the_quote():
             if quote_runs is None:
-                corroborate(where, ref)
+                corroborate(where, ref, path, reading_words, v)
             else:  # the quote names samples: only their runs (and only the reading's own run, for a runs-scoped one)
                 for r in sorted(quote_runs):
                     if where is None or r == where:
-                        corroborate(r, ref)
+                        corroborate(r, ref, path, reading_words, v)
 
         if path == ENVIRONMENT_PATH:
             f = at(rid)
@@ -4736,10 +5295,167 @@ def _held_potential_facts(bundle: Mapping, ctx: Mapping, decision_of: Mapping) -
             block(where, f"a reading says {said}")  # any strength: conservative
             continue
         if _checked_reading(i, ctx) and _corroborates(path, v):
-            corroborate(where, ref)
+            corroborate(where, ref, path, reading_words, v)
         elif by_quote:
             by_the_quote()
-    return {"runs": facts, "beamtime": beamtime}
+    # 1.28.0 (review I5): the electrolyte kind each run's OWN name and own file values say ("acid" in the name)
+    run_kinds: dict[str, set] = {}
+    for rid, r in runs.items():
+        run_kinds[rid] = electrolyte_kinds(None, r.get("stem"))
+    for c in bundle.get("candidates") or ():
+        rid = c.get("run_id")
+        if rid in run_kinds and c.get("target_field_path") in _ELECTROLYTE_FACT_PATHS:
+            for lit in [c.get("value"), *(c.get("observed_literals") or ())]:
+                run_kinds[rid] |= electrolyte_kinds(c.get("target_field_path"), lit)
+    return {"runs": facts, "beamtime": beamtime, "ref_paths": ref_paths, "ref_classes": ref_classes,
+            "general": general, "run_kinds": run_kinds, "ref_values": ref_values, "ref_said": ref_said}
+
+
+#: 1.28.0 (review I5): the words that say an electrolyte is acidic or basic, as a whole word (an underscore or a digit
+#: is a boundary: ``01_ZZ1_acid_...``)
+_ACID_WORDS = re.compile(r"(?i)(?<![A-Za-z])(?:acid|acidic|h2so4|hclo4|hcl|hno3|h3po4)(?![A-Za-z])")
+_BASE_WORDS = re.compile(r"(?i)(?<![A-Za-z])(?:base|basic|alkaline|alk|koh|naoh|lioh|csoh|rboh)(?![A-Za-z])")
+
+
+def electrolyte_kinds(path: Any, said: Any) -> set[str]:
+    """1.28.0 (review I5): ``{"acid"}``, ``{"base"}``, both or neither: what a value, a quote or a run's name says the
+    electrolyte is (an acid or base word or formula; a pH below 6 or above 8)."""
+    out: set[str] = set()
+    if path == "context.electrochemistry.pH" and isinstance(said, (int, float)) and not isinstance(said, bool):
+        return {"acid"} if said < 6 else {"base"} if said > 8 else set()
+    text = str(said or "")
+    if _ACID_WORDS.search(text):
+        out.add("acid")
+    if _BASE_WORDS.search(text):
+        out.add("base")
+    return out
+
+
+def _quotes_general_line(i: Mapping, heading_lines: Mapping[Any, list[int]]) -> bool:
+    """1.28.0 (review I5): whether a checked reading's quote is on a line of a logbook BEFORE its first ``Sample N``
+    heading (a protocol or general part): it is about the whole beamtime even when it was scoped to runs."""
+    qc = i.get("quote_check") if isinstance(i.get("quote_check"), Mapping) else {}
+    f = next(iter(qc.get("files") or ()), {}) if isinstance(qc, Mapping) else {}
+    if not isinstance(f, Mapping) or f.get("source_id") not in heading_lines:
+        return False
+    lines = f.get("lines") or ()
+    if not lines:
+        return False
+    heads = heading_lines[f["source_id"]]
+    return not heads or int(lines[0]) < min(heads)
+
+
+#: 1.28.0 (review of slice 5h): the fields that speak to ONE fact (the electrolyte: its name, concentration and pH)
+_ELECTROLYTE_FACT_PATHS = frozenset({"context.electrochemistry.electrolyte.name",
+                                     "context.electrochemistry.electrolyte.concentration_M",
+                                     "context.electrochemistry.electrolyte", "context.electrochemistry.pH"})
+
+
+def _corroboration_fact(path: Any) -> Any:
+    return "electrolyte" if path in _ELECTROLYTE_FACT_PATHS else path
+
+
+def run_corroboration(held: Mapping, rid: str | None) -> list[tuple]:
+    """1.28.0 (review of slice 5h): what shows run ``rid`` was electrochemical, as a fill CITES it: the run's own
+    corroboration first, then the beamtime-wide one, but never a beamtime-wide item about a fact the run's own section
+    already speaks to (a logbook's "In ALL experiments we used 0.1 M KOH" is never cited for a run whose own section
+    states 0.5 M H2SO4: that run cites its section). A general line is cited only for the runs no section speaks to."""
+    facts = (held.get("runs") or {}).get(rid) or {}
+    beamtime = held.get("beamtime") or {}
+    paths = held.get("ref_paths") or {}
+    is_general = held.get("general") or set()
+    classes = held.get("ref_classes") or {}
+    mine = (held.get("run_kinds") or {}).get(rid) or set()
+    # review I5: a reading of a line before any sample section is general even when it was scoped to these runs
+    own = [r for r in facts.get("corroboration") or () if r not in is_general]
+    spoken = {_corroboration_fact(paths.get(r)) for r in own if paths.get(r) is not None}
+
+    def contradicted(r) -> bool:  # the run's own name or file values say another electrolyte kind ("acid" vs KOH)
+        said = classes.get(r) or set()
+        return bool(said) and len(mine) == 1 and said.isdisjoint(mine)
+
+    every = [*(r for r in facts.get("corroboration") or () if r in is_general), *(beamtime.get("corroboration") or ())]
+    general = [r for r in every
+               if (paths.get(r) is None or _corroboration_fact(paths.get(r)) not in spoken) and not contradicted(r)]
+    cited = list(dict.fromkeys([*own, *general]))
+    if "electrolyte" in spoken:
+        return cited
+
+    def electrolyte(r) -> bool:
+        return _corroboration_fact(paths.get(r)) == "electrolyte"
+
+    # 1.28.0 (re-review): a section-less run of a series cites the ONE electrolyte its sibling sections state, over a
+    # general line
+    if not own:
+        siblings = [r for r in _sibling_electrolyte(held) if not contradicted(r)]
+        if siblings:
+            cited = [*(r for r in cited if not electrolyte(r)), *siblings[:2]]
+    if any(electrolyte(r) for r in cited):
+        return cited
+    # its only electrolyte statements are general lines its own name or values contradict: cite a general line that
+    # AGREES with the run, else the contradicted one, which the reason then says plainly (corroboration_note)
+    dropped = [r for r in every if electrolyte(r) and contradicted(r)]
+    if dropped:
+        agree = [r for r in _general_electrolyte(held) if not contradicted(r) and (classes.get(r) or set()) == mine]
+        cited.append(agree[0] if agree else dropped[0])
+    return list(dict.fromkeys(cited))
+
+
+def _sibling_electrolyte(held: Mapping) -> list[tuple]:
+    """The electrolyte statements the runs' OWN sections make (never a general line), when every one gives ONE value
+    (read once per derivation, kept on ``held``); ``[]`` when none, or when they differ."""
+    if "_siblings" in held:
+        return held["_siblings"]
+    paths, values, is_general = held.get("ref_paths") or {}, held.get("ref_values") or {}, held.get("general") or set()
+    refs: list[tuple] = []
+    for rid in sorted(held.get("runs") or {}):
+        refs += [r for r in (held["runs"][rid].get("corroboration") or ())
+                 if r not in is_general and _corroboration_fact(paths.get(r)) == "electrolyte"]
+    refs = list(dict.fromkeys(refs))
+    said = {" ".join(str(values.get(r)).split()).casefold() for r in refs if values.get(r) is not None}
+    out = refs if refs and len(said) == 1 else []
+    if isinstance(held, dict):
+        held["_siblings"] = out
+    return out
+
+
+def _general_electrolyte(held: Mapping) -> list[tuple]:
+    """Every general electrolyte line the derivation read (a reading before any sample section, or a beamtime item),
+    in order, read once per derivation."""
+    if "_general_electrolyte" in held:
+        return held["_general_electrolyte"]
+    paths, is_general = held.get("ref_paths") or {}, held.get("general") or set()
+    refs = [r for rid in sorted(held.get("runs") or {}) for r in held["runs"][rid].get("corroboration") or ()
+            if r in is_general]
+    refs += list((held.get("beamtime") or {}).get("corroboration") or ())
+    out = [r for r in dict.fromkeys(refs) if _corroboration_fact(paths.get(r)) == "electrolyte"]
+    if isinstance(held, dict):
+        held["_general_electrolyte"] = out
+    return out
+
+
+def corroboration_note(held: Mapping, rid: str | None) -> str | None:
+    """1.28.0 (re-review): what a reason says when a run's cited electrolyte is a general line its own name or values
+    contradict (nothing better was found): plainly, and marked to check; else ``None``."""
+    mine = (held.get("run_kinds") or {}).get(rid) or set()
+    classes = held.get("ref_classes") or {}
+    if len(mine) != 1:
+        return None
+    for r in run_corroboration(held, rid):
+        said = classes.get(r) or set()
+        if said and said.isdisjoint(mine):
+            quote = (held.get("ref_said") or {}).get(r) or ""
+            return (f"check the electrolyte: it rests on the run's own name or values ({next(iter(mine))}) and a general "
+                    f"logbook line that contradicts them (\u201c{quote.strip()[:120]}\u201d)")
+    return None
+
+
+def run_corroboration_any(held: Mapping, rid: str | None) -> list[tuple]:
+    """1.28.0: EVERY item that shows run ``rid`` was electrochemical (its own, then the beamtime's), whether or not a
+    fill cites it (:func:`run_corroboration`): what a rule's eligibility rests on, unchanged by what it cites."""
+    facts = (held.get("runs") or {}).get(rid) or {}
+    return list(dict.fromkeys([*(facts.get("corroboration") or ()), *((held.get("beamtime") or {}).get("corroboration")
+                                                                      or ())]))
 
 
 def environment_basis(m: Mapping, ctx: Mapping, *, require_corroboration: bool = True) -> dict | None:
@@ -4759,8 +5475,9 @@ def environment_basis(m: Mapping, ctx: Mapping, *, require_corroboration: bool =
     beamtime = held.get("beamtime") or {}
     if not facts or facts["blocked"] or beamtime.get("blocked") or not facts["setpoints"]:
         return None
-    corroboration = list(dict.fromkeys([*facts["corroboration"], *(beamtime.get("corroboration") or ())]))
-    if not corroboration and require_corroboration:
+    corroboration = run_corroboration(held, rid)  # 1.28.0: the run's own section before a general line
+    note = corroboration_note(held, rid)
+    if not run_corroboration_any(held, rid) and require_corroboration:
         return None  # 1.27.0: the common-sense series rule asks without it (common_sense.series_context)
     if ctx["readings_of"].get((rid, ENVIRONMENT_PATH)) or ctx["readings_of"].get((None, ENVIRONMENT_PATH)):
         return None
@@ -4770,7 +5487,8 @@ def environment_basis(m: Mapping, ctx: Mapping, *, require_corroboration: bool =
     env_readings = [*facts["env_readings"], *(beamtime.get("env_readings") or ())]
     if any(strength == "stated" and v is not None for _, v, strength in env_readings):
         return None  # round 3: a STATED reading of this run's environment: asked on its own, never covered by the convention
-    return {"setpoints": list(facts["setpoints"]), "corroboration": corroboration, "env_readings": env_readings}
+    return {"setpoints": list(facts["setpoints"]), "corroboration": corroboration, "env_readings": env_readings,
+            **({"corroboration_note": note} if note else {})}
 
 
 def environment_fill_basis(m: Mapping, ctx: Mapping) -> dict | None:
@@ -5286,6 +6004,8 @@ def folder_fill_for(bundle: Mapping, obj: Mapping, ctx: Mapping) -> tuple[str, A
         found = ctx.get("group")
         if not found or _beamtime_target_dissents(obj, path, found["value"], ctx):
             return None
+        if knowledge_group_dissents(bundle, ctx):
+            return None  # 1.28.0 (DEC-107): knowledge naming another person than the folder's PI: asked
         return FILL_GROUP_RULE_ID, found["value"]
     return None
 
@@ -5379,7 +6099,7 @@ def folder_fill_witnesses(bundle: Mapping, obj: Mapping, ctx: Mapping, run_ids: 
                 + ("; this one qualified only after that answer" if isinstance(given_for, list)
                    and obj.get("value_id") not in given_for else "")
                 + "); the potential scale plays no part")
-        return out, note
+        return out, _with_note(note, basis)
     if rule in (FILL_FACILITY_RULE_ID, FILL_ORGANIZATION_RULE_ID):
         found = ctx.get("facility") or {}
         by_run = ctx.get("fingerprint_by_run") or {}
@@ -5591,7 +6311,10 @@ def fill_rule_for(bundle: Mapping, kind: str, obj: Mapping, decision: Mapping | 
             return _with_readings(FILL_CONTROL_MODE_RULE_ID, obj.get("value"),
                                   _agreeing_readings(kind, obj, obj.get("value"), ctx))
         got = got or reading_inferred_fill_for(bundle, kind, obj, ctx)
-        return _with_readings(*got) if got else None
+        if got:
+            return _with_readings(*got)
+        # 1.28.0 (DEC-107): a candidate the files give NO value (a label read, no material): anchored knowledge, yellow
+        return knowledge_fill_for(bundle, kind, obj, ctx)
     if kind == "missing_value" and path == DOMAIN_PATH and obj.get("extracted_state", STATE_MISSING) == STATE_MISSING:
         if not ctx["acquisition_only"] or ctx["domain_stated"] - {DOMAIN_FILL_VALUE}:
             return None  # a file states another domain: asked, never overridden
@@ -5607,6 +6330,11 @@ def fill_rule_for(bundle: Mapping, kind: str, obj: Mapping, decision: Mapping | 
             return _with_readings(got[0], got[1], _agreeing_readings(kind, obj, got[1], ctx))
     if kind == "missing_value":
         got = folder_fill_for(bundle, obj, ctx)  # 1.20.0 (DEC-98): the folder, the people and the held potential
+        if got and got[0] == FILL_GROUP_RULE_ID:
+            # 1.28.0 (DEC-107): knowledge that EXTENDS the folder's '<Surname> group' (the PI named in full) replaces it
+            known = knowledge_fill_for(bundle, kind, obj, ctx, over_group=got[1])
+            if known:
+                return known
         if got:
             return _with_readings(got[0], got[1], _agreeing_readings(kind, obj, got[1], ctx))
         got = reading_fill_for(bundle, kind, obj, ctx)
@@ -5616,7 +6344,10 @@ def fill_rule_for(bundle: Mapping, kind: str, obj: Mapping, decision: Mapping | 
             if cs:
                 return _with_readings(cs[0], cs[1], _agreeing_readings(kind, obj, cs[1], ctx))
         got = got or reading_inferred_fill_for(bundle, kind, obj, ctx)
-        return _with_readings(*got) if got else None  # 1.22.0: a guess only where no rule fills it
+        if got:
+            return _with_readings(*got)  # 1.22.0: a guess only where no rule fills it
+        # 1.28.0 (DEC-107): Claude's anchored knowledge, yellow, only where nothing else fills it
+        return knowledge_fill_for(bundle, kind, obj, ctx)
     return None
 
 
@@ -5635,6 +6366,12 @@ def common_sense_fill_for(bundle: Mapping, obj: Mapping, ctx: Mapping) -> tuple[
     return None
 
 
+def _with_note(reason: str, basis: Mapping) -> str:
+    """1.28.0 (re-review): a reason with its corroboration note (:func:`corroboration_note`), said plainly."""
+    note = basis.get("corroboration_note")
+    return f"{reason}; {note}" if note else reason
+
+
 def common_sense_basis(bundle: Mapping, obj: Mapping, ctx: Mapping) -> dict | None:
     """The basis the common-sense rule that filled ``obj`` rests on (its reason in ``"reason"``), re-derived."""
     from . import common_sense as CS
@@ -5644,13 +6381,13 @@ def common_sense_basis(bundle: Mapping, obj: Mapping, ctx: Mapping) -> dict | No
     if rule == FILL_OPERANDO_RULE_ID:
         b = (CS.operando_candidate_basis(bundle, obj, ctx) if obj.get("candidate_id") is not None
              else CS.operando_fill_basis(obj, ctx))
-        return {**b, "reason": CS.operando_reason(b)} if b else None
+        return {**b, "reason": _with_note(CS.operando_reason(b), b)} if b else None
     if rule == FILL_SCALE_RULE_ID:
         b = CS.scale_fill_basis(bundle, obj, ctx)
         return {**b, "reason": CS.scale_reason(b)} if b else None
     if rule == FILL_REACTION_KIND_RULE_ID:
         b = CS.reaction_kind_fill_basis(bundle, obj, ctx)
-        return {**b, "reason": CS.reaction_kind_reason(str(path), b)} if b else None
+        return {**b, "reason": _with_note(CS.reaction_kind_reason(str(path), b), b)} if b else None
     return None
 
 
@@ -5798,6 +6535,10 @@ def fill_evidence_sha256(bundle: Mapping, kind: str, obj: Mapping, ctx: Mapping)
     elif rule == FILL_DOMAIN_RULE_ID:
         source_of = ctx.get("source_of") or {}
         payload["basis"] = sorted({str(run_reader_id(bundle, r, source_of)) for r in bundle.get("runs") or ()})
+    elif rule == FILL_KNOWLEDGE_RULE_ID:
+        # 1.28.0: the anchors the knowledge rests on (each reading's sha above covers its anchor too)
+        payload["basis"] = sorted(json.dumps({k: ((readings.get(r) or {}).get("anchor") or {}).get(k) for k in ANCHOR_KEYS},
+                                             sort_keys=True, default=str) for r in fill.get("readings") or ())
     elif rule in COMMON_SENSE_FILL_RULES:
         # 1.27.0: what the common-sense rule rests on (its set-points, corroboration, words, scales, reactions)
         basis = common_sense_basis(bundle, obj, ctx) or {}
@@ -5882,9 +6623,10 @@ def review_changed_since(bundle: Mapping) -> list[dict]:
 REVIEW_RULES_BY_KIND: Mapping[str, frozenset] = {
     "candidate": frozenset({FILL_PARSER_EXACT_RULE_ID, FILL_STORED_CONVENTION_RULE_ID, FILL_READING_STATED_RULE_ID,
                             FILL_READING_INFERRED_RULE_ID, FILL_SETPOINT_NAME_RULE_ID, FILL_CONTROL_MODE_RULE_ID,
-                            FILL_OPERANDO_RULE_ID} | CARRY_RULES),
+                            FILL_OPERANDO_RULE_ID, FILL_KNOWLEDGE_RULE_ID} | CARRY_RULES),
     "missing_value": frozenset({FILL_DOMAIN_RULE_ID, FILL_READING_STATED_RULE_ID, FILL_READING_INFERRED_RULE_ID,
-                                FILL_CONTROL_MODE_RULE_ID} | FOLDER_FILL_RULES | CARRY_RULES | COMMON_SENSE_FILL_RULES),
+                                FILL_CONTROL_MODE_RULE_ID, FILL_KNOWLEDGE_RULE_ID} | FOLDER_FILL_RULES | CARRY_RULES
+                               | COMMON_SENSE_FILL_RULES),
 }
 REVIEW_RULE_PATHS: Mapping[str, frozenset] = {
     FILL_DOMAIN_RULE_ID: frozenset({DOMAIN_PATH}),
@@ -5902,6 +6644,8 @@ REVIEW_RULE_PATHS: Mapping[str, frozenset] = {
                                          "sample.material.provenance"}),
     FILL_SIBLING_ANSWER_RULE_ID: frozenset({"sample.sample_form", "sample.material.name", "sample.material.formula",
                                             "sample.material.provenance"}),
+    # 1.28.0 (DEC-107): knowledge reaches only its own fields
+    FILL_KNOWLEDGE_RULE_ID: frozenset(KNOWLEDGE_FIELDS),
 }
 
 
@@ -5919,6 +6663,11 @@ def _review_item_fillable(bundle: Mapping, kind: str, obj: Mapping, rule: str, v
         return False
     if rule in REVIEW_RULE_PATHS and path not in REVIEW_RULE_PATHS[rule]:
         return False
+    if rule == FILL_KNOWLEDGE_RULE_ID:
+        # 1.28.0: the knowledge rule needs a knowledge reading of this target with its anchor
+        key = (kind, str(obj.get("candidate_id") if kind == "candidate" else obj.get("value_id")))
+        return any(i.get("strength") == KNOWLEDGE and isinstance(i.get("anchor"), Mapping)
+                   for i in readings_of_target.get(key, ()))
     if rule in READING_FILL_RULES:
         # the reading rule needs a STATED reading of this target with its check; 1.22.0, a guess an INFERRED one
         strength = "stated" if rule == FILL_READING_STATED_RULE_ID else "inferred"
@@ -9794,7 +10543,7 @@ def build_bundle(
     )
     acquisition_system = _acquisition_system_section(reading.acquisition_system, acq_runs, acq_columns)
     header_lines = _readme_header_lines(spec_root, manifest, sid_of)  # 1.20.0
-    reference_lines, logbook_rows = _logbook_lines(spec_root, manifest, sid_of)  # 1.27.0 (DEC-106)
+    reference_lines, logbook_rows, logbook_sections = _logbook_lines(spec_root, manifest, sid_of)  # 1.27.0 (DEC-106)
     fingerprint = acquisition_fingerprint(evidence_by_source)
     if fingerprint is not None:  # r5d H2: the SPEC headers' own beamline hint, beside the folder's name
         acquisition_system["fingerprint"] = _fingerprint_section(fingerprint, acquisition_system, reading.root_label)
@@ -9925,6 +10674,8 @@ def build_bundle(
             # 1.27.0 (DEC-106): the logbook's lines naming a potential reference, for the scale rule (FILL_SCALE_RULE_ID)
             **({"potential_reference_lines": reference_lines} if reference_lines is not None else {}),
             **({"logbook_file_rows": logbook_rows} if logbook_rows is not None else {}),
+            # 1.28.0: where each logbook's sample sections start (a general line is before the first)
+            **({"logbook_sections": logbook_sections} if logbook_sections is not None else {}),
             "statement": (
                 "Experiment-level context the sources state for the whole beamtime. "
                 "Context, not run values: nothing here is copied onto a run."
@@ -11111,6 +11862,10 @@ def validate_bundle(bundle: Any, *, max_errors: int = 50, encoded: bytes | None 
     qc_sources = {src["source_id"]: src for src in bundle["sources"]}
     for i in bundle["ai_interpretations"]:
         errors.extend(quote_check_errors(i, qc_sources))
+    # 1.28.0 (DEC-107): a knowledge reading names its anchor, and a checked one still matches the folder or the source
+    knowledge_paths = {k: v[1] for k, v in _target_place_index(bundle).items()}
+    for i in bundle["ai_interpretations"]:
+        errors.extend(knowledge_anchor_errors(i, bundle, qc_sources, knowledge_paths))
     groups_by_id = {g["group_id"]: g for g in [*(bundle.get("record_groups") or ()), *(bundle.get("superseded_record_groups") or ())]}
     key_of_run = {r["run_id"]: r["run_key"] for r in bundle["runs"]}
     for i in bundle["ai_interpretations"]:

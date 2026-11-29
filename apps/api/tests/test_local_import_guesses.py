@@ -64,10 +64,11 @@ def _portal(record):
 
 
 def test_the_state_the_rule_and_the_decision_are_registered_at_1_22_0_rule_set_4():
-    assert B.FORMAT_VERSION == "1.27.0" == B._VERSION_ORDER[-1] and B.FILL_RULE_SET == 8  # 1.24.0: answers carry over (rule set 5)
+    assert B.FORMAT_VERSION == "1.28.0" == B._VERSION_ORDER[-1] and B.FILL_RULE_SET == 9  # 1.24.0: answers carry over (rule set 5)
     assert B.STATE_GUESSED == "guessed" and B.STATE_GUESSED in B.VALUE_STATES and B.STATE_GUESSED not in B.PARSER_STATES
     assert B.FILL_STATES == {B.STATE_FILLED, B.STATE_GUESSED}
-    assert B.GUESS_RULES == {B.FILL_READING_INFERRED_RULE_ID, B.FILL_SIBLING_ANSWER_RULE_ID} <= set(B.FILL_RULES)  # 1.24.0
+    assert B.GUESS_RULES == {B.FILL_READING_INFERRED_RULE_ID, B.FILL_SIBLING_ANSWER_RULE_ID,
+                             B.FILL_KNOWLEDGE_RULE_ID} <= set(B.FILL_RULES)  # 1.24.0; 1.28.0 (DEC-107)
     text = B.FILL_RULES[B.FILL_READING_INFERRED_RULE_ID]
     assert text.startswith(B.FILL_READING_INFERRED_RULE_ID + ": ") and ". " not in text
     schema = B.bundle_schema()
@@ -97,7 +98,8 @@ def test_every_rule_has_exactly_one_colour_and_the_table_is_the_owners():
     yellow = {B.FILL_READING_INFERRED_RULE_ID, B.FILL_GROUP_RULE_ID, B.FILL_ORGANIZATION_RULE_ID,
               B.FILL_ENVIRONMENT_RULE_ID, B.FILL_SETPOINT_NAME_RULE_ID, B.FILL_CONTROL_MODE_RULE_ID,
               B.FILL_SAME_SAMPLE_RULE_ID, B.FILL_SIBLING_ANSWER_RULE_ID, B.FILL_EARLIER_ANSWER_RULE_ID,  # 1.24.0
-              B.FILL_OPERANDO_RULE_ID, B.FILL_SCALE_RULE_ID, B.FILL_REACTION_KIND_RULE_ID}  # 1.27.0 (DEC-106)
+              B.FILL_OPERANDO_RULE_ID, B.FILL_SCALE_RULE_ID, B.FILL_REACTION_KIND_RULE_ID,  # 1.27.0 (DEC-106)
+              B.FILL_KNOWLEDGE_RULE_ID}  # 1.28.0 (DEC-107): a guess of its own kind, yellow
     assert {r for r, c in B.FILL_RULE_COLOURS.items() if c == B.COLOUR_GREEN} == green
     assert {r for r, c in B.FILL_RULE_COLOURS.items() if c == B.COLOUR_YELLOW} == yellow
     assert B.DEDUCTION_RULES == yellow - B.GUESS_RULES
@@ -289,7 +291,7 @@ def test_a_rule_set_3_bundle_is_stale_and_its_next_write_re_derives_the_guess(bd
     assert cli.main(["bundle", "check", str(bdir)]) == 1 and capsys.readouterr().out.startswith("STALE:")
     M.record_consent(bdir, by=WHO)
     saved = json.loads((bdir / "bundle.json").read_text())
-    assert saved["fill_rule_set"] == 8 and saved["format_version"] == "1.27.0" and B.validate_bundle(saved) == []
+    assert saved["fill_rule_set"] == 9 and saved["format_version"] == "1.28.0" and B.validate_bundle(saved) == []
     assert _guess(_value(saved, FORM))
     assert _value(saved, FORM)["value_id"] in {r["id"] for r in saved["eligibility_rederived"]}
 

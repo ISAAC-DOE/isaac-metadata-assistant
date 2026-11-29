@@ -609,11 +609,14 @@ def _suggestion_from_bundle(view: _View, unit: Mapping, shape: str, path: str) -
         h = ai[0]
         quote = [{"quote": str(h["quote"]), "file": h.get("source_path"), "locator": h.get("locator")}] if h.get("quote") else []
         stated = all(str(x.get("strength") or "") == "stated" for x in ai)
+        known = all(str(x.get("strength") or "") == "knowledge" for x in ai)  # 1.28.0 (DEC-107)
         return ({"value": h["literal"], "label": P.value_label(h["literal"], _unit_of(path)),
                  # a reading is never file evidence: "stated" (the quoted line says it) is medium, "inferred" low
                  "confidence": "medium" if stated else "low", "basis": "reading",
                  "reason": ("An AI reading found this stated in your files, in the line quoted. Please check it."
                             if stated else
+                            "From my general knowledge, anchored on a word of your files; no file states it. Please "
+                            "check it." if known else
                             "An AI reading of your files infers this from the line quoted. It is not stated outright."),
                  "evidence": quote}, {"decision": "correct", "value": h["literal"]})
     return None, None

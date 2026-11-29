@@ -118,8 +118,8 @@ def test_a_file_number_column_deduces_the_leading_counter_and_the_groups_are_tak
     joined = G.deduction_joined_groups(b)
     assert sorted(j["confirmed_by"] or "" for j in joined.values()) == ["", "file_number_table"]
     assert not B.naming_question_open(b) and B.naming_check(b) == "deduced" and "deduced" in B.NAMING_SETTLED
-    assert B.validate_bundle(b) == [] and b["format_version"] == B.FORMAT_VERSION == "1.27.0"
-    assert B.FILL_RULE_SET == 8 and "DEC-105" in B.CHANGES_ADDED_IN["1.26.0"]
+    assert B.validate_bundle(b) == [] and b["format_version"] == B.FORMAT_VERSION == "1.28.0"
+    assert B.FILL_RULE_SET == 9 and "DEC-105" in B.CHANGES_ADDED_IN["1.26.0"]
 
 
 def test_with_the_deduction_a_name_bound_logbook_line_fills(stated):
