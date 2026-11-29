@@ -135,6 +135,8 @@ Show it in ONE message, by field, as a short list: "Environment: operando, in 12
 are operando; it reached 40 measurements)". **The guesses first, under their own heading** ("Guesses: my best reading
 of your files, please check"), each with the quote it rests on; then the deductions; then what was read from the files.
 Quote each witness. Say the scan drops with why. No ids, no rule ids.
+`data_checks[]` (what the measured data shows across the beamtime) is information outside the accept digest: say it
+after the values, as things to look at; it never holds a record back and the yes does not cover it.
 Then ask: "Does all of this look right, or what should change?" A yes covers the guesses too: they turn green.
 
 - **Yes:** run the command `next` gives: `<isaac> bundle review <bundle> --accept --by "<name>" --listing <digest>`
@@ -166,7 +168,14 @@ A record of an approved curve carries:
 
 - the normalised curve and the merged raw average it was normalised from;
 - the processing steps that were applied (alignment, merging, normalisation);
-- the edge position (E0) as its one descriptor; the edge step is in the notes;
+- its descriptors (DEC-104): the edge position (E0), its sigma from the grid step at the edge and the scan spread;
+  at an L3 edge the white-line energy and intensity (each with its definition and a scan-to-scan sigma, or
+  `not_reported`); and the `edge_shift` from this beamtime's own standard (`relative_to` its label) when exactly one
+  standard of the same absorber and edge has a curve in its records and both were aligned to an energy reference,
+  with any emission or filter difference said.
+  Never against another beamtime. The edge step stays in the notes (the vocabulary has no edge-step name);
+- the emission analyser setting, its tabulated line and the detuning, as each series' `conditions` (never a
+  correction), and an I0 gain change within the sample's records in the notes;
 - in its evidence file, a `processing` block: the energy reference, each scan's shift, each scan's keep or drop with
   who decided and why, the normalisation, the QC, and the processing files with their checksums.
   The same files are copied beside the record in `<ULID>.artifacts/`.

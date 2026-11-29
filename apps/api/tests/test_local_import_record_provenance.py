@@ -146,7 +146,8 @@ def test_the_v1_record_validates_and_carries_its_processing_story(bdir, tmp_path
                  "Normalisation: Victoreen background + McMaster step", "pre-edge ",
                  "post-edge ", "Points excluded: none", "edge step", "no edge-step name", res["result_id"]):
         assert said in notes, said
-    assert [d["name"] for d in block["descriptors"]] == ["edge_position"]  # no invented edge-step descriptor
+    # no invented edge-step descriptor; slice 5e (DEC-104): the white line of this Ir L3 curve beside E0
+    assert [d["name"] for d in block["descriptors"]] == ["edge_position", "white_line_energy", "white_line_intensity"]
     # the merged raw average is a second series beside the normalised one
     series = {s["series_id"]: s for s in record["measurement"]["series"]}
     assert set(series) == {"g1_normalized", "g1_merged"}

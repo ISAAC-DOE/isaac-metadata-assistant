@@ -1090,9 +1090,10 @@ def _people_items(idx: Index, runs: Sequence[str], fields: Sequence[str], q: Map
 def _build(q: Mapping, idx: Index, theme: str | None) -> list[dict]:
     """The context of one question by :data:`RULES`, uncut: items may carry their exposures (``_shown``, and
     ``_row_shown`` for a table's rows) for :func:`_finish`."""
+    witness = _count_rate_items(q, idx)
     theme = theme or theme_of(q)
     if theme is None:
-        return []
+        return witness
     runs = idx.runs_of_question(q)
     groups = idx.groups_of_runs(runs)
     fields = _fields_of(q)
@@ -1140,7 +1141,41 @@ def _build(q: Mapping, idx: Index, theme: str | None) -> list[dict]:
         items += _people_items(idx, runs, fields, q)
     elif theme == "dose":
         items += _dose_items(idx, q)
-    return items
+    return witness + items
+
+
+def _count_rate_items(q: Mapping, idx: Index) -> list[dict]:
+    """slice 5e (DEC-104): on a disagreement about a run's attenuator (filter), the measured witness: the run's I0
+    count rate beside the rate this beamtime's other scans read at each filter (``data_checks.filter_witness``).
+    Evidence, never the answer."""
+    if q.get("kind") != "resolve_conflict":
+        return []
+    from . import data_checks as DC
+
+    out = []
+    for t in q.get("targets") or ():
+        c = idx.conflicts.get(t.get("id")) if isinstance(t, Mapping) and t.get("kind") == "conflict" else None
+        if c is None:
+            continue
+        cand = {c.get("candidate_id"): idx.cands.get(c.get("candidate_id")) or {}}
+        if not DC._is_filter_conflict(c, cand):
+            continue
+        try:
+            w = DC.filter_witness(idx.bundle, c)
+        except Exception:  # noqa: BLE001 - a witness that cannot be read is not shown
+            w = None
+        if not w:
+            continue
+        rows = [{"filter": f"filter {f}", "rate": f"{DC._fmt_rate(r['median'])} per s", "scans": str(r["scans"])}
+                for f, r in w["ladder"].items()]
+        rows.insert(0, {"filter": f"these runs ({', '.join(x['source'] + ': ' + str(x['value']) for x in w['readings'])})",
+                        "rate": f"{DC._fmt_rate(w['rate_per_s'])} per s", "scans": str(w["scans"])})
+        item = _values_item("The I0 count rate, by filter", PROCESSING_SOURCE, rows,
+                            (("filter", "Filter"), ("rate", "I0 count rate"), ("scans", "Scans")),
+                            note=w["statement"])
+        if item:
+            out.append(item)
+    return out
 
 
 #: finding 4 (audit of 18 Nov 2026): the beamtime-wide dose-reading question shows the processing plot of up to this

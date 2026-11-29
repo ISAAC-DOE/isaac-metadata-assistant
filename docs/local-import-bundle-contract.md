@@ -3324,3 +3324,43 @@ adopt`, kept nowhere, and `bundle propose-terms` drafted nothing (0 terms).
   `--apply` that records nothing says "Nothing new recorded"; the same sheet's off-list word adopted under another
   `--by` is not kept twice (a request keeps one name; the bundle schema has no second), and `propose-terms` counts an
   older duplicate of one sheet's cells once.
+
+## 30. What the measured data checks or adds (2026-11-28, `DEC-104`) — no format bump
+
+The bundle's shape does not change: the new keys sit in `isaac.xas.v1` processing results (whose schema is open) and
+are computed beside the curve, outside every hashed output file, so no run id moves and no format bump is needed.
+
+**In each v1 result** (`processing/measured.py`, rule `isaac.xas.measured_checks.v1`):
+
+- `acquisition.scans[]`: per read scan `{scan_id, run, scan, time_local, kept, filter, emission_eV, i0_gain,
+  i0_gain_key, i0_per_s, i0_median}`, each setting as the scan's own `#P` line states it (keyed, else the `#O`/`#P`
+  pairing; never guessed), the gain from the `i0gain` data column first (a zero `#P` value and any `srs*g` key are
+  not a gain), `i0_per_s` the median of I0 / count time (`None` without a count-time column).
+- `acquisition.i0_gain`: `{stated, key, scans_stating, changes_within, statement}`; `acquisition.emission`:
+  `{stated_eV, line, tabulated_eV, detuning_eV, table_source, statement}` (`readers/xray_tables.json`; the lines that
+  fill the absorber edge's core hole, within 2 eV). Both statements join `acquisition.statement`.
+- `measured_per_scan[]`: each aligned scan's `e0_eV` and, at an L3 edge, `white_line_eV` / `white_line_intensity`,
+  with `kept`; a dropped scan aligned on the screening grid is interpolated onto the merge grid (`regridded`).
+- `white_line`: `applies` with `energy_eV`, `intensity`, their sd and sigma, the definitions and what the sigma is;
+  or `applies: false` and `why_not` (not an L3 edge; the maximum on the window's edge; too few points).
+- `e0.uncertainty` `{sigma_eV, grid_step_eV, scan_sd_eV, scans, statement}`, and `outputs.e0_uncertainty_eV`.
+
+**In the record** (`records.measured_descriptors`, `records.acquisition_conditions`): `edge_position` takes the sigma
+(basis `reported`, the statement as `notes`); `white_line_energy` (eV) and `white_line_intensity` (`mu_normalized`)
+when `white_line.applies`; `edge_shift` (`differential`, `relative_to` `{operation: subtract, reference_label}`) when
+`data_checks.standard_for` finds exactly one standard of the same absorber and edge in this bundle with a curve of
+record and both curves were aligned per scan to an energy reference (else `processing.measured_descriptors` says
+why); each series' `conditions` the emission setting, line, tabulated energy and detuning; the generated_by notes the
+sample series' I0 gain change. Every one has the curve's evidence (the approval, or the clean-curve rule's derivation)
+and every one is listed on the review page under the curve ("Measured from this curve"). Draft validation, the
+official schema and the pinned portal validator pass on such a record.
+
+**Across the beamtime** (`data_checks.beamtime_checks`, rule `isaac.data_checks.beamtime.v1`, stdlib only): the
+filter count-rate witness (`filter_witness`: each scan judged against its own header's filter; `verdict`
+`changed_within_run`, or for one header value `matches`, `cannot_exclude` or `cannot_tell`), I0 gain changes, repeated
+standards, the logbook beside the data, edge-step trends and potential responses, each `{check, title, said, groups,
+blocks: false}`. Shown as context on a filter conflict's question (`question_context`), in `bundle review`
+(`data_checks`, outside the accept digest) and on the review page ("What the measured data shows"). None is a value,
+a decision or a blocker. Not made: a cross-beamtime energy check (`CROSS_BEAMTIME_SKIPPED`: nothing kept holds
+another beamtime's measured value).
+

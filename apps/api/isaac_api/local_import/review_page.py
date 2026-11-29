@@ -203,6 +203,54 @@ def _quick_merge_line(result: Mapping) -> str | None:
             + ". A rough reference only, never the answer key.")
 
 
+#: slice 5e (DEC-104): the curve's measured values in plain words (the review page shows every one a record carries)
+DESCRIPTOR_WORDS: Mapping[str, str] = {"edge_position": "Edge position (E0)", "white_line_energy": "White-line energy",
+                                       "white_line_intensity": "White-line intensity",
+                                       "edge_shift": "Edge shift from this beamtime's standard"}
+CONDITION_WORDS: Mapping[str, str] = {"emission_energy_eV": "Emission analyser setting",
+                                      "emission_line": "Tabulated emission line it is compared with",
+                                      "emission_line_tabulated_eV": "That line's tabulated energy",
+                                      "emission_detuning_eV": "Setting minus the tabulated line"}
+
+
+def _number(v: Any, unit: str | None) -> str:
+    if isinstance(v, float):
+        text = f"{v:.4g}" if abs(v) < 100 else f"{v:.2f}"
+    else:
+        text = str(v)
+    return f"{text} {unit}" if unit and unit not in ("mu_normalized",) else (
+        f"{text} (edge-step units)" if unit == "mu_normalized" else text)
+
+
+def measured_rows(draft: Mapping) -> list[dict]:
+    """Every descriptor and series condition the record carries, in plain words, with its uncertainty and how it was
+    made: nothing goes into a record the scientist did not see here."""
+    rows = []
+    for out in draft.get("descriptors_outputs") or ():
+        for d in (out.get("descriptors") or ()) if isinstance(out, Mapping) else ():
+            if not isinstance(d, Mapping):
+                continue
+            u = d.get("uncertainty") if isinstance(d.get("uncertainty"), Mapping) else {}
+            sig = u.get("sigma")
+            unc = (f"± {_number(sig, u.get('unit') or d.get('unit'))}" if isinstance(sig, (int, float)) else "not reported")
+            rel = d.get("relative_to")
+            rel_words = (rel.get("reference_label") if isinstance(rel, Mapping) else rel) if rel else None
+            rows.append({"what": DESCRIPTOR_WORDS.get(str(d.get("name")), str(d.get("name"))),
+                         "value": _number(d.get("value"), d.get("unit")), "uncertainty": unc,
+                         **({"relative_to": str(rel_words)} if rel_words else {}),
+                         "how": " ".join(x for x in (str(d.get("definition") or ""), str(u.get("notes") or "")) if x)})
+    seen = set()
+    for sr in draft.get("series") or ():
+        for k, v in ((sr.get("conditions") or {}).items() if isinstance(sr, Mapping) else ()):
+            if k in seen:
+                continue
+            seen.add(k)
+            unit = "eV" if k.endswith("_eV") else None
+            rows.append({"what": CONDITION_WORDS.get(k, k), "value": _number(v, unit), "uncertainty": "—",
+                         "how": "As the kept scans' headers state it (an acquisition condition; nothing is corrected)."})
+    return rows
+
+
 def _curve_warnings(bundle: Mapping, gid: str) -> list[str]:
     """Why the group's latest undecided curve is put to the scientist (``[]`` when none waits)."""
     mine = [r for r in bundle.get("processing_results") or () if r.get("group_id") == gid
@@ -290,7 +338,8 @@ def page_data(bundle_dir: Path) -> dict:
             curve = {"colour": B.COLOUR_YELLOW if by_rule else B.COLOUR_GREEN, "label": "worked" if by_rule else "answer",
                      "source": RV.RULE_WORDS[B.CURVE_CLEAN_RULE_ID] if by_rule
                      else "you approved this curve", "plot": _plot_uri(bundle_dir, r), "scans": scans,
-                     "statement": _statement(r, scans), **({"quick_merge": qm} if (qm := _quick_merge_line(r)) else {})}
+                     "statement": _statement(r, scans), **({"quick_merge": qm} if (qm := _quick_merge_line(r)) else {}),
+                     "measured": measured_rows(draft)}
         warned = _curve_warnings(bundle, gid) if curve is None else []
         counts = B.count_colours([colours])
         records.append({"title": _record_title(bundle, gid, draft, labels.get(gid, "a record")), "measurements": runs,
@@ -343,12 +392,22 @@ def page_data(bundle_dir: Path) -> dict:
                                          "source": row["source"], "records": 0})
             g["records"] += 1
     totals = B.count_colours([R.field_colours(c) for _, _, c in composed])
+    # slice 5e (DEC-104): what the measured data shows across the beamtime: information, never a value or a block
+    try:
+        from . import data_checks as DC
+
+        checks = DC.beamtime_checks(bundle)
+        for it in checks["items"]:
+            it["records"] = [labels.get(g, "a record group") for g in it.get("groups") or ()]
+    except Exception:  # noqa: BLE001 - the page still shows the records
+        checks = {"items": [], "skipped": [], "unread": True}
     return {"beamtime": str(folder), "built": built, "stale": bool(stale), "records": records, "totals": totals,
             "needs_first": sorted(first.values(), key=lambda r: (-r["records"], r["field"])),
             "questions_left": questions_left, "questions_unread": questions_unread,
             "completeness_held": completeness_held, "groups_asked": asked_groups, "curves_waiting": waiting_curves,
             "guesses": sorted(guesses.values(), key=lambda r: (r["label"] != "guess", -r["records"], r["field"])),
-            "older_format": B.needs_format_upgrade(bundle), "format": bundle.get("format_version")}
+            "older_format": B.needs_format_upgrade(bundle), "format": bundle.get("format_version"),
+            "data_checks": checks}
 
 
 def _curve_ask(path: str) -> str:
@@ -439,7 +498,7 @@ def _record(rec: Mapping, open_: bool) -> str:
                     + f'{plot}'
                     f'<p>{c["scans"]["kept"]} scan(s) kept' + (f', {len(c["scans"]["dropped"])} left out:</p><ul>{drops}</ul>'
                                                               if drops else ", none left out.</p>")
-                    + "</section>")
+                    + _measured_table(c.get("measured") or ()) + "</section>")
     elif rec.get("curve_waits"):
         body.append('<section class="curve"><h4>The processed curve ' + _marker(B.COLOUR_RED, "needs")
                     + '</h4><p>It has a warning, so I did not put it in: '
@@ -449,6 +508,43 @@ def _record(rec: Mapping, open_: bool) -> str:
                f'<span class="rm">{rec["measurements"]} measurement(s) · {_e(t["label"])}</span>'
                f'<span class="rn">{_counts(n)}</span></summary>')
     return f'<details class="record"{" open" if open_ else ""}>{summary}<div class="rb">{"".join(body)}</div></details>'
+
+
+def _measured_table(rows: Sequence[Mapping]) -> str:
+    if not rows:
+        return ""
+    body = "".join(f'<tr><th scope="row">{_e(r["what"])}</th><td class="v">{_e(r["value"])}'
+                   + (f'<span class="where">relative to {_e(r["relative_to"])}</span>' if r.get("relative_to") else "")
+                   + f'</td><td class="v">{_e(r["uncertainty"])}</td><td class="s">{_e(r["how"])}</td></tr>'
+                   for r in rows)
+    return ('<h4>Measured from this curve</h4><table class="fields measured"><thead><tr><th scope="col">What</th>'
+            '<th scope="col">Value</th><th scope="col">Uncertainty</th><th scope="col">How it was made</th></tr>'
+            f"</thead><tbody>{body}</tbody></table>")
+
+
+def _checks_section(checks: Mapping) -> list[str]:
+    """slice 5e (DEC-104): the beamtime's measured-data checks, for a look. Never counted as needing you."""
+    items = [i for i in checks.get("items") or () if isinstance(i, Mapping)]
+    out = ['<h2>What the measured data shows</h2>',
+           '<p class="lede">Checks of the measured data across this beamtime, for your look. They are evidence: none '
+           "changes a value or holds a record back.</p>"]
+    if checks.get("unread"):
+        out.append("<p>The measured-data checks could not be read just now.</p>")
+    if items:
+        lis = []
+        for i in items[:60]:
+            recs = i.get("records") or []
+            q = f'<span class="ask">{_e(i["question"])}</span>' if i.get("question") else ""
+            lis.append(f'<li class="check"><b>{_e(i.get("title") or "")}</b>{q} {_e(i.get("said") or "")}'
+                       + (f' <span class="muted">({_e(", ".join(recs[:6]))}'
+                          + (f" and {len(recs) - 6} more" if len(recs) > 6 else "") + ")</span>" if recs else "")
+                       + "</li>")
+        out.append('<ul class="plain checks">' + "".join(lis) + "</ul>")
+    elif not checks.get("unread"):
+        out.append("<p>Nothing across this beamtime's measured data needs your look.</p>")
+    for sk in checks.get("skipped") or ():
+        out.append(f'<p class="muted">{_e(sk.get("why") or "")}</p>')
+    return out
 
 
 CSS = """
@@ -497,6 +593,7 @@ td.m{width:1%;white-space:nowrap}td.v{width:24%;overflow-wrap:anywhere}td.s{over
 details.optional{margin-top:8px}details.optional summary{cursor:pointer;color:var(--muted)}
 .curve img{max-width:100%;height:auto;border:1px solid var(--line);border-radius:4px;background:#fff}
 .statement{color:var(--muted)}
+ul.checks li{margin:8px 0}
 .how{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:12px 16px;margin-top:24px}
 :focus-visible{outline:2px solid var(--focus);outline-offset:2px}
 @media (max-width:720px){details.record>summary{grid-template-columns:1fr}.rn{grid-column:1;grid-row:auto}
@@ -569,6 +666,8 @@ def render_page(data: Mapping) -> str:
             f'<li>{_marker(B.COLOUR_YELLOW, g["label"])} <b>{_e(g["field"])}</b>: {_e(g["value"])} '
             f'<span class="muted">({g["records"]} record(s))</span> — {_source(g["source"])}</li>'
             for g in data["guesses"][:60]) + "</ul>")
+    if data.get("data_checks"):
+        parts += _checks_section(data["data_checks"])
     if data["records"]:
         parts.append("<h2>The records</h2>")
         parts += [_record(rec, open_=bool(rec["needs"]) or len(data["records"]) <= 3) for rec in data["records"]]

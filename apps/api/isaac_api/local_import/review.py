@@ -617,9 +617,22 @@ def review(bundle_dir: Path, *, fields: Sequence[str] | str | None = None, limit
         "groupings": out["groupings"],
         "curves": out["curves"],
         "bundle_version": version,
+        # slice 5e (DEC-104): what the measured data shows across the beamtime: information, outside the listing's
+        # digest (the yes binds the listed values only) and never a reason to hold anything
+        "data_checks": _data_checks(bundle),
         **({"listing": out["digest"]} if (out["items"] or out["taken"]) and len(shown) == len(out["fields"]) else {}),
         "next": _next(out, d, wanted, complete=len(shown) == len(out["fields"])),
     }
+
+
+def _data_checks(bundle: Mapping) -> list[dict]:
+    try:
+        from . import data_checks as DC
+
+        return [{"title": i.get("title"), "said": i.get("said"), **({"question": i["question"]} if i.get("question") else {})}
+                for i in DC.beamtime_checks(bundle)["items"]]
+    except Exception:  # noqa: BLE001 - the listing stands without them
+        return []
 
 
 def _not_built(bundle: Mapping, d: str, *, built: bool = False) -> str:
@@ -931,6 +944,14 @@ def render(result: Mapping) -> str:
                               + (" by the scientist" if x["by"] == "the scientist" else "") for x in s["dropped"])
             lines.append(f"  {s['group']}: {s['kept']} kept, {len(s['dropped'])} dropped" + (f": {drops}" if drops else "")
                          + (f". Curve: {s['plot']}" if s.get("plot") else "") + ".")
+    checks = result.get("data_checks") or []
+    if checks:
+        lines.append("")
+        lines.append("What the measured data shows (for your look; none of it changes a value or holds a record back):")
+        for c in checks[:30]:
+            lines.append(f"  {c['title']}: {c['said']}")
+        if len(checks) > 30:
+            lines.append(f"  ...and {len(checks) - 30} more (the review page lists them all).")
     lines.append("")
     lines.append(f"Next: {result['next']}")
     return "\n".join(lines)

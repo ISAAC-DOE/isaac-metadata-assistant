@@ -44,6 +44,7 @@ from __future__ import annotations
 import functools
 import hashlib
 import json
+import math
 import os
 import re
 import shutil
@@ -1391,6 +1392,13 @@ def compose_group(bundle: Mapping, group: Mapping, bundle_dir: Path, index: dict
                         merged_sid = _compose_merged_series(draft, used, files, Path(bundle_dir), group["group_id"], conf,
                                                             result=r)
                         draft["series"][0]["notes"] = PV.normalized_series_note(r, merged_sid)
+                        # slice 5e (DEC-104): the emission analyser setting the kept scans state, an acquisition
+                        # condition of every series of this curve (never a correction)
+                        cond = acquisition_conditions(r)
+                        if cond:
+                            for sr in draft["series"]:
+                                sr["conditions"] = {**(sr.get("conditions") or {}), **cond}
+                            used["acquisition_conditions"] = cond
                 elif "series" not in used:
                     used["series"] = "not used: no data"
             else:
@@ -1449,6 +1457,9 @@ def compose_group(bundle: Mapping, group: Mapping, bundle_dir: Path, index: dict
                 if isinstance(sigma, (int, float))
                 else {"sigma": None, "basis": "not_reported"}
             )
+            e0_said = (((r.get("e0") or {}).get("uncertainty") or {}).get("statement") if PV.is_v1(r) else None)
+            if e0_said:
+                uncertainty["notes"] = e0_said  # slice 5e: how the sigma was made (grid step, scan spread)
             label, generated_by, source, definition = (
                 f"{r['protocol_id']}@{r['protocol_version']}",
                 {"agent": r["protocol_id"], "version": str(r["protocol_version"])},
@@ -1555,6 +1566,19 @@ def compose_group(bundle: Mapping, group: Mapping, bundle_dir: Path, index: dict
                     ],
                 }
             ]
+            if PV.is_v1(r):
+                # slice 5e (DEC-104): the white line (L3 edges only) and the edge shift against this beamtime's own
+                # standard, from the same curve, with the same evidence; and the sample series' I0 gain note
+                more, said = measured_descriptors(bundle, group["group_id"], r, evidence, e0=e0, by_rule=curve_by_rule)
+                draft["descriptors_outputs"][0]["descriptors"] += more
+                if said:
+                    used["measured_descriptors"] = said
+                from . import data_checks as DC
+
+                gain_note = DC.series_gain_note(bundle, group["group_id"])
+                if gain_note:
+                    draft["descriptors_outputs"][0]["generated_by"]["notes"] = (
+                        (draft["descriptors_outputs"][0]["generated_by"].get("notes") or "") + " " + gain_note).strip()
         report["processing"] = used
     elif blocked_by_protocol:
         app = not_applicable[-1]["applicability"]
@@ -4477,6 +4501,99 @@ def first_member_runs(bundle: Mapping) -> dict[str, Mapping]:
         if first is not None:
             out[gid] = first
     return out
+
+
+# --- slice 5e (DEC-104): what the measured curve adds to its record ------------------------------------------------
+
+
+def acquisition_conditions(result: Mapping) -> dict:
+    """``measurement.series[].conditions`` from a v1 result: the emission analyser setting the kept scans state, the
+    tabulated line it is compared with and the detuning (``processing/measured.py``). ``{}`` when none is stated."""
+    em = (result.get("acquisition") or {}).get("emission") or {}
+    if not isinstance(em, Mapping) or not isinstance(em.get("stated_eV"), (int, float)):
+        return {}
+    out: dict[str, Any] = {"emission_energy_eV": em["stated_eV"]}
+    if em.get("line") and isinstance(em.get("tabulated_eV"), (int, float)):
+        out.update(emission_line=str(em["line"]), emission_line_tabulated_eV=em["tabulated_eV"],
+                   emission_detuning_eV=em.get("detuning_eV"))
+    return out
+
+
+def _not_aligned(result: Mapping) -> str | None:
+    """Why a v1 result's scans were NOT aligned to one beamtime energy reference (``None`` when they were)."""
+    from .processing import engine_xas as EX
+
+    if EX.NO_REFERENCE_FLAG in (result.get("review_flags") or ()):
+        return "no energy reference was found for this beamtime"
+    try:
+        al = EX.energy_story(result)["alignment"]
+    except Exception:  # noqa: BLE001
+        return "its energy reference cannot be read"
+    if al.get("route") in (None, "none") or not al.get("scans_aligned"):
+        return "no scan was aligned to an energy reference"
+    return None
+
+
+def measured_descriptors(bundle: Mapping, gid: str, result: Mapping, evidence: list, *, e0: Any,
+                         by_rule: bool) -> tuple[list[dict], dict]:
+    """``(descriptors, said)``: ``white_line_energy`` and ``white_line_intensity`` when the result's white-line block
+    applies (L3 edges, a peak inside the window), and ``edge_shift`` relative to this beamtime's own standard
+    (``data_checks.standard_for``) when there is exactly one; ``said`` says what was added and what was not, why."""
+    from . import data_checks as DC
+
+    out: list[dict] = []
+    said: dict[str, Any] = {}
+    by = (" by the processing result the skill's documented protocol produced with no warning, not yet approved by "
+          "the scientist" if by_rule else " by the scientist-approved processing result")
+    wl = result.get("white_line") if isinstance(result.get("white_line"), Mapping) else {}
+    if wl.get("applies"):
+        def unc(sigma: Any, unit: str | None, notes: str) -> dict:
+            if isinstance(sigma, (int, float)):
+                return {"sigma": sigma, **({"unit": unit} if unit else {}), "basis": "reported", "notes": notes}
+            return {"sigma": None, "basis": "not_reported", "notes": notes}
+
+        out.append({"name": "white_line_energy", "kind": "absolute", "source": "auto", "value": wl["energy_eV"],
+                    "unit": "eV", "uncertainty": unc(wl.get("energy_sigma_eV"), "eV", wl["energy_sigma_said"]),
+                    "definition": wl["energy_definition"] + f" Reported{by}.", "evidence": list(evidence)})
+        out.append({"name": "white_line_intensity", "kind": "absolute", "source": "auto", "value": wl["intensity"],
+                    "unit": "mu_normalized", "uncertainty": unc(wl.get("intensity_sigma"), "mu_normalized",
+                                                                  wl["intensity_sigma_said"]),
+                    "definition": wl["intensity_definition"] + f" Reported{by}.", "evidence": list(evidence)})
+        said["white_line"] = "added"
+    elif wl:
+        said["white_line"] = f"not added: {wl.get('why_not')}"
+    std = DC.standard_for(bundle, gid, result)
+    unaligned = None if std.get("why_not") else next(
+        (f"{who} has no per-scan energy alignment ({why})" for who, r in (("this curve", result),
+                                                                        ("the standard's curve", std.get("result") or {}))
+         if (why := _not_aligned(r))), None)
+    if std.get("why_not"):
+        said["edge_shift"] = f"not added: {std['why_not']}"
+    elif unaligned:
+        # independent review, 28 Nov 2026: the definition says both curves are aligned to one beamtime reference;
+        # with no reference (route none, an untrusted glitch) that is false, so no shift is written
+        said["edge_shift"] = f"not added: {unaligned}, so the two E0s share no energy reference"
+    elif isinstance(e0, (int, float)) and std.get("e0_eV") is not None:
+        mine = ((result.get("e0") or {}).get("uncertainty") or {}).get("sigma_eV")
+        theirs = std.get("sigma_eV")
+        sig = (math.sqrt(mine ** 2 + theirs ** 2) if isinstance(mine, (int, float)) and isinstance(theirs, (int, float))
+               else None)
+        shift = round(float(e0) - float(std["e0_eV"]), 3)
+        disclose = (" Acquisition differences between them, not corrected: " + "; ".join(std["mismatches"]) + "."
+                    if std["mismatches"] else " The emission analyser setting and the filter the headers state agree.")
+        out.append({"name": "edge_shift", "kind": "differential", "source": "auto", "value": shift, "unit": "eV",
+                    "relative_to": {"operation": "subtract", "reference_label": std["label"]},
+                    "uncertainty": ({"sigma": round(sig, 4), "unit": "eV", "basis": "reported",
+                                     "notes": "The two E0 sigmas added in quadrature."} if sig is not None else
+                                    {"sigma": None, "basis": "not_reported"}),
+                    "definition": (f"E0 of this curve minus E0 of this beamtime's own standard ({std['label']}, "
+                                   f"processing result {std['result_id']}, E0 {std['e0_eV']:.2f} eV), both larch "
+                                   "find_e0 on merged curves aligned to the same beamtime energy reference; within "
+                                   "this beamtime only, never against another beamtime." + disclose
+                                   + f" Reported{by}."),
+                    "evidence": list(evidence)})
+        said["edge_shift"] = f"added, relative to {std['label']}"
+    return out, said
 
 
 def group_labels(bundle: Mapping) -> dict[str, str]:

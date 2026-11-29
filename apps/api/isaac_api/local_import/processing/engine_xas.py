@@ -438,7 +438,8 @@ def read_group(g: Mapping, ctx) -> dict:
                    scan_id=f"{stem}#{n}" if isinstance(n, int) else f"{stem}#pos{k + 1}",
                    run_key=entry.get("run_key"), header=table.header_lines, time=_scan_time(table.header_lines),
                    motor_lines=tuple(getattr(table, "motor_lines", ()) or ()),
-                   template=R._scan_template(table.header_lines))
+                   template=R._scan_template(table.header_lines),
+                   i0_gain_column=_gain_column(table, np))
         axis = R.energy_axis_problem(rec["E"], params)
         if not R._is_energy_scan(rec["template"], choice.energy) or axis:
             entry["skip_reason"] = axis[0] if axis else "not_an_energy_scan"
@@ -2191,6 +2192,7 @@ def process_group_v1(group: Mapping, ctx) -> list[dict]:
     if e0 is not None:
         res["e0"] = e0_block(E, e0, absorber, np, transmission=transmission)
         e0 = res["e0"]["e0_eV"]
+    _measured(res, recs, kept, ok, target, E, y, nm, e0, absorber, ctx, np)
     res["steps"].append({"step": "normalize", "params": nm["params"],
                          "outcome": {"e0_eV": e0, "edge_step": nm["A_edge"], "model": nm["model"],
                                      "convention": nm["convention"]}, "flags": []})
@@ -2251,7 +2253,9 @@ def process_group_v1(group: Mapping, ctx) -> list[dict]:
                                   and p.name != run_id)
     res["outputs"] = {"files": [{"role": role, "relative_path": PurePosixPath((gdir / name).relative_to(ctx.bundle_dir)).as_posix(),
                                  "sha256": R.sha256_file(gdir / name)} for role, name in roles if (gdir / name).is_file()],
-                      "e0_eV": e0, "edge_step": nm["A_edge"], "points": int(E.size)}
+                      "e0_eV": e0, "edge_step": nm["A_edge"], "points": int(E.size),
+                      **({"e0_uncertainty_eV": res["e0"]["uncertainty"]["sigma_eV"]}
+                         if ((res.get("e0") or {}).get("uncertainty") or {}).get("sigma_eV") is not None else {})}
     # the scientists' quick beamtime merges: a rough reference, as on v0 (outside every hashed file)
     try:
         quick = _quick_merges(group, ctx, recs, kept, E, y, nm, e0, absorber, np, offset=off)
@@ -2267,6 +2271,83 @@ def process_group_v1(group: Mapping, ctx) -> list[dict]:
     if not record.exists():
         R._write(record, R._json_bytes({"results": [res]}))
     return [res]
+
+
+def _measured(res: dict, recs, kept, ok, target, E, y, nm: Mapping, e0, absorber: Mapping, ctx, np) -> None:
+    """slice 5e (DEC-104, :mod:`.measured`): what the measured data states or checks, beside the curve: each scan's
+    acquisition settings and I0 count rate, the I0 gain, the emission setting and its detuning, each aligned scan's
+    E0 and white line, the white-line block (L3 edges only) and E0's uncertainty. Outside every hashed file; a failure
+    here is said, never a processing failure."""
+    from . import measured as MS
+
+    try:
+        kept_ids = {r["scan_id"] for r in kept}
+        rows = MS.scan_rows(recs, kept_ids, np)
+        acq = res.setdefault("acquisition", {})
+        acq["scans"] = rows
+        acq["i0_gain"] = MS.gain_block(rows)
+        em = MS.emission_block(rows, absorber)
+        if em:
+            acq["emission"] = em
+        extra = [x for x in (acq["i0_gain"].get("statement"), (em or {}).get("statement")) if x]
+        if extra:
+            acq["statement"] = (acq.get("statement") or "") + " " + " ".join(extra)
+        # every aligned scan, kept or not: a scan aligned on another grid (the merge grid moved to the kept scans' own
+        # when the grid's scan was dropped) is interpolated onto the merge grid for its per-scan values, and said so
+        on_grid, moved = [], set()
+        for r in recs:
+            a = r.get("aligned")
+            if a is None:
+                continue
+            aE = np.asarray(a.E, float)
+            if aE.shape == target.shape and np.array_equal(aE, target):
+                on_grid.append(r)
+                continue
+            with np.errstate(all="ignore"):
+                ratio = np.asarray(a.IF, float) / np.asarray(a.I0, float)
+            fin = np.isfinite(aE) & np.isfinite(ratio)
+            if fin.sum() < 10:
+                continue
+            o = np.argsort(aE[fin])
+            xs, ys = aE[fin][o], ratio[fin][o]
+            on = np.interp(target, xs, ys, left=np.nan, right=np.nan)
+            on_grid.append({**r, "aligned": _Regridded(on, np.ones(target.size))})
+            moved.add(r["scan_id"])
+        per = MS.per_scan_block(on_grid, ok, E, y, nm, absorber, ctx.xafs, np)
+        for row in per:
+            row["kept"] = row["scan_id"] in kept_ids
+            if row["scan_id"] in moved:
+                row["regridded"] = "interpolated onto the merge grid (it was aligned on the screening grid)"
+        res[MEASURED_PER_SCAN_KEY] = per
+        res[WHITE_LINE_KEY] = MS.white_line_block(E, nm.get("norm"), absorber, nm, per, kept_ids, np)
+        if e0 is not None and res.get("e0"):
+            res["e0"]["uncertainty"] = MS.e0_uncertainty(E, float(e0), per, kept_ids, np)
+    except Exception as exc:  # noqa: BLE001 - a measured check that cannot be made is said, never a failure
+        res[WHITE_LINE_KEY] = {"rule_id": MS.RULE_ID, "applies": False,
+                               "why_not": "the measured checks could not be computed: " + C.plain_error(exc, "measured checks")[:200]}
+
+
+class _Regridded:
+    """A dropped scan's IF/I0 interpolated onto the merge grid (``IF`` the ratio, ``I0`` ones): its per-scan values only."""
+
+    __slots__ = ("IF", "I0")
+
+    def __init__(self, IF, I0):
+        self.IF, self.I0 = IF, I0
+
+
+def _gain_column(table, np):
+    from . import measured as MS
+
+    try:
+        return MS.gain_column(table, np)
+    except Exception:  # noqa: BLE001 - no gain read is "not stated", never a failure
+        return None, None
+
+
+#: the result keys :func:`_measured` writes
+WHITE_LINE_KEY = "white_line"
+MEASURED_PER_SCAN_KEY = "measured_per_scan"
 
 
 def _grid_key(r: Mapping) -> tuple:
