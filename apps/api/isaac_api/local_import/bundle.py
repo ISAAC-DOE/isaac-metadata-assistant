@@ -210,7 +210,17 @@ FORMAT_ID = "isaac.local-import-bundle"
 #: the cited source) is the stated witness. A 1.25.0 validator derives other taken blocks and fills from the same bundle,
 #: hence the version; :data:`FILL_RULE_SET` 7 (name-bound readings fill under the deduction), and the taken block is held
 #: to this build's derivation from a 1.26.0 label (:data:`TAKEN_REVISED_AT`).
-FORMAT_VERSION = "1.26.0"
+#: 1.27.0 (slice 5h, DEC-106): RESOLVE BY COMMON SENSE, AS YELLOW (``common_sense.py``). Three fill rules of missing
+#: values: the environment ``operando`` for a run held at a potential in electrolyte while the scientist gave no
+#: convention, ``in_situ`` where the beamtime's own words say so (:data:`FILL_OPERANDO_RULE_ID`); the one potential scale
+#: the beamtime's logbook names (:data:`FILL_SCALE_RULE_ID`); the reaction's drive and catalysis for a held electrochemical
+#: run (:data:`FILL_REACTION_KIND_RULE_ID`). The taken block of a record group may carry ``common_sense`` notes (a
+#: condition the evidence weighs, :data:`CONDITION_WEIGHT_RULE_ID`; a file number two differently named runs share,
+#: :data:`DUPLICATE_NUMBER_RULE_ID`; a logbook remark kept, :data:`LOGBOOK_REMARK_RULE_ID`), and a processed curve whose
+#: only warnings are QC warnings or review flags is taken by :data:`CURVE_WARNED_RULE_ID` with its ``warnings``. A 1.26.0
+#: validator refuses the rule ids and the block keys, hence the version; :data:`FILL_RULE_SET` 8, and the taken block is
+#: held to this build's derivation from a 1.27.0 label (:data:`TAKEN_REVISED_AT`).
+FORMAT_VERSION = "1.27.0"
 #: The electrochemical control mode. Its allowed values are the official schema's enum (read at
 #: runtime by :func:`value_problem`); the schema's conditional rules key the set-point a record
 #: requires on it (:func:`required_record_paths`). Never defaulted, never derived.
@@ -236,7 +246,7 @@ VALUE_IDS_APPEND_FROM = "1.5.0"
 IMPORT_RULES_ADDED_IN: Mapping[str, tuple] = {
     "1.4.0": (("generic:ssrl_xdc_v1", "ssrl_xdc_scan_start_v1"),),
 }
-_VERSION_ORDER = ("1.0.0", "1.1.0", "1.2.0", "1.3.0", "1.4.0", "1.5.0", "1.6.0", "1.7.0", "1.8.0", "1.9.0", "1.10.0", "1.11.0", "1.12.0", "1.13.0", "1.14.0", "1.15.0", "1.16.0", "1.17.0", "1.18.0", "1.19.0", "1.20.0", "1.21.0", "1.22.0", "1.23.0", "1.24.0", "1.25.0", "1.26.0")
+_VERSION_ORDER = ("1.0.0", "1.1.0", "1.2.0", "1.3.0", "1.4.0", "1.5.0", "1.6.0", "1.7.0", "1.8.0", "1.9.0", "1.10.0", "1.11.0", "1.12.0", "1.13.0", "1.14.0", "1.15.0", "1.16.0", "1.17.0", "1.18.0", "1.19.0", "1.20.0", "1.21.0", "1.22.0", "1.23.0", "1.24.0", "1.25.0", "1.26.0", "1.27.0")
 #: A change a format version made that moves no eligibility and adds no import rule, but that the
 #: first save by a newer build still DISCLOSES in its ``format_upgrades`` entry (never silently).
 CHANGES_ADDED_IN: Mapping[str, str] = {
@@ -306,6 +316,7 @@ CHANGES_ADDED_IN: Mapping[str, str] = {
     # kept short: an older bundle's upgrade note appends every later note, within format_upgrades' 8000 characters (6000 before 1.26.0)
     "1.25.0": "1.25.0: strength contradicts_locator; a bare label no longer stops a fill (DEC-103)",
     "1.26.0": "1.26.0: the file-name counter deduced from a file sequence, yellow until confirmed (DEC-105)",
+    "1.27.0": "1.27.0: common sense, yellow: operando, the logbook's one scale, reaction kind, weighed conditions (DEC-106)",
 }
 #: A field composed into a draft only beside another of the SAME run (interim decision for the
 #: set-point, pending domain-owner review; ``records.compose_group`` applies it). The CURRENT
@@ -724,6 +735,76 @@ FILL_GROUP_RULE = (
 #: The four rules of slice 3 (1.20.0).
 FOLDER_FILL_RULES = frozenset({FILL_ENVIRONMENT_RULE_ID, FILL_FACILITY_RULE_ID, FILL_ORGANIZATION_RULE_ID,
                                FILL_GROUP_RULE_ID})
+# --- common sense, as yellow (1.27.0, slice 5h, DEC-106; the derivation is in ``common_sense.py``) --------------------
+#
+# THE OWNER'S DIRECTION (2026-11-29): "Resolve as much of the questions as you can by yourself. Use common sense." Each
+# rule is YELLOW, names its reason and evidence, is listed in the end review and the final check, and any answer beats
+# it; where the evidence is absent or evenly split, the question is still asked.
+
+#: 1.27.0: ``context.environment`` = ``operando`` for a run held at a potential in electrolyte, before any convention.
+FILL_OPERANDO_RULE_ID = "isaac.fill.operando_from_held_potential.v1"
+FILL_OPERANDO_RULE = (
+    f"{FILL_OPERANDO_RULE_ID}: a sample measurement that qualifies for isaac.fill.environment_from_held_potential.v1 "
+    "(its own files give one potential set-point, another reading shows it was electrochemical, and every refusal of "
+    "that rule holds) while the scientist gave NO convention for the beamtime is filled, yellow, with the word the "
+    "beamtime's own notes or sheet use (in situ, or operando), else with the convention the scientists gave for "
+    "potential-held runs at the facility and beamline the folder and the SPEC headers agree on "
+    "(common_sense.OPERANDO_CONVENTIONS: SSRL BL15-2, operando); anywhere else it is asked; never where the notes say "
+    "both (asked), where a reading of the run's "
+    "environment says another word, or once the scientist answered the convention question (operando, in situ or "
+    "per_run: their answer decides)."
+)
+#: 1.27.0: ``context.electrochemistry.potential_scale`` = the one scale the beamtime's logbook names.
+FILL_SCALE_RULE_ID = "isaac.fill.scale_from_beamtime.v1"
+FILL_SCALE_RULE = (
+    f"{FILL_SCALE_RULE_ID}: the potential scale of a run that holds a potential set-point the record can carry is filled, "
+    "yellow, with the ONE scale (RHE, SHE, Ag/AgCl, SCE, Hg/HgO, Hg/HgSO4) the beamtime's own notes name anywhere (the "
+    "logbook, the readme, a sheet, or a checked reading of one of them; 'vs reference' names none): the run's own section "
+    "when it names it, else the only scale this logbook names; never when the notes name none or more than one, the field "
+    "does not take it, or any value, reading or disagreement of the scale for the run or the beamtime differs."
+)
+#: 1.27.0: ``context.reaction.drive`` / ``.catalysis`` for a held run with an electrochemical reaction.
+FILL_REACTION_KIND_RULE_ID = "isaac.fill.reaction_kind_from_electrochemistry.v1"
+FILL_REACTION_KIND_RULE = (
+    f"{FILL_REACTION_KIND_RULE_ID}: a sample measurement held at a set potential its own files give, shown "
+    "electrochemical, never dry, as-is, open circuit or without electrolyte, every reaction stated for which (by a file "
+    "or an answer) is an electrochemical one (OER, HER, ORR, CO2RR, ...), takes the reaction drive electrochemical and "
+    "the catalysis heterogeneous (the schema's own words: a solid catalyst, electrodes included), yellow; never the "
+    "catalysis of a sample stated as a solution or dispersion, never an ex situ run (it needs neither), and never where "
+    "a value, reading or disagreement of the field differs."
+)
+#: 1.27.0: the three missing-value rules of slice 5h (their witnesses: :func:`common_sense_fill_witnesses`).
+COMMON_SENSE_FILL_RULES = frozenset({FILL_OPERANDO_RULE_ID, FILL_SCALE_RULE_ID, FILL_REACTION_KIND_RULE_ID})
+SCALE_FILL_PATH = "context.electrochemistry.potential_scale"
+#: 1.27.0: the notes a taken group's block may carry (``common_sense``), each naming one of these rules.
+CONDITION_WEIGHT_RULE_ID = "isaac.fill.condition_by_evidence_weight.v1"
+CONDITION_WEIGHT_RULE = (
+    f"{CONDITION_WEIGHT_RULE_ID}: an open disagreement of the sources about a condition of a group's run (not a "
+    "record field, never the sample's identity) where the evidence has a clear weight is taken by that weight, yellow, "
+    "and holds the group no more: the measured I0 count rate matches one filter reading and is far from the other (or "
+    "the filter changed within the run and each scan's rate matches its own header's filter: the headers', per scan); "
+    "or two independent kinds of source (the file name, the acquisition's own record, the logbook) agree on one reading "
+    "and the other reading has one kind only, not among them. The disagreement stays shown in the review; an even split "
+    "is asked."
+)
+DUPLICATE_NUMBER_RULE_ID = "isaac.group.duplicate_number_distinct_names.v1"
+DUPLICATE_NUMBER_RULE = (
+    f"{DUPLICATE_NUMBER_RULE_ID}: a deduced file number two runs share, whose names differ in the rest, holds neither "
+    "run's group: they are two measurements, both kept, yellow, the shared number named in the review."
+)
+LOGBOOK_REMARK_RULE_ID = "isaac.group.logbook_remark_kept.v1"
+LOGBOOK_REMARK_RULE = (
+    f"{LOGBOOK_REMARK_RULE_ID}: a logbook remark that something went wrong with a measurement (the potentiostat jumped, "
+    "bad, did not work) keeps its record, yellow, the remark quoted in the review and in the record's notes; only a "
+    "remark that says to discard it is asked."
+)
+COMMON_SENSE_NOTE_RULES: Mapping[str, str] = {CONDITION_WEIGHT_RULE_ID: CONDITION_WEIGHT_RULE,
+                                              DUPLICATE_NUMBER_RULE_ID: DUPLICATE_NUMBER_RULE,
+                                              LOGBOOK_REMARK_RULE_ID: LOGBOOK_REMARK_RULE}
+#: the key of those notes in a taken group's block, and of a warned curve's warnings
+COMMON_SENSE_KEY = "common_sense"
+WARNINGS_KEY = "warnings"
+
 #: THE REGISTERED FILL RULES, ``rule id -> rule text``. A stored ``fill.rule_id`` outside it is refused by the schema.
 FILL_RULES: Mapping[str, str] = {
     FILL_PARSER_EXACT_RULE_ID: FILL_PARSER_EXACT_RULE,
@@ -740,6 +821,9 @@ FILL_RULES: Mapping[str, str] = {
     FILL_SAME_SAMPLE_RULE_ID: FILL_SAME_SAMPLE_RULE,
     FILL_SIBLING_ANSWER_RULE_ID: FILL_SIBLING_ANSWER_RULE,
     FILL_EARLIER_ANSWER_RULE_ID: FILL_EARLIER_ANSWER_RULE,
+    FILL_OPERANDO_RULE_ID: FILL_OPERANDO_RULE,
+    FILL_SCALE_RULE_ID: FILL_SCALE_RULE,
+    FILL_REACTION_KIND_RULE_ID: FILL_REACTION_KIND_RULE,
 }
 
 # --- one colour for every value (1.22.0, DEC-100) ----------------------------------------------------------------
@@ -778,6 +862,10 @@ FILL_RULE_COLOURS: Mapping[str, str] = {
     FILL_SAME_SAMPLE_RULE_ID: COLOUR_YELLOW,
     FILL_SIBLING_ANSWER_RULE_ID: COLOUR_YELLOW,
     FILL_EARLIER_ANSWER_RULE_ID: COLOUR_YELLOW,
+    # 1.27.0 (DEC-106): common sense is yellow, never green: the scientist acknowledges it at the final check
+    FILL_OPERANDO_RULE_ID: COLOUR_YELLOW,
+    FILL_SCALE_RULE_ID: COLOUR_YELLOW,
+    FILL_REACTION_KIND_RULE_ID: COLOUR_YELLOW,
 }
 #: The rules whose fill is yellow because the rule DEDUCES the value (not a guess, not a read).
 DEDUCTION_RULES = frozenset(r for r, c in FILL_RULE_COLOURS.items() if c == COLOUR_YELLOW) - GUESS_RULES
@@ -921,17 +1009,33 @@ CURVE_CLEAN_RULE = (
     "scientist's approve or reject always replaces it, and a curve with any warning is put to the scientist with its "
     "plot and reasons."
 )
-#: The derived block a taken group or result carries: ``{"rule_id": ...}``.
+#: 1.27.0 (slice 5h, DEC-106): a processed curve whose only warnings are QC warnings or review flags goes in too.
+CURVE_WARNED_RULE_ID = "isaac.processing.warned_curve.v1"
+CURVE_WARNED_RULE = (
+    f"{CURVE_WARNED_RULE_ID}: the LATEST result of ISAAC's documented processing protocol for a record group whose only "
+    "warnings are a QC verdict of warn, the reasons its QC names, or a review flag (never a QC fail, no curve, an "
+    "unusable curve, a caveat that needs its own approval, an open question, another approved or a newer result, or "
+    "processing not ISAAC's own) goes into the group's draft as the skill's processing, yellow, under every other "
+    "condition of isaac.processing.clean_curve.v1, its warnings kept on it (``warnings``) and shown in the review and "
+    "the final check; the end review's yes approves it only if the scientist leaves it in, and any approve or reject "
+    "replaces it."
+)
+#: The derived block a taken group or result carries: ``{"rule_id": ...}`` (1.27.0: a group's may carry
+#: ``common_sense`` notes, a warned curve's its ``warnings``).
 TAKEN_KEY = "taken_by_rule"
-#: The taking rules and their colour (both yellow: a choice the skill made, not a fact the files state).
-TAKEN_RULES: Mapping[str, str] = {GROUP_CLEAN_RULE_ID: COLOUR_YELLOW, CURVE_CLEAN_RULE_ID: COLOUR_YELLOW}
-TAKEN_RULE_TEXT: Mapping[str, str] = {GROUP_CLEAN_RULE_ID: GROUP_CLEAN_RULE, CURVE_CLEAN_RULE_ID: CURVE_CLEAN_RULE}
+#: The taking rules and their colour (all yellow: a choice the skill made, not a fact the files state).
+TAKEN_RULES: Mapping[str, str] = {GROUP_CLEAN_RULE_ID: COLOUR_YELLOW, CURVE_CLEAN_RULE_ID: COLOUR_YELLOW,
+                                  CURVE_WARNED_RULE_ID: COLOUR_YELLOW}
+TAKEN_RULE_TEXT: Mapping[str, str] = {GROUP_CLEAN_RULE_ID: GROUP_CLEAN_RULE, CURVE_CLEAN_RULE_ID: CURVE_CLEAN_RULE,
+                                      CURVE_WARNED_RULE_ID: CURVE_WARNED_RULE}
+#: 1.27.0: the rules that take a curve into its record (clean, or with QC warnings only)
+CURVE_TAKEN_RULES = frozenset({CURVE_CLEAN_RULE_ID, CURVE_WARNED_RULE_ID})
 #: The format a bundle STORES the taken block at (:data:`TAKEN_KEY`).
 TAKEN_FROM_FORMAT = "1.23.0"
 #: 1.25.0 (slice 5d, finding 13): the format whose taken rule this build derives (a counter question no answer can act
 #: on no longer holds a group). A 1.23.0/1.24.0 label's stored blocks were derived by the older gate: the validator
 #: does not hold them to this build's (STALE, never INVALID), and the next write, which raises the label, re-derives.
-TAKEN_REVISED_AT = "1.26.0"  # slice 5f: the counter deduction moves the counter gate
+TAKEN_REVISED_AT = "1.27.0"  # slice 5h: common sense takes more groups and warned curves (5f: the counter gate)
 #: The QC status the END REVIEW's yes states for each clean curve it listed (the scientist's word, bound by the
 #: listing's digest: ``review.accept``); never written by the rule itself.
 CURVE_REVIEW_QC_STATUS = "valid"
@@ -945,6 +1049,18 @@ GROUP_PROBLEM_CODES = frozenset({"conflicting_condition", "conflicting_unknown_k
                                  "conditions_not_extracted_by_import"})
 #: The conflict states that are still open (no scientist resolved them).
 _OPEN_CONFLICT_STATES = frozenset({STATE_CONFLICTING, STATE_NEEDS_REVIEW})
+
+
+#: 1.27.0: the most common-sense notes (or warnings) one taken block keeps
+MAX_COMMON_SENSE_NOTES = 50
+
+
+def taken_revised_at(version: str | None) -> bool:
+    """Whether a bundle labelled ``version`` is derived under the 1.27.0 taking rules (common sense; warned curves):
+    an older label keeps the older blocks until its next write raises it."""
+    if version not in _VERSION_ORDER:
+        return False
+    return _VERSION_ORDER.index(version) >= _VERSION_ORDER.index("1.27.0")
 
 
 def taken_stored_at(version: str | None) -> bool:
@@ -980,7 +1096,7 @@ def curve_colour(result: Mapping) -> str:
     (a curve that waits for the scientist)."""
     if result.get("state") == STATE_SCIENTIST_CONFIRMED:
         return COLOUR_GREEN
-    return TAKEN_RULES[CURVE_CLEAN_RULE_ID] if taken_rule(result) == CURVE_CLEAN_RULE_ID else COLOUR_RED
+    return COLOUR_YELLOW if taken_rule(result) in CURVE_TAKEN_RULES else COLOUR_RED
 
 
 def group_condition_conflicts(bundle: Mapping, group: Mapping) -> list[dict]:
@@ -1080,17 +1196,34 @@ def _conflict_condition(c: Mapping, cand: Mapping, classify_key, bookkeeping: st
 
 def group_problems(bundle: Mapping, group: Mapping, *, counter_open: bool | None = None,
                    open_merges: Mapping[str, int] | None = None, duplicate_runs: Mapping[str, str] | None = None,
-                   joined: Mapping[str, Mapping] | None = None) -> list[str]:
+                   joined: Mapping[str, Mapping] | None = None, notes_out: list | None = None,
+                   view: Any = None) -> list[str]:
     """1.23.0 (:data:`GROUP_CLEAN_RULE`): why a PROPOSED record group is asked rather than taken by rule, in plain words
     (``[]``: it is clean). ``counter_open`` and ``open_merges`` (group id -> open merge candidates naming it) may be read
-    once by a caller deriving many groups."""
+    once by a caller deriving many groups. 1.27.0 (DEC-106): what common sense resolves is no problem: a disagreement
+    about a condition the evidence weighs (``common_sense.condition_weight``) and a deduced file number two differently
+    named runs share (``common_sense.duplicate_number_notes``); each such resolution is appended to ``notes_out``."""
+    from . import common_sense as CS
+
     out = []
+    notes: list[dict] = []
+    weighed, unweighed = [], False
+    for c in group_condition_conflicts(bundle, group):
+        w = CS.condition_weight(bundle, c, view=view, group=group)
+        if w is None:
+            unweighed = True
+        else:
+            weighed.append(w)
+    weighed_conditions = {w["condition"] for w in weighed}
     if not group.get("member_run_keys"):
         out.append("it holds no measurement")
     if (group.get("role") or "sample") != "sample":
         out.append("it is a reference or alignment group, not a sample measurement")
     for sr in group.get("split_reasons") or ():
         code = sr.get("code") if isinstance(sr, Mapping) else None
+        if code == "conflicting_condition" and (sr.get("condition") in weighed_conditions
+                                                or condition_readings_agree(list(sr.get("readings") or ()))):
+            continue  # 1.27.0: weighed by the evidence, or one value in two spellings (dry / ex_situ)
         if code in GROUP_PROBLEM_CODES:
             out.append({"conflicting_condition": "its files read a condition two ways",
                         "conflicting_unknown_key": "its files read a key no rule classifies two ways",
@@ -1106,8 +1239,9 @@ def group_problems(bundle: Mapping, group: Mapping, *, counter_open: bool | None
     if any(not (isinstance(d, Mapping) and d.get("kind") == "same_value_different_unit_spelling")
            for d in group.get("merged_despite_engine_reading") or ()):
         out.append("its runs were grouped although the reader misread part of a file name")
-    if group_condition_conflicts(bundle, group):
+    if unweighed:
         out.append("the sources disagree about a condition of one of its runs")
+    notes.extend(weighed)
     if counter_open is None:
         counter_open = naming_question_open(bundle, regroup_only=True)
     if counter_open:
@@ -1127,12 +1261,21 @@ def group_problems(bundle: Mapping, group: Mapping, *, counter_open: bool | None
     if duplicate_runs:
         mine = {r.get("run_id") for r in bundle.get("runs") or () if r.get("run_key") in set(group.get("member_run_keys") or ())}
         nums = sorted({duplicate_runs[rid] for rid in mine if rid in duplicate_runs})
-        if nums:
+        dup_notes = CS.duplicate_number_notes(bundle, mine, duplicate_runs) if nums else []
+        if nums and not dup_notes:
             out.append(f"its file number {', '.join(nums)} is also used for another run (the counter was deduced)")
+        notes.extend(dup_notes)
     if open_merges is None:
         open_merges = open_merge_counts(bundle)
     if open_merges.get(group.get("group_id")):
         out.append("it may be the same measurement as another group (an open merge question)")
+    # review C1: a logbook remark that says to DISCARD one of its runs holds the group until the scientist answers
+    keys = set(group.get("member_run_keys") or ())
+    rids = {r.get("run_id") for r in bundle.get("runs") or () if r.get("run_key") in keys}
+    for r in CS.discard_remarks_of(bundle, rids):
+        out.append(f"a logbook remark says not to use it ({r['where']}): \u201c{r['text']}\u201d")
+    if notes_out is not None:
+        notes_out.extend(notes)
     return list(dict.fromkeys(out))
 
 
@@ -1218,12 +1361,28 @@ def _derive_taken(bundle: dict, status_of: Mapping, state_of: Mapping) -> None:
     from .grouping import deduction_joined_groups
 
     joined = deduction_joined_groups(bundle)
+    from . import common_sense as CS
+
+    view = CS.measured_view(bundle) if any(isinstance(c, Mapping) and str(c.get("subject") or "") == "filter"
+                                for c in bundle.get("conflicts") or ()) else None
+    revised = taken_revised_at(bundle.get("format_version"))
+    remarks = CS.logbook_remarks(bundle) if revised else []
+    key_of = {r.get("run_id"): r.get("run_key") for r in bundle.get("runs") or ()}
     for g in groups:
         decided = status_of.get(("record_group", g["group_id"])) is not None
-        if not decided and g.get("status") == "proposed" and not group_problems(bundle, g, counter_open=counter_open,
-                                                                                  open_merges=merges,
-                                                                                  duplicate_runs=dups, joined=joined):
-            g[TAKEN_KEY] = {"rule_id": GROUP_CLEAN_RULE_ID}
+        notes: list[dict] = []
+        if not decided and g.get("status") == "proposed" and not group_problems(
+                bundle, g, counter_open=counter_open, open_merges=merges, duplicate_runs=dups, joined=joined,
+                notes_out=notes, view=view):
+            block: dict = {"rule_id": GROUP_CLEAN_RULE_ID}
+            # 1.27.0 (DEC-106): what common sense resolved for this group, and the logbook remarks it keeps (never
+            # the ones that say to discard: those are asked)
+            keys = set(g.get("member_run_keys") or ())
+            notes += [{k: v for k, v in r.items() if k != "discard"} for r in remarks
+                      if not r["discard"] and {key_of.get(x) for x in r["run_ids"]} & keys]
+            if notes and revised:
+                block[COMMON_SENSE_KEY] = notes[:MAX_COMMON_SENSE_NOTES]
+            g[TAKEN_KEY] = block
         else:
             g.pop(TAKEN_KEY, None)
     approved = {r.get("group_id") for r in results if r.get("state") == STATE_SCIENTIST_CONFIRMED}
@@ -1233,9 +1392,13 @@ def _derive_taken(bundle: dict, status_of: Mapping, state_of: Mapping) -> None:
             latest[r.get("group_id")] = r
     for r in results:
         decided = state_of.get(("processing_result", processing_id(r))) is not None
-        if not decided and r.get("state") in PROCESSING_UNDECIDED_STATES and not curve_warnings(
-                bundle, r, approved, latest):
+        warnings = curve_warnings(bundle, r, approved, latest) if not decided else ["decided"]
+        soft, hard = CS.curve_warning_split(warnings, r)
+        if not decided and r.get("state") in PROCESSING_UNDECIDED_STATES and not warnings:
             r[TAKEN_KEY] = {"rule_id": CURVE_CLEAN_RULE_ID}
+        elif (revised and not decided and r.get("state") in PROCESSING_UNDECIDED_STATES and soft and not hard):
+            # 1.27.0 (DEC-106): a curve whose only warnings are QC warnings or review flags goes in too, yellow
+            r[TAKEN_KEY] = {"rule_id": CURVE_WARNED_RULE_ID, WARNINGS_KEY: soft[:MAX_COMMON_SENSE_NOTES]}
         else:
             r.pop(TAKEN_KEY, None)
 
@@ -1255,7 +1418,9 @@ def _derive_taken(bundle: dict, status_of: Mapping, state_of: Mapping) -> None:
 #: (:func:`bare_label_reading`), and a ``contradicts_locator`` reading dissents (:data:`CONTRADICTS_LOCATOR`).
 #: 7: slice 5f (DEC-105, format 1.26.0): a reading bound to its run by the run's name fills once the counter is deduced
 #: from a file sequence (:data:`NAMING_SETTLED` ``deduced``), and unit-only spellings of one value agree.
-FILL_RULE_SET = 7
+#: 8: slice 5h (DEC-106, format 1.27.0): common sense, as yellow (operando from the held potential, the one scale the
+#: logbook names, the reaction kind of a held electrochemical run; ``common_sense.py``).
+FILL_RULE_SET = 8
 #: The format a bundle STORES fills at. A 1.2.0-1.17.0 bundle (one the next save raises to this build's version) is
 #: derived with fills too, so its stored states disagree with this build's: STALE, not INVALID (:func:`stale_eligibility`).
 FILLS_FROM_FORMAT = "1.18.0"
@@ -1855,6 +2020,100 @@ def _readme_header_lines(root: Path | None, manifest: Sequence[Mapping], sid_of:
                 out.append({"source_id": sid_of.get(row["archive_path"]), "relative_path": _safe_relative(row["archive_path"]),
                             "locator": f"line {number}", "literal": line.strip()[:500]})
     return out
+
+
+#: 1.27.0 (slice 5h, DEC-106; review I5): every reference-electrode name a beamtime's notes may use, each with the scale it
+#: names (the field's own spelling where the field has it: NHE is a scale the field cannot take, and still a scale named),
+#: case-insensitive except the bare SHE ("she" in a sentence is no electrode); "vs reference" names none
+REFERENCE_NAMES: tuple[tuple[re.Pattern, str], ...] = (
+    (re.compile(r"(?i)\breversible\s+hydrogen\s+electrode\b|(?<![A-Za-z/])rhe(?![A-Za-z])"), "RHE"),
+    (re.compile(r"(?i)\bnormal\s+hydrogen\s+electrode\b|(?<![A-Za-z/])nhe(?![A-Za-z])"), "NHE"),
+    (re.compile(r"(?i:\bstandard\s+hydrogen\s+electrode\b)|(?<![A-Za-z/])SHE(?![A-Za-z])"), "SHE"),
+    (re.compile(r"(?i)(?<![A-Za-z])ag\s*[/|]\s*agcl(?![A-Za-z])|\bsilver[\s/|-]+silver\s+chloride\b"), "Ag/AgCl"),
+    (re.compile(r"(?i)(?<![A-Za-z/])sce(?![A-Za-z])|\bcalomel\b"), "SCE"),
+    (re.compile(r"(?i)(?<![A-Za-z/])mse(?![A-Za-z])|(?<![A-Za-z])hg\s*[/|]\s*hg2?so4(?![A-Za-z])"
+                r"|\bmercur\w*\s+(?:\(I\)\s+)?sulfate\b"), "Hg/HgSO4"),
+    (re.compile(r"(?i)(?<![A-Za-z])hg\s*[/|]\s*hgo(?![A-Za-z])|\bmercur\w*\s+oxide\b"), "Hg/HgO"),
+)
+VS_REFERENCE = re.compile(r"(?i)\bvs\.?\s+(?:the\s+)?reference\b")
+MAX_REFERENCE_LINES = 500
+MAX_LOGBOOK_FILE_ROWS = 5000
+
+
+def reference_scales(text: Any) -> set[str]:
+    """The scales a line names (:data:`REFERENCE_NAMES`), ``set()`` for none ("vs reference" names none)."""
+    return {scale for rx, scale in REFERENCE_NAMES if rx.search(str(text or ""))}
+
+
+def _logbook_lines(root: Path | None, manifest: Sequence[Mapping], sid_of: Mapping) -> tuple[list[dict] | None,
+                                                                                               list[dict] | None]:
+    """1.27.0 (:data:`FILL_SCALE_RULE_ID`, :data:`CONDITION_WEIGHT_RULE_ID`): two experiment sections read from the
+    beamtime's own logbook (``beamtime_notes``) and shared readme, so the common-sense rules need no reading pass:
+
+    * ``potential_reference_lines``: every line that names a potential reference (:data:`REFERENCE_NAMES`, or "vs
+      reference"), with its source, path, line, the line as written, the scale it names (``None`` for none or several)
+      and the File Number rows of its ``Sample N`` section (``None`` before any section, or in the readme);
+    * ``logbook_file_rows``: every row of a ``Step / File Number / E-chem Procedure / Notes`` table that names a file
+      number, with the row's procedure and notes cells as written (review I6: "after 1500 mV cycling" in a row).
+
+    ``(None, None)`` without ``root`` (nothing was read)."""
+    if root is None:
+        return None, None
+    from ..bl15 import archive
+    from ..bl15 import notes as N
+    from ..bl15.inventory import ArchiveInventory, SourceRecord
+
+    out: list[dict] = []
+    file_rows: list[dict] = []
+    for row in manifest:
+        kind = row.get("source_type")
+        if kind not in ("beamtime_notes", "shared_readme"):
+            continue
+        try:
+            record = SourceRecord(archive_path=row["archive_path"], basename=row.get("basename") or "",
+                                  extension=row.get("extension") or "", size_bytes=int(row.get("size_bytes") or 0),
+                                  content_sha256=str(row.get("content_sha256") or ""),
+                                  parent_dir=row.get("parent_dir") or "", depth=int(row.get("depth") or 0))
+            text, _refusal = archive.read_source_text(ArchiveInventory(root_label="", entries=(record,)),
+                                                      record.archive_path, source_root=root)
+            lines = (text or "").lstrip("\ufeff").splitlines()
+            rows: list[tuple[int, int]] = []
+            cells: dict[tuple[int, int], dict] = {}
+            if kind == "beamtime_notes" and text:
+                for e in N.read_beamtime_notes(record, text).evidence:
+                    loc = str(e.locator or "")
+                    m = re.match(r"line (\d+)", loc)
+                    tr = re.search(r"table (\d+) row (\d+)", loc)
+                    if e.concept == "note_file_number_row" and m and isinstance(e.normalized_value, int):
+                        rows.append((int(m.group(1)), int(e.normalized_value)))
+                    if tr:
+                        cell = cells.setdefault((int(tr.group(1)), int(tr.group(2))), {"parts": []})
+                        if e.concept == "note_file_number_row" and isinstance(e.normalized_value, int):
+                            cell["file_number"] = int(e.normalized_value)
+                            cell["line"] = int(m.group(1)) if m else None
+                        elif e.concept in ("echem_procedure", "quality_note") and isinstance(e.raw_literal, str):
+                            cell["parts"].append(e.raw_literal.strip())
+        except Exception:  # never let one unreadable file stop the import
+            continue
+        for (t, r), cell in sorted(cells.items()):
+            if "file_number" in cell and len(file_rows) < MAX_LOGBOOK_FILE_ROWS:
+                file_rows.append({"source_id": sid_of.get(row["archive_path"]),
+                                  "relative_path": _safe_relative(row["archive_path"]),
+                                  "locator": f"table {t} row {r}", "file_number": cell["file_number"],
+                                  "text": " ".join(dict.fromkeys(cell["parts"]))[:1000]})
+        headings = [n for n, line in enumerate(lines, start=1) if N._SAMPLE_HEADING.match(line.strip())]
+        for number, line in enumerate(lines, start=1):
+            scales = sorted(reference_scales(line))
+            if (not scales and not VS_REFERENCE.search(line)) or len(out) >= MAX_REFERENCE_LINES:
+                continue
+            start = max((h for h in headings if h <= number), default=None)
+            end = min((h for h in headings if h > number), default=10 ** 9)
+            numbers = (sorted({v for at, v in rows if start <= at < end}) if start is not None and kind == "beamtime_notes"
+                       else None)
+            out.append({"source_id": sid_of.get(row["archive_path"]), "relative_path": _safe_relative(row["archive_path"]),
+                        "locator": f"line {number}", "literal": line.strip()[:500],
+                        "scale": scales[0] if len(scales) == 1 else None, "file_numbers": numbers})
+    return out, file_rows
 
 
 def _titled_processed_output(row: Mapping, sid_of: Mapping, title: tuple[int, str]) -> tuple[dict, dict]:
@@ -3151,6 +3410,7 @@ def fill_context(bundle: Mapping, decision_of: Mapping | None = None) -> dict:
     ctx["facility"] = facility_identified(bundle, ctx) if apply else None
     ctx["fingerprint_by_run"] = _fingerprint_witness_index(bundle, ctx["facility"])
     ctx["group"] = group_from_folder(bundle, ctx) if apply else None
+    ctx["_bundle"] = bundle  # 1.27.0: the common-sense rules read the beamtime's own words (common_sense.py)
     return ctx
 
 
@@ -3464,7 +3724,8 @@ def _engine_unit_spelling(candidate: Mapping | None) -> bool:
 def condition_readings_agree(vals: Sequence[Any]) -> bool:
     """Slice 5f (re-review): readings of one condition that are one value in two spellings: one number with and without
     its unit, or one environment (``NoElectrolyte``, ``dry`` and ``ex_situ`` are ex situ)."""
-    vals = [v for v in vals if v is not None]
+    # 1.27.0: a group basis keeps a reading JSON-encoded ('"dry"', '"ex_situ"'): it is the same word
+    vals = [v[1:-1] if isinstance(v, str) and len(v) >= 2 and v[0] == v[-1] == '"' else v for v in vals if v is not None]
     if len(vals) < 2:
         return False
     if _readings_one_number_one_unit(vals):
@@ -4481,7 +4742,7 @@ def _held_potential_facts(bundle: Mapping, ctx: Mapping, decision_of: Mapping) -
     return {"runs": facts, "beamtime": beamtime}
 
 
-def environment_basis(m: Mapping, ctx: Mapping) -> dict | None:
+def environment_basis(m: Mapping, ctx: Mapping, *, require_corroboration: bool = True) -> dict | None:
     """Whether ONE missing ``context.environment`` of a run QUALIFIES for :data:`FILL_ENVIRONMENT_RULE_ID` (asked once
     by the environment-convention question, and filled by its answer): ``{"setpoints", "corroboration",
     "env_readings"}``, else ``None``. Neither the run nor the beamtime blocked, the run's own set-point, corroboration,
@@ -4499,8 +4760,8 @@ def environment_basis(m: Mapping, ctx: Mapping) -> dict | None:
     if not facts or facts["blocked"] or beamtime.get("blocked") or not facts["setpoints"]:
         return None
     corroboration = list(dict.fromkeys([*facts["corroboration"], *(beamtime.get("corroboration") or ())]))
-    if not corroboration:
-        return None
+    if not corroboration and require_corroboration:
+        return None  # 1.27.0: the common-sense series rule asks without it (common_sense.series_context)
     if ctx["readings_of"].get((rid, ENVIRONMENT_PATH)) or ctx["readings_of"].get((None, ENVIRONMENT_PATH)):
         return None
     disputed = ctx["disputed"]
@@ -4554,7 +4815,7 @@ def environment_convention_targets(bundle: Mapping, ctx: Mapping | None = None, 
             continue
         rule = ((m.get("fill") or {}).get("rule_id")
                 if m.get("value_state") in FILL_STATES or is_reviewed_fill(m) else None)  # 1.21.0: reviewed too
-        if rule is not None and not (include_filled and rule == FILL_ENVIRONMENT_RULE_ID):
+        if rule is not None and not (include_filled and rule in (FILL_ENVIRONMENT_RULE_ID, FILL_OPERANDO_RULE_ID)):
             continue
         basis = environment_basis(m, ctx)
         if basis is not None:
@@ -5000,7 +5261,12 @@ def folder_fill_for(bundle: Mapping, obj: Mapping, ctx: Mapping) -> tuple[str, A
         return None
     if path == ENVIRONMENT_PATH:
         basis = environment_fill_basis(obj, ctx)
-        return (FILL_ENVIRONMENT_RULE_ID, basis["value"]) if basis else None
+        if basis:
+            return FILL_ENVIRONMENT_RULE_ID, basis["value"]
+        from .common_sense import operando_fill_basis  # 1.27.0 (DEC-106): before any convention, operando
+
+        basis = operando_fill_basis(obj, ctx)
+        return (FILL_OPERANDO_RULE_ID, basis["value"]) if basis else None
     if path in (FACILITY_NAME_FILL_PATH, BEAMLINE_FILL_PATH, ORGANIZATION_FILL_PATH):
         found = ctx.get("facility")
         if not found:
@@ -5310,6 +5576,14 @@ def fill_rule_for(bundle: Mapping, kind: str, obj: Mapping, decision: Mapping | 
             return _with_readings(FILL_STORED_CONVENTION_RULE_ID, obj.get("value"),
                                   _agreeing_readings(kind, obj, obj.get("value"), ctx))
         got = reading_fill_for(bundle, kind, obj, ctx)
+        if got is None and path == ENVIRONMENT_PATH:
+            # 1.27.0 (DEC-106): the beamtime's own word (operando or in situ) its logbook states, for a held run; after
+            # a checked stated reading (green), never before it (review minor)
+            from .common_sense import operando_candidate_basis
+
+            if operando_candidate_basis(bundle, obj, ctx):
+                return _with_readings(FILL_OPERANDO_RULE_ID, obj.get("value"),
+                                      _agreeing_readings(kind, obj, obj.get("value"), ctx))
         if got is None and setpoint_from_name_applies(bundle, obj, ctx):  # 1.22.0 (R2): a deduction, after a read
             return _with_readings(FILL_SETPOINT_NAME_RULE_ID, obj.get("value"),
                                   _agreeing_readings(kind, obj, obj.get("value"), ctx))
@@ -5335,9 +5609,85 @@ def fill_rule_for(bundle: Mapping, kind: str, obj: Mapping, decision: Mapping | 
         got = folder_fill_for(bundle, obj, ctx)  # 1.20.0 (DEC-98): the folder, the people and the held potential
         if got:
             return _with_readings(got[0], got[1], _agreeing_readings(kind, obj, got[1], ctx))
-        got = reading_fill_for(bundle, kind, obj, ctx) or reading_inferred_fill_for(bundle, kind, obj, ctx)
+        got = reading_fill_for(bundle, kind, obj, ctx)
+        if got is None:
+            # 1.27.0 (DEC-106): common sense, yellow, after a stated reading and before a guess
+            cs = common_sense_fill_for(bundle, obj, ctx)
+            if cs:
+                return _with_readings(cs[0], cs[1], _agreeing_readings(kind, obj, cs[1], ctx))
+        got = got or reading_inferred_fill_for(bundle, kind, obj, ctx)
         return _with_readings(*got) if got else None  # 1.22.0: a guess only where no rule fills it
     return None
+
+
+def common_sense_fill_for(bundle: Mapping, obj: Mapping, ctx: Mapping) -> tuple[str, Any] | None:
+    """1.27.0 (DEC-106): ``(rule id, value)`` of the scale or reaction-kind rule (``common_sense.py``) that supports ONE
+    undecided missing value, else ``None``."""
+    from . import common_sense as CS
+
+    path = obj.get("target_field_path")
+    if path == SCALE_FILL_PATH:
+        basis = CS.scale_fill_basis(bundle, obj, ctx)
+        return (FILL_SCALE_RULE_ID, basis["value"]) if basis else None
+    if path in CS.REACTION_KIND_VALUES:
+        basis = CS.reaction_kind_fill_basis(bundle, obj, ctx)
+        return (FILL_REACTION_KIND_RULE_ID, basis["value"]) if basis else None
+    return None
+
+
+def common_sense_basis(bundle: Mapping, obj: Mapping, ctx: Mapping) -> dict | None:
+    """The basis the common-sense rule that filled ``obj`` rests on (its reason in ``"reason"``), re-derived."""
+    from . import common_sense as CS
+
+    rule = (obj.get("fill") or {}).get("rule_id")
+    path = obj.get("target_field_path")
+    if rule == FILL_OPERANDO_RULE_ID:
+        b = (CS.operando_candidate_basis(bundle, obj, ctx) if obj.get("candidate_id") is not None
+             else CS.operando_fill_basis(obj, ctx))
+        return {**b, "reason": CS.operando_reason(b)} if b else None
+    if rule == FILL_SCALE_RULE_ID:
+        b = CS.scale_fill_basis(bundle, obj, ctx)
+        return {**b, "reason": CS.scale_reason(b)} if b else None
+    if rule == FILL_REACTION_KIND_RULE_ID:
+        b = CS.reaction_kind_fill_basis(bundle, obj, ctx)
+        return {**b, "reason": CS.reaction_kind_reason(str(path), b)} if b else None
+    return None
+
+
+def common_sense_fill_witnesses(bundle: Mapping, obj: Mapping, ctx: Mapping) -> tuple[list[dict], str]:
+    """``(witnesses, note)`` of a value a 1.27.0 common-sense rule filled, as the composer cites it: the set-point and
+    the corroboration (operando, reaction kind), the reaction stated (reaction kind), the logbook lines that name the
+    scale (scale); ``note`` is the rule's reason in plain words."""
+    basis = common_sense_basis(bundle, obj, ctx) or {}
+    idx = _witness_index(bundle, ctx)
+    cands, readings, decisions = idx["cands"], idx["readings"], idx["decisions"]
+    out: list[dict] = []
+    for cid in basis.get("setpoints") or ():
+        out += _candidate_witnesses(cands.get(cid) or {}, 1)
+    for kind, ref in [c for c in basis.get("corroboration") or () if c[0] != "series"][:4]:
+        if kind == "candidate" and ref in cands:
+            out += _candidate_witnesses(cands[ref], 1)
+        elif kind == "reading" and ref in readings:
+            out.append(_reading_witness(readings[ref]))
+        elif kind == "decision" and ref in decisions:
+            d = decisions[ref]
+            out.append(_decision_witness(d, f"What is {(d.get('target') or {}).get('id')}?"))
+    for item in basis.get("reaction_refs") or ():  # review I2: what states the reaction (a file line, an answer, a reading)
+        kind, ref = item if isinstance(item, (list, tuple)) else ("candidate", item)
+        if kind == "candidate" and ref in cands:
+            out += _candidate_witnesses(cands[ref], 1)
+        elif kind == "reading" and ref in readings:
+            out.append(_reading_witness(readings[ref]))
+        elif kind == "decision" and ref in decisions:
+            d = decisions[ref]
+            out.append(_decision_witness(d, f"What is {(d.get('target') or {}).get('id')}?"))
+    for ref in basis.get("readings") or ():
+        if ref in readings:
+            out.append(_reading_witness(readings[ref]))
+    for line in basis.get("lines") or ():  # 1.27.0: the logbook lines naming the scale, as the import kept them
+        out.append(_source_witness(line.get("path"), line.get("locator"), line.get("text"),
+                                   "isaac.import.potential_reference_lines.v1"))
+    return out, str(basis.get("reason") or "")
 
 
 def fill_value(obj: Mapping) -> Any:
@@ -5448,6 +5798,11 @@ def fill_evidence_sha256(bundle: Mapping, kind: str, obj: Mapping, ctx: Mapping)
     elif rule == FILL_DOMAIN_RULE_ID:
         source_of = ctx.get("source_of") or {}
         payload["basis"] = sorted({str(run_reader_id(bundle, r, source_of)) for r in bundle.get("runs") or ()})
+    elif rule in COMMON_SENSE_FILL_RULES:
+        # 1.27.0: what the common-sense rule rests on (its set-points, corroboration, words, scales, reactions)
+        basis = common_sense_basis(bundle, obj, ctx) or {}
+        payload["basis"] = {k: basis.get(k) for k in ("setpoints", "corroboration", "words", "where", "reactions",
+                                                      "reaction_refs", "own_section", "value", "lines", "series")}
     return _canonical_sha256(payload)
 
 
@@ -5526,14 +5881,17 @@ def review_changed_since(bundle: Mapping) -> list[dict]:
 #: that field: a review item naming any other pairing reviewed something no rule could have filled (review 5)
 REVIEW_RULES_BY_KIND: Mapping[str, frozenset] = {
     "candidate": frozenset({FILL_PARSER_EXACT_RULE_ID, FILL_STORED_CONVENTION_RULE_ID, FILL_READING_STATED_RULE_ID,
-                            FILL_READING_INFERRED_RULE_ID, FILL_SETPOINT_NAME_RULE_ID, FILL_CONTROL_MODE_RULE_ID}
-                           | CARRY_RULES),
+                            FILL_READING_INFERRED_RULE_ID, FILL_SETPOINT_NAME_RULE_ID, FILL_CONTROL_MODE_RULE_ID,
+                            FILL_OPERANDO_RULE_ID} | CARRY_RULES),
     "missing_value": frozenset({FILL_DOMAIN_RULE_ID, FILL_READING_STATED_RULE_ID, FILL_READING_INFERRED_RULE_ID,
-                                FILL_CONTROL_MODE_RULE_ID} | FOLDER_FILL_RULES | CARRY_RULES),
+                                FILL_CONTROL_MODE_RULE_ID} | FOLDER_FILL_RULES | CARRY_RULES | COMMON_SENSE_FILL_RULES),
 }
 REVIEW_RULE_PATHS: Mapping[str, frozenset] = {
     FILL_DOMAIN_RULE_ID: frozenset({DOMAIN_PATH}),
     FILL_ENVIRONMENT_RULE_ID: frozenset({ENVIRONMENT_PATH}),
+    FILL_OPERANDO_RULE_ID: frozenset({ENVIRONMENT_PATH}),
+    FILL_SCALE_RULE_ID: frozenset({SCALE_FILL_PATH}),
+    FILL_REACTION_KIND_RULE_ID: frozenset({"context.reaction.drive", "context.reaction.catalysis"}),
     FILL_FACILITY_RULE_ID: frozenset({FACILITY_NAME_FILL_PATH, BEAMLINE_FILL_PATH}),
     FILL_ORGANIZATION_RULE_ID: frozenset({ORGANIZATION_FILL_PATH}),
     FILL_GROUP_RULE_ID: frozenset({GROUP_FILL_PATH}),
@@ -9436,6 +9794,7 @@ def build_bundle(
     )
     acquisition_system = _acquisition_system_section(reading.acquisition_system, acq_runs, acq_columns)
     header_lines = _readme_header_lines(spec_root, manifest, sid_of)  # 1.20.0
+    reference_lines, logbook_rows = _logbook_lines(spec_root, manifest, sid_of)  # 1.27.0 (DEC-106)
     fingerprint = acquisition_fingerprint(evidence_by_source)
     if fingerprint is not None:  # r5d H2: the SPEC headers' own beamline hint, beside the folder's name
         acquisition_system["fingerprint"] = _fingerprint_section(fingerprint, acquisition_system, reading.root_label)
@@ -9563,6 +9922,9 @@ def build_bundle(
             ],
             # 1.20.0: the readme's header lines, for the group rule (FILL_GROUP_RULE_ID)
             **({"beamtime_header_lines": header_lines} if header_lines is not None else {}),
+            # 1.27.0 (DEC-106): the logbook's lines naming a potential reference, for the scale rule (FILL_SCALE_RULE_ID)
+            **({"potential_reference_lines": reference_lines} if reference_lines is not None else {}),
+            **({"logbook_file_rows": logbook_rows} if logbook_rows is not None else {}),
             "statement": (
                 "Experiment-level context the sources state for the whole beamtime. "
                 "Context, not run values: nothing here is copied onto a run."

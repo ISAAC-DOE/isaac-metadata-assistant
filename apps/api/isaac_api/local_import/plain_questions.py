@@ -369,6 +369,16 @@ ENVIRONMENT_CONVENTION_DETAIL = ("One answer for the beamtime. If it differs fro
                                  "and each is asked on its own.")
 
 
+def resolved_ask(what: str) -> str:
+    """1.27.0 (DEC-106): a question the code no longer asks because a common-sense rule resolved it (yellow): said as
+    what was worked out, never as a question."""
+    return f"I worked this out: {what}; tell me if it's wrong."
+
+
+RESOLVED_DETAIL = ("It is marked yellow: you check it in the review before anything is sent, and the record can still "
+                   "be changed.")
+
+
 def ordinal(n: int) -> str:
     """1 -> "1st", 4 -> "4th", 11 -> "11th", 21 -> "21st"."""
     suffix = "th" if n % 100 in (11, 12, 13) else {1: "st", 2: "nd", 3: "rd"}.get(n % 10, "th")

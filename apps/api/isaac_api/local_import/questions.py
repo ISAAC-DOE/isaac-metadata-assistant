@@ -1907,7 +1907,19 @@ def _environment_convention_question(bundle: Mapping, *, include_answered: bool 
     extension = B.environment_convention_extension(bundle, ctx) if answered is not None else []
     if answered is not None and not include_answered and not extension:
         return None
-    targets = B.environment_convention_targets(bundle, ctx, include_filled=answered is not None)
+    targets = B.environment_convention_targets(bundle, ctx, include_filled=True)
+    resolved: list[dict] = []
+    if answered is None:
+        # 1.27.0 (DEC-106): runs the operando rule filled are no longer asked: listed with the reason
+        rule_of = {m.get("value_id"): (m.get("fill") or {}).get("rule_id") for m in bundle.get("missing_values") or ()
+                   if m.get("value_state") in B.FILL_STATES}
+        # review minor: every run the operando rule filled, the series runs no convention target covers included
+        resolved = [{"value_id": m["value_id"], "run_id": m["run_id"]} for m in bundle.get("missing_values") or ()
+                    if m.get("target_field_path") == B.ENVIRONMENT_PATH and m.get("run_id")
+                    and rule_of.get(m.get("value_id")) == B.FILL_OPERANDO_RULE_ID]
+        targets = [t for t in targets if rule_of.get(t["value_id"]) is None]
+        if not targets and resolved:
+            return _environment_convention_resolved(bundle, ctx, resolved)
     if not targets:
         return None
     runs = {r["run_id"]: r for r in bundle.get("runs") or ()}
@@ -2014,6 +2026,52 @@ def _environment_convention_question(bundle: Mapping, *, include_answered: bool 
            if answered is not None else {}),
         "answer_command": (f"isaac bundle decide <bundle_dir> --question {qid} --decision "
                            f'{B.ENVIRONMENT_CONVENTION_DECISION} --value {values} --by "<your name>"'),
+    }
+
+
+def _environment_convention_resolved(bundle: Mapping, ctx: Mapping, resolved: Sequence[Mapping]) -> dict:
+    """1.27.0 (DEC-106): the environment-convention question, INFORMATIONAL, when every potential-held run took the
+    operando rule's value (``bundle.FILL_OPERANDO_RULE_ID``, yellow): what was filled, why, and how to change it."""
+    from .common_sense import beamtime_environment_words
+
+    runs = {r["run_id"]: r for r in bundle.get("runs") or ()}
+    stems = [str((runs.get(t["run_id"]) or {}).get("stem") or t["run_id"]) for t in resolved]
+    named = _measurements_named(stems, [(runs.get(t["run_id"]) or {}).get("legacy_number") for t in resolved])
+    value_of = {m.get("value_id"): B.fill_value(m) for m in bundle.get("missing_values") or ()}
+    values = sorted({str(value_of.get(t["value_id"])) for t in resolved})
+    from .common_sense import convention_here
+
+    words = beamtime_environment_words(bundle, ctx)
+    here = convention_here(ctx)
+    because = (f"the beamtime's own notes say in situ ({'; '.join(words['in_situ'][:3])})" if values == ["in_situ"]
+               and words["in_situ"] else f"the beamtime's own notes say operando ({'; '.join(words['operando'][:3])})"
+               if words["operando"] else (here or {}).get("given") or "the beamtime's own word")
+    qid = ENV_CONVENTION_QUESTION_ID
+    choices = "|".join(B.ENVIRONMENT_CONVENTIONS)
+    n = len(resolved)
+    return {
+        "question_id": qid, "partition": None, "tier": TIER_OPTIONAL, "blocking": False, "informational": True,
+        "why": ("Not asked: I filled it by common sense (yellow). It is listed in the review and the final check; answer "
+                "to change it for the whole beamtime."),
+        "kind": ENV_CONVENTION_KIND, "scope": "experiment", "target_field_path": None, "field": B.ENVIRONMENT_PATH,
+        "rule_id": B.FILL_OPERANDO_RULE_ID,
+        "resolved_by": {"rule_id": B.FILL_OPERANDO_RULE_ID, "value": values[0] if len(values) == 1 else values,
+                        "colour": B.COLOUR_YELLOW, "because": because, "measurements": n},
+        "not_asked_because": (f"I filled {', '.join(values)} for {n} measurement{'s' if n != 1 else ''} held at a "
+                              f"potential in electrolyte ({named}): {because}"),
+        "text": (f"I filled the environment of {n} measurement{'s' if n != 1 else ''} held at a potential in electrolyte "
+                 f"({named}) as {', '.join(values)}: {because}. It is yellow: check it in the review. To give this "
+                 "beamtime's own word instead, answer operando, in_situ, or per_run (each measurement asked on its own)."),
+        "applies_to": {"runs": n, "targets": 1}, "measurements": named,
+        "targets": [{"kind": "experiment", "id": "experiment"}],
+        "per_scope_targets": {"experiment": ["experiment"]},
+        # the measurements the convention covers (all filled by the operando rule meanwhile: no question of theirs is asked)
+        "covers_value_ids": [t["value_id"] for t in resolved], "filled_value_ids": [t["value_id"] for t in resolved],
+        "hints": [{"kind": "beamtime_words", "literal": w, "note": f"the beamtime's notes say {k} here"}
+                  for k, ws in words.items() for w in ws[:2]],
+        "allowed_values": list(B.ENVIRONMENT_CONVENTIONS),
+        "answer_command": (f"isaac bundle decide <bundle_dir> --question {qid} --decision "
+                           f'{B.ENVIRONMENT_CONVENTION_DECISION} --value {choices} --by "<your name>"'),
     }
 
 
@@ -4874,7 +4932,13 @@ def _quality_remark_questions(bundle: Mapping, groups: Sequence[Mapping], *, inc
     holding its runs as targets. ``confirm`` keeps them as records, ``reject`` leaves them out (no record is built; the
     runs and their files stay in the bundle), ``defer`` says "I don't know". A group a scientist already confirmed is
     answered (``include_answered`` keeps it, under the same id); a rejected one is no longer live."""
+    from .common_sense import discards_file
+
     notes = sample_failure_notes(bundle)
+    # review C1: a row's Notes cell that says to DISCARD its file ("bad scans, do not use") is asked too
+    seen = {n.get("note_id") for n in notes}
+    notes = notes + [n for n in bundle.get("data_quality_notes") or () if n.get("run_ids") and n.get("note_id") not in seen
+                     and discards_file(n.get("text"))]
     if not notes:
         return []
     path_of = {src.get("source_id"): src.get("relative_path") for src in bundle.get("sources") or ()}
@@ -4897,19 +4961,34 @@ def _quality_remark_questions(bundle: Mapping, groups: Sequence[Mapping], *, inc
         quotes = "; ".join(f"{_quoted(str(n.get('text') or ''))} ({n.get('locator')})" for n in its)
         files = [stem_of[r] for r in run_ids if stem_of.get(r)]
         shown = ", ".join(files[:4]) + (f" and {len(files) - 4} more" if len(files) > 4 else "")
-        text = (f"The logbook ({source}) has this remark under the sample's heading: {quotes}. It may say the sample "
-                f"failed or was bad. It reaches {len(run_ids)} measurement(s) ({shown}) in {len(targets)} record "
+        heading = any(n.get("note_id") in seen for n in its)
+        text = (f"The logbook ({source}) has this remark "
+                + (f"under the sample's heading: {quotes}. It may say the sample failed or was bad." if heading else
+                   f"for these files: {quotes}. It says not to use them.")
+                + f" It reaches {len(run_ids)} measurement(s) ({shown}) in {len(targets)} record "
                 "group(s). Nothing has been dropped. Keep them as records despite the remark (confirm: this also confirms the "
                 "grouping of those runs), or leave them out "
                 "(reject: no record is built from them, and the runs and their files stay in the bundle). Answer once, "
                 "or per group. A group confirmed for any other reason has not answered this. To keep a group with a QC "
                 "status, approve its processing result with --qc-status and a --qc-note in the scientist's words.")
+        # 1.27.0 (DEC-106): a remark that something went wrong keeps the records, yellow, quoted in the review and the
+        # records' notes: not asked. Only a remark that says to DISCARD the measurement is still asked.
+        discard = any(discards_file(n.get("text")) for n in its)
+        kept = {} if discard else {
+            "informational": True,
+            "resolved_by": {"rule_id": B.LOGBOOK_REMARK_RULE_ID, "colour": B.COLOUR_YELLOW, "value": "kept"},
+            "not_asked_because": (f"I kept the records, yellow, with the remark quoted in the review and in their notes: "
+                                  f"{quotes}. Reject a group to leave it out."),
+        }
         out.append({
             "question_id": qid,
             "partition": None,
-            "tier": TIER_CONFLICT,
+            "tier": TIER_CONFLICT if discard else TIER_OPTIONAL,
             "blocking": False,
-            "why": _QUALITY_REMARK_WHY,
+            **kept,
+            "why": _QUALITY_REMARK_WHY if discard else ("Not asked: the remark does not say to discard the "
+                                                        "measurements, so I kept their records (yellow); you decide at "
+                                                        "the review."),
             "kind": QUALITY_REMARK_KIND,
             "scope": "experiment",
             "target_field_path": None,
@@ -5374,7 +5453,7 @@ def _curve(bundle: Mapping, gid: str) -> dict:
                 "reasons": unusable(approved[0])}
     if approved:
         return {"state": "approved"}
-    taken = [r for r in mine if B.taken_rule(r) == B.CURVE_CLEAN_RULE_ID]
+    taken = [r for r in mine if B.taken_rule(r) in B.CURVE_TAKEN_RULES]
     if taken:
         # 1.23.0 (DEC-101): a clean curve the rule took goes into the record as the skill's processing (yellow): nothing
         # to approve before the record is built; the final check names it

@@ -25,6 +25,7 @@ from fastapi.testclient import TestClient
 
 from isaac_api import local_bundles as LB
 from isaac_api.app import create_app
+from isaac_api.local_import import bundle as B
 from isaac_api.local_import import cli
 from isaac_api.local_import import mutations as M
 from isaac_api.local_import import questions as Q
@@ -204,6 +205,9 @@ def test_progress_counts_a_group_that_cannot_export_once_and_nowhere_else(client
     assert p["cannot_export"]["statement"].startswith(f"1 of the {live} live group(s) cannot become a record")
     proposed = sum(1 for g in M.load(root / "alpha")["record_groups"] if g.get("status") == "proposed")
     line = next(s for s in p["blocks_export"] if "proposed, not confirmed" in s)
-    assert line.startswith(f"{proposed - 1} record group(s)"), (line, gid)
+    # slice 5h (DEC-106): the groups a rule takes are not "proposed, not confirmed" waiting on the scientist
+    waiting = sum(1 for g in M.load(root / "alpha")["record_groups"] if g.get("status") == "proposed"
+                  and not B.group_builds_record(g) and g["group_id"] != gid)
+    assert line.startswith(f"{waiting} record group(s)"), (line, gid, proposed)
     unprocessed = next(s for s in p["blocks_export"] if "no processing result to approve" in s)
     assert unprocessed.startswith(f"{live - 1} record group(s)")

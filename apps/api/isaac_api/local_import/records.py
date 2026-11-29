@@ -552,6 +552,8 @@ TAKEN_BASIS = {
                             "scientist confirmed it yet, and any decision on the group replaces it"),
     B.CURVE_CLEAN_RULE_ID: ("processed by the skill's documented protocol with no warning; not yet approved by the "
                             "scientist, whose approve or reject replaces it"),
+    B.CURVE_WARNED_RULE_ID: ("processed by the skill's documented protocol; it carries a QC warning or a review flag, "
+                             "named beside it; not yet approved by the scientist, who leaves it in or out"),
 }
 
 
@@ -714,6 +716,10 @@ def _fill_witnesses(bundle: Mapping, m: Mapping, measured_ids: set, idx: Mapping
         if "fill_ctx" not in idx:  # once per composition index
             idx["fill_ctx"] = B.fill_context(bundle)
         return B.folder_fill_witnesses(bundle, m, idx["fill_ctx"], sorted(measured_ids))
+    if rule in B.COMMON_SENSE_FILL_RULES:  # 1.27.0 (DEC-106): the reason and evidence of a common-sense fill
+        if "fill_ctx" not in idx:
+            idx["fill_ctx"] = B.fill_context(bundle)
+        return B.common_sense_fill_witnesses(bundle, m, idx["fill_ctx"])
     if rule != B.FILL_DOMAIN_RULE_ID:
         return [], None
     source_of, statements = idx["source_of"], idx["statements"]
@@ -1393,7 +1399,7 @@ def compose_group(bundle: Mapping, group: Mapping, bundle_dir: Path, index: dict
     mine = list(index["processing_of"].get(group["group_id"], ()))
     approved = [r for r in mine if r["state"] == B.STATE_SCIENTIST_CONFIRMED and not B.processing_not_applicable(r)]
     # 1.23.0 (DEC-101): with no approved curve, a clean curve the rule took goes in as the skill's processing (yellow)
-    by_rule = [] if approved else [r for r in mine if B.taken_rule(r) == B.CURVE_CLEAN_RULE_ID
+    by_rule = [] if approved else [r for r in mine if B.taken_rule(r) in B.CURVE_TAKEN_RULES
                                    and _unconfirmed_carried_shift(bundle, r, index) is None]
     # A group whose LATEST result says the protocol does not apply cannot get an approved
     # curve from it: that is a blocking reason in its own words, never a fake approval.
@@ -1452,7 +1458,10 @@ def compose_group(bundle: Mapping, group: Mapping, bundle_dir: Path, index: dict
             # 1.23.0 (DEC-101): NO approval stands behind it: the rule's derivation is its evidence everywhere an
             # approval's confirmation would be, so the draft, the sidecar and the final check all name it yellow
             d = {}
-            conf = taken_derivation(B.CURVE_CLEAN_RULE_ID, result_id=pid, group_id=group["group_id"])
+            curve_rule = B.taken_rule(r)  # 1.27.0: clean, or warned (its warnings named)
+            conf = taken_derivation(curve_rule, result_id=pid, group_id=group["group_id"],
+                                    **({"warnings": list((r.get(B.TAKEN_KEY) or {}).get(B.WARNINGS_KEY) or ())}
+                                       if curve_rule == B.CURVE_WARNED_RULE_ID else {}))
         else:
             chose_other = athena_choice_mismatch(bundle, group["group_id"], r, index["memo"].get("athena_choices") or {},
                                                  index["processing_state"])
@@ -1460,7 +1469,9 @@ def compose_group(bundle: Mapping, group: Mapping, bundle_dir: Path, index: dict
             d = index["processing_state"][("processing_result", pid)]
             conf = _confirmation({**d, "value": f"approved {pid}"}, f"Approve processing result {pid}")
         used: dict[str, Any] = {"result": pid, "group_id": group["group_id"],
-                                **({"by_rule": B.CURVE_CLEAN_RULE_ID} if curve_by_rule else {})}
+                                **({"by_rule": B.taken_rule(r)} if curve_by_rule else {}),
+                                **({"warnings": list((r.get(B.TAKEN_KEY) or {}).get(B.WARNINGS_KEY) or ())}
+                                   if curve_by_rule and B.taken_rule(r) == B.CURVE_WARNED_RULE_ID else {})}
         files = (r.get("outputs") or {}).get("files") or []
         if not files:
             # approved before `decide` refused it: a result with NO CURVE. Re-processing with the same
@@ -1866,9 +1877,14 @@ def compose_group(bundle: Mapping, group: Mapping, bundle_dir: Path, index: dict
     # confirmed the group / approved the curve, yellow when a rule took it (the final check lists the same two)
     taken_colours: dict[str, str] = {}
     if B.taken_rule(group) == B.GROUP_CLEAN_RULE_ID and group.get("status") != B.STATE_SCIENTIST_CONFIRMED:
+        # 1.27.0 (DEC-106): what common sense resolved for the group (a weighed condition, a shared file number, a
+        # logbook remark kept), each with its rule and reason, carried in the derivation and the report
+        sense = list((group.get(B.TAKEN_KEY) or {}).get(B.COMMON_SENSE_KEY) or ())
         draft["block_evidence"][GROUPING_EVIDENCE_KEY] = [taken_derivation(
-            B.GROUP_CLEAN_RULE_ID, group_id=group["group_id"], runs=len(measured_ids))]
-        report["grouping"] = {"by_rule": B.GROUP_CLEAN_RULE_ID, "colour": B.COLOUR_YELLOW}
+            B.GROUP_CLEAN_RULE_ID, group_id=group["group_id"], runs=len(measured_ids),
+            **({"common_sense": sense} if sense else {}))]
+        report["grouping"] = {"by_rule": B.GROUP_CLEAN_RULE_ID, "colour": B.COLOUR_YELLOW,
+                              **({"common_sense": sense} if sense else {})}
         taken_colours[GROUPING_PATH] = B.COLOUR_YELLOW
     else:
         # confirmed: green; a proposed group with a problem (asked, no record yet): red
@@ -1879,9 +1895,23 @@ def compose_group(bundle: Mapping, group: Mapping, bundle_dir: Path, index: dict
         rule = proc.get("by_rule")
         taken_colours[CURVE_PATH] = B.COLOUR_YELLOW if rule else B.COLOUR_GREEN
         if rule:
-            draft["block_evidence"][CURVE_EVIDENCE_KEY] = [taken_derivation(rule, result_id=proc["result"],
-                                                                            group_id=group["group_id"])]
+            draft["block_evidence"][CURVE_EVIDENCE_KEY] = [taken_derivation(
+                rule, result_id=proc["result"], group_id=group["group_id"],
+                **({"warnings": proc["warnings"]} if proc.get("warnings") else {}))]
     report["taken_colours"] = taken_colours
+    # 1.27.0 (DEC-106): a logbook remark that something went wrong with one of the record's measurements is kept with
+    # the record, quoted in its notes (the series notes) and in the report, whoever settled the group
+    from . import common_sense as CS
+
+    run_ids = set(measured_ids)
+    # review C1: a remark that says to discard is carried too (the record exists only once the scientist kept it)
+    remarks = [r for r in CS.logbook_remarks(bundle) if set(r["run_ids"]) & run_ids]
+    if remarks:
+        report["logbook_remarks"] = [{"text": r["text"], "where": r["where"], "rule_id": r["rule_id"]} for r in remarks]
+        if draft.get("series"):
+            said = " ".join(CS.remark_sentence(r) for r in remarks)
+            first = draft["series"][0]
+            first["notes"] = (str(first.get("notes") or "") + " " + said).strip()
     # 1.23.0 (item 9): what the record could carry but does not need, and nothing states: grey, never red
     needed = {m["path"] for m in [*report["missing_required"], *report["disagreements"]]}
     report["optional_unknown"] = sorted({

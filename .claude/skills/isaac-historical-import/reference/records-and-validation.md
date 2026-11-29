@@ -16,10 +16,17 @@ Read this at Step 8. The section "Reading summary.md" is for Step 2.
 
 **Then the review page.** `<isaac> bundle review <bundle> --html` writes ONE file (default `<bundle>/review/index.html`;
 `--out <path>` elsewhere) and prints where: open it for the scientist (`open <path>` on macOS). It works opened from
-disk, sends nothing, and prints. It shows the counts per colour, what needs them first (each red item and question with
-its one-line ask), the guesses to glance at, then every record (sample, conditions, how many measurements) with every
-field: a colour marker with its words ("From your files", "Your answer", "My guess", "Worked out", "Carried over",
-"Needs you", "Not stated — optional"), the value, and where it came from; and the processed curve's plot with the scans kept and left out.
+disk, sends nothing, and prints. It shows the counts per colour, a short "How to read this page" legend, what needs them
+first (one line per ask with its count, long lists of measurements behind "show the N"; a warned curve said once; the
+completeness hold only for what the asks do not settle; standards and alignment groups in a collapsed "Not records"
+note, never asked), the guesses to glance at, what the measured data shows (the shared ladder and gain assumption once),
+then every record, collapsed, with a one-line summary (sample, conditions, how many measurements, the count per colour)
+and, on a click, every field under plain headings (Sample, Conditions, Measurement, Attribution, Processing), what needs
+you first: a colour marker with its words ("From your files", "Your answer", "My guess", "Worked out", "Carried over",
+"Needs you", "Not stated — optional"), the value, where it came from (the derivation behind "why"); and the processed
+curve drawn small, with the scans kept and left out (its full plot is in the bundle's processing folder). The clean
+curves and the groupings I chose are not asks: a box at the end says the one "looks right" approves them; then "What
+happens next".
 Red is only what the record needs and nobody knows; grey is optional and not stated, nothing needed. Changes are made by
 telling you in the chat: record the answer, build the records again, and write the page again.
 **No record built:** `review --html` still writes the page (it shows what waits) and, like `review --json`, exits 1
@@ -123,7 +130,11 @@ Read this at Step 10. The owner's direction: the scientist reviews the final rec
 - `groupings[]` and `curves[]`: the groups taken as proposed and the curves taken into their records by rule ("Grouping
   I chose", "Curves I processed", both yellow). **The same yes covers them:** `--accept --apply` also confirms each
   grouping and approves each curve listed with QC status valid (their word: say so when you ask), bound by the same
-  digest. A curve with a warning is never listed: it is asked on its own (Step 6.7).
+  digest. A curve with only a QC warning or a plain flag IS listed (1.27.0), with its `warnings`; say
+  `warned_curves.ask` ("these N curves have a warning: say which to leave out, or 'looks right' keeps them"): a curve
+  they leave out is rejected (`decide --target <result_id> --decision reject`) before the yes; the yes keeps the rest,
+  its QC note naming the warnings. Any other warning is asked on its own (Step 6.7). `logbook_remarks[]`: each remark a
+  record keeps, quoted; say them. A grouping's `common_sense` notes: say each as it is.
 - `reviewed_earlier`, `reviewed_changed_since`: values reviewed before, and reviewed values whose value, rule or
   evidence changed since: `listed_again` (filled again, in the listing), `filled_outside_records` (filled again, in no
   built record yet) and `now_asked` (no rule fills them any more: they are back among the questions). An old review

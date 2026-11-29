@@ -72,6 +72,7 @@ def nine(plain_pristine, tmp_path):
         if group_of[c["run_id"]] != one:
             groups[group_of[c["run_id"]]]["member_run_keys"].remove(key)
             groups[one]["member_run_keys"].append(key)
+    B.apply_derivations(b)  # slice 5h: the moved runs change which groups a rule takes: derived again, as a write does
     assert B.validate_bundle(b) == []
     (bdir / B.BUNDLE_FILE).write_bytes(B.encode(b))
     return bdir

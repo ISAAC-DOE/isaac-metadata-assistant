@@ -297,6 +297,13 @@ the skill's documented protocol, not yet approved. **Its QC status is never set 
 that, until the scientist's yes in the end review (Step 10) approves it (QC status valid) or they approve it on its own.
 The scientist's approve or reject always replaces the rule.
 
+**A curve whose only warnings are a QC `warn`, its QC reasons or a plain review flag goes in too** (1.27.0, DEC-106:
+`isaac.processing.warned_curve.v1`, yellow, its `warnings` on the taken block and shown in the review). A `fail`, no
+curve, an unusable curve, a flag a bulk approval refuses (no energy reference, spots that disagree), an open question,
+or a newer or approved result is still put to the scientist. A group's `taken_by_rule` may carry `common_sense` notes:
+a filter disagreement the measured count rate settles, two independent sources against one, a file number two
+differently named runs share, a logbook remark kept. Say each note in its own words ("I took filter 20: ...").
+
 Page every result: `<isaac> bundle list <bundle> processing-results --state needs_review --limit 200`.
 Every result's kept and dropped scans, each drop with its reasons, in ONE call: add `--reasons` (no `show` per result).
 Never read `processing/processing_results.json`. Sort the rows into three sets.

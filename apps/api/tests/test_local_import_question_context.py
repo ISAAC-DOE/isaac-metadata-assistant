@@ -280,7 +280,8 @@ def test_the_compact_page_cuts_rows_and_show_question_prints_the_full_context_wi
     # the minimum carries its questions' context and its decisions' (the group's runs, its curve)
     m = page["minimum_for_one_group"]
     assert any(x.get("context") for x in m["questions"])
-    assert "confirm_the_group" in (m.get("decision_context") or {})
+    # slice 5h (DEC-106, review I6, inverted): run-001's first line is settled for its file name by its logbook row ("after 500 cycles"), so its group is taken by rule and needs no confirm
+    assert "confirm_the_group" not in (m.get("decision_context") or {})
 
 
 def test_every_file_value_a_context_states_is_recorded_as_an_exposure_before_it_is_printed(bdir):

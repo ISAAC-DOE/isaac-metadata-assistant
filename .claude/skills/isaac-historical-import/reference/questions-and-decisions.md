@@ -59,6 +59,16 @@ rule filled the value from the evidence"). To correct one now: `decide --target 
 **Message 2: the environment convention, as one question** (kind `environment_convention`, experiment scope). It is asked
 when measurements were held at a potential their own files give and something shows they were electrochemical.
 
+**Common sense first (1.27.0, DEC-106).** Before any answer the code fills those measurements with the beamtime's own
+word, or `operando` at a beamline where the scientists gave that convention (SSRL BL15-2) (yellow,
+`isaac.fill.operando_from_held_potential.v1`); elsewhere, with no word in the notes, it is asked; the question is
+then `informational`, with `resolved_by` and `not_asked_because`: say that in one line, never as a question, and move
+on. It is asked as below only when the notes say both words, or a reading of a run's environment says another word.
+Any answer (operando, in_situ, per_run) replaces the rule for the whole beamtime. The same holds for the reaction's
+drive and catalysis of a held electrochemical run (electrochemical, heterogeneous), the one potential scale the logbook
+names, and a logbook remark that something went wrong (the records are kept, the remark quoted; asked only when it
+says to discard): yellow, in the review, never asked.
+
 - Its `text` names N measurements and two or three of them at their set-points; its hints and `context` carry the
   set-point tokens and the checked quote (or answer) that shows they were electrochemical. Show those, then ask:
   "These N measurements were taken in electrolyte while the cell was held at a potential. Is their measurement

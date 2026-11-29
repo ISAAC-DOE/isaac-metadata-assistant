@@ -472,13 +472,25 @@ def test_a_reaction_goes_to_context_reaction_name_and_requires_drive_and_catalys
     assert draft["fields"]["context.reaction.name"]["value"] == "OER"
     assert "context.electrochemistry.reaction" not in draft["fields"]
     comp = json.loads((bdir / "drafts" / "g1.composition.json").read_text())
-    assert {m["path"] for m in comp["missing_required"]} == {"context.reaction.drive", "context.reaction.catalysis"}
+    # INVERTED by slice 5h (DEC-106): this pinned "and requires drive and catalysis". The run is held at a potential in
+    # electrolyte and runs OER, so the reaction-kind rule fills them (yellow); nothing about the reaction is missing
+    assert not {m["path"] for m in comp["missing_required"]} & {"context.reaction.drive", "context.reaction.catalysis"}
+    assert draft["fields"]["context.reaction.drive"]["value"] == "electrochemical"
+    assert draft["fields"]["context.reaction.catalysis"]["value"] == "heterogeneous"
+    assert comp["field_colours"]["context.reaction.drive"] == B.COLOUR_YELLOW
 
 
 def test_an_unconfirmed_group_makes_no_draft(bdir):
+    """Slice 5h (DEC-106, review I6): g1's run-001 now has its first line settled by its logbook row, so g1 would be
+    taken by rule; a proposed group the rule does not take (a filter read two ways, run-004) still makes no draft."""
     _add_group(bdir)
+    b = M.load(bdir)
+    g1 = next(g for g in b["record_groups"] if g["group_id"] == "g1")
+    g1["member_run_keys"] = [next(r["run_key"] for r in b["runs"] if r["run_id"] == "run-004")]
+    M.save_bundle(bdir, b)
     result = R.build_records(bdir)
-    assert result["drafts"] == [] and result["skipped_groups"][0]["group_id"] == "g1"
+    assert "g1" not in [d["group_id"] for d in result["drafts"]]
+    assert "g1" in [s["group_id"] for s in result["skipped_groups"]]
 
 
 # --- validate / export --------------------------------------------------------------------------------

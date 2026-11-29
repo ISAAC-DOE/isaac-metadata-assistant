@@ -118,8 +118,8 @@ def test_a_file_number_column_deduces_the_leading_counter_and_the_groups_are_tak
     joined = G.deduction_joined_groups(b)
     assert sorted(j["confirmed_by"] or "" for j in joined.values()) == ["", "file_number_table"]
     assert not B.naming_question_open(b) and B.naming_check(b) == "deduced" and "deduced" in B.NAMING_SETTLED
-    assert B.validate_bundle(b) == [] and b["format_version"] == B.FORMAT_VERSION == "1.26.0"
-    assert B.FILL_RULE_SET == 7 and "DEC-105" in B.CHANGES_ADDED_IN["1.26.0"]
+    assert B.validate_bundle(b) == [] and b["format_version"] == B.FORMAT_VERSION == "1.27.0"
+    assert B.FILL_RULE_SET == 8 and "DEC-105" in B.CHANGES_ADDED_IN["1.26.0"]
 
 
 def test_with_the_deduction_a_name_bound_logbook_line_fills(stated):
@@ -243,10 +243,12 @@ def test_a_number_two_files_with_the_same_masked_name_share_is_never_deduced(tmp
                                                                             notes=_notes(file_numbers=False))
 
 
-def test_a_number_used_twice_for_two_different_conditions_is_said_and_only_those_groups_are_asked(tmp_path):
+def test_a_number_used_twice_for_two_different_conditions_is_said_and_both_groups_are_taken(tmp_path):
     """The coordinator's second real-beamtime check: file number 32 was used twice by mistake for two DIFFERENT
     conditions (…after1400… / …after1500…). Under the counter reading they stay two groups, so it never refuses the
-    beamtime: the deduction names it, and those two groups are held by the duplicate-file-number question."""
+    beamtime: the deduction names it. INVERTED by slice 5h (DEC-106): this pinned "those two groups are held by the
+    duplicate-file-number question"; their names differ in the rest, so both are taken (yellow), each with a note
+    naming the shared number (isaac.group.duplicate_number_distinct_names.v1), and nothing is asked."""
     units = {"01_01_ZZ1_acid_filter10_100mV": 1, "02_01_ZZ1_acid_filter10_100mV": 2,
              "03_02_ZZ2_base_after1400Cycling_filter10_100mV": 3, "03_02_ZZ2_base_after1500Cycling_filter10_100mV": 3,
              "04_04_YY1_film_filter10_100mV": 4, "05_04_YY1_film_filter10_100mV_again": 5,  # a repeat, shown
@@ -259,17 +261,17 @@ def test_a_number_used_twice_for_two_different_conditions_is_said_and_only_those
     assert "File number 03 is used for 2 different runs" in d["statement"]
     stem = {r["run_key"]: r["stem"] for r in b["runs"]}
     live = [g for g in b["record_groups"] if g["status"] in B.LIVE_GROUP_STATUSES]
-    held = {g["group_id"] for g in live if any(stem[k].startswith("03_") for k in g["member_run_keys"])}
-    assert len(held) == 2
+    shared = {g["group_id"] for g in live if any(stem[k].startswith("03_") for k in g["member_run_keys"])}
+    assert len(shared) == 2
     for g in live:
-        assert (B.taken_rule(g) is None) == (g["group_id"] in held)
+        if g["group_id"] in shared:
+            assert B.taken_rule(g) == B.GROUP_CLEAN_RULE_ID
+            [note] = g[B.TAKEN_KEY][B.COMMON_SENSE_KEY]
+            assert note["rule_id"] == B.DUPLICATE_NUMBER_RULE_ID and note["number"] == "03"
+            assert "after1400Cycling" in note["why"] and "after1500Cycling" in note["why"]
     payload = Q.consolidate(b)
     rows = {h["group_id"]: h["held_by"] for h in Q.held_groups(b, payload)}
-    assert set(rows) == held
-    ids = {q["question_id"]: q for q in payload["questions"]}
-    for gid in held:
-        dup = [r for r in rows[gid] if "is also used for another run" in r["reason"]]
-        assert dup and dup[0]["question_id"] in ids and ids[dup[0]["question_id"]]["kind"] == "resolve_conflict"
+    assert not set(rows) & shared and B.validate_bundle(b) == []
 
 
 def test_a_repeat_that_shares_its_number_counts_against_the_counter(tmp_path):
@@ -763,6 +765,8 @@ def test_the_environment_question_names_its_measurements(stated):
     assert q is not None and q["measurements"] and "_" in q["measurements"]
     assert q["measurements"] in q["text"]
     got = PA._kind_card(None, q)
+    # slice 5h (review I4): this synthetic folder names no beamline where a convention was given, so it is still asked
+    assert q["blocking"] is True and not got["ask"].startswith("I worked this out:")
     assert q["measurements"] in got["ask"] and PA.plain_fields(None, q)["ask"] == got["ask"]
     assert Q._measurements_named([f"x{n}" for n in range(88, 98)], list(range(88, 98))) == "files 88-97"
     assert Q._measurements_named([f"x{n}" for n in range(10)], [1, 2, 3, 5, 6, 9, 10, 11, 12, 20]) == "files 1-3, 5-6, 9-12, 20"
@@ -814,7 +818,14 @@ def test_an_ex_situ_run_needs_no_reaction_drive_or_catalysis_and_an_operando_run
     _, rep_wet = R.compose_group(b, group_of(wet), out)
     need_dry = {m["path"] for m in rep_dry["missing_required"]}
     need_wet = {m["path"] for m in rep_wet["missing_required"]}
-    assert not set(B.REACTION_REQUIRED_PATHS) & need_dry and set(B.REACTION_REQUIRED_PATHS) <= need_wet
+    # slice 5h (DEC-106, inverted): the operando run's drive and catalysis are no longer missing: the reaction-kind rule
+    # fills them (yellow) from its held potential and its electrochemical reaction; the ex situ run still needs neither
+    assert not set(B.REACTION_REQUIRED_PATHS) & need_dry and not set(B.REACTION_REQUIRED_PATHS) & need_wet
+    assert {m["target_field_path"]: (m.get("fill") or {}).get("value") for m in b["missing_values"]
+            if m["run_id"] == wet and m["target_field_path"] in B.REACTION_REQUIRED_PATHS} == {
+        "context.reaction.drive": "electrochemical", "context.reaction.catalysis": "heterogeneous"}
+    assert not [m for m in b["missing_values"] if m["run_id"] == dry and (m.get("fill") or {}).get("rule_id")
+                == B.FILL_REACTION_KIND_RULE_ID]
     assert "reaction" not in json.dumps((draft_dry or {}).get("context") or {})
     assert any(n.get("reason") == R.EX_SITU_NO_REACTION for n in rep_dry["not_composed"])
     # the beamtime-wide drive / catalysis questions: blocking for the operando run's group, never for the ex situ one's
@@ -824,9 +835,10 @@ def test_an_ex_situ_run_needs_no_reaction_drive_or_catalysis_and_an_operando_run
         if q["target_field_path"] in B.REACTION_REQUIRED_PATHS or set(q.get("fields") or ()) & set(B.REACTION_REQUIRED_PATHS):
             if q["blocking"]:
                 assert dry_gid not in (q.get("blocks_group_ids") or ()), q["question_id"]
-    assert any(q["blocking"] for q in Q.consolidate(b)["questions"]
-               if q["target_field_path"] in B.REACTION_REQUIRED_PATHS
-               or set(q.get("fields") or ()) & set(B.REACTION_REQUIRED_PATHS))
+    # slice 5h (inverted): nothing blocks on them any more for the operando run either
+    assert not any(q["blocking"] and q.get("blocks_group_ids") and group_of(wet)["group_id"] in q["blocks_group_ids"]
+                   for q in Q.consolidate(b)["questions"] if q["target_field_path"] in B.REACTION_REQUIRED_PATHS
+                   or set(q.get("fields") or ()) & set(B.REACTION_REQUIRED_PATHS))
 
 
 

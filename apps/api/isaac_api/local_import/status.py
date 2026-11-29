@@ -227,11 +227,11 @@ def status(bundle_dir: Path, *, shown_as: str | None = None) -> dict:
         "processing": {"last_utc": _last_processing(bundle_dir), "live_results_by_state": dict(sorted(by_state.items())),
                        # 1.23.0 (DEC-101): curves with no warning the rule took into their records (yellow)
                        "curves_taken_by_rule": sum(1 for r in results if r.get("group_id") in live_ids
-                                                   and B.taken_rule(r) == B.CURVE_CLEAN_RULE_ID),
+                                                   and B.taken_rule(r) in B.CURVE_TAKEN_RULES),
                        # slice 5f: of those, the curves whose group builds a record (confirmed, or taken by rule):
                        # the others go into their records only once their groups are settled
                        "curves_into_records": sum(1 for r in results if r.get("group_id") in building
-                                                  and B.taken_rule(r) == B.CURVE_CLEAN_RULE_ID),
+                                                  and B.taken_rule(r) in B.CURVE_TAKEN_RULES),
                        "results_of_groups_no_longer_live": gone, "groups_awaiting_a_curve_decision": pending_curve,
                        "groups_not_processed": unprocessed},
         "last_validation": validation,
