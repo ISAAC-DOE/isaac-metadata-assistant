@@ -371,12 +371,18 @@ run "$ISAAC" bundle upload "$RECORDS" --dry-run; UP_RC=$RC; cp "$OUT" "$WORK/upl
 # 1.22.0 (DEC-100): records carrying guesses or rule-filled values are held for the final check ("these are guesses,
 # submit anyway?"); the self-test answers it with a SYNTHETIC yes over the digest the check printed, then dry-runs again
 GUESSES="$(json "$WORK/upload.json" "int((d.get('final_check') or {}).get('values') or 0)" 2>/dev/null || echo 0)"
-if [[ $UP_RC -ne 0 && "$GUESSES" -gt 0 ]]; then
-  if [[ "$(json "$WORK/upload.json" "d['network_calls']" 2>/dev/null)" == "0" ]]; then
+if [[ "$WROTE" -gt 0 ]]; then
+  # every synthetic run is held at a set-point, so its control mode is rule-filled (yellow): the hold must happen
+  if [[ $UP_RC -eq 1 && "$GUESSES" -gt 0 && "$(json "$WORK/upload.json" "(d['network_calls'], d['sent'])" 2>/dev/null)" == "(0, False)" ]]; then
     report PASS "upload holds guesses for a yes" "$GUESSES value(s) are guesses or rule-filled: listed, nothing would be sent without --guesses-ok"
-  else report FAIL "upload holds guesses for a yes" "exit $UP_RC: $(head -c 200 "$OUT" | tr '\n' ' ')"; fi
+  else report FAIL "upload holds guesses for a yes" "exit $UP_RC, $GUESSES guessed value(s): $(head -c 200 "$OUT" | tr '\n' ' ')"; fi
+fi
+if [[ $UP_RC -ne 0 && "$GUESSES" -gt 0 ]]; then
   DIGEST="$(json "$WORK/upload.json" "d['final_check']['digest']" 2>/dev/null)"
   run "$ISAAC" bundle upload "$RECORDS" --dry-run --guesses-ok "$DIGEST" --by "$BY" --bundle "$BUNDLE"; UP_RC=$RC; cp "$OUT" "$WORK/upload.json"
+  if [[ $UP_RC -eq 0 && "$(json "$WORK/upload.json" "d['final_check'].get('recorded')" 2>/dev/null)" == "True" ]]; then
+    report PASS "upload: the yes to the guesses is recorded" "recorded in the bundle over digest ${DIGEST:0:12}…"
+  else report FAIL "upload: the yes to the guesses is recorded" "exit $UP_RC: $(head -c 200 "$OUT" | tr '\n' ' ')"; fi
 fi
 if [[ $UP_RC -eq 0 && "$(json <(cat "$OUT") "d['network_calls']" 2>/dev/null)" == "0" ]] && grep -q "Nothing was sent" "$OUT"; then
   report PASS "upload --dry-run" "0 network calls; nothing was sent; the key is not read"; else report FAIL "upload --dry-run" "exit $UP_RC: $(head -c 200 "$OUT" | tr '\n' ' ')"; fi
