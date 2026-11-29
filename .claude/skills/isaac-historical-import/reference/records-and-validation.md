@@ -16,10 +16,17 @@ Read this at Step 8. The section "Reading summary.md" is for Step 2.
 
 **Then the review page.** `<isaac> bundle review <bundle> --html` writes ONE file (default `<bundle>/review/index.html`;
 `--out <path>` elsewhere) and prints where: open it for the scientist (`open <path>` on macOS). It works opened from
-disk, sends nothing, and prints. It shows the counts per colour, what needs them first (each red item and question with
-its one-line ask), the guesses to glance at, then every record (sample, conditions, how many measurements) with every
-field: a colour marker with its words ("From your files", "Your answer", "My guess", "Worked out", "Carried over",
-"Needs you", "Not stated — optional"), the value, and where it came from; and the processed curve's plot with the scans kept and left out.
+disk, sends nothing, and prints. It shows the counts per colour, a short "How to read this page" legend, what needs them
+first (one line per ask with its count, long lists of measurements behind "show the N"; a warned curve said once; the
+completeness hold only for what the asks do not settle; standards and alignment groups in a collapsed "Not records"
+note, never asked), the guesses to glance at, what the measured data shows (the shared ladder and gain assumption once),
+then every record, collapsed, with a one-line summary (sample, conditions, how many measurements, the count per colour)
+and, on a click, every field under plain headings (Sample, Conditions, Measurement, Attribution, Processing), what needs
+you first: a colour marker with its words ("From your files", "Your answer", "My guess", "Worked out", "Carried over",
+"Needs you", "Not stated — optional"), the value, where it came from (the derivation behind "why"); and the processed
+curve drawn small, with the scans kept and left out (its full plot is in the bundle's processing folder). The clean
+curves and the groupings I chose are not asks: a box at the end says the one "looks right" approves them; then "What
+happens next".
 Red is only what the record needs and nobody knows; grey is optional and not stated, nothing needed. Changes are made by
 telling you in the chat: record the answer, build the records again, and write the page again.
 **No record built:** `review --html` still writes the page (it shows what waits) and, like `review --json`, exits 1
