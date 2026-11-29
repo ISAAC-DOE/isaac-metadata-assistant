@@ -205,6 +205,9 @@ SYNTHETIC = {
     "attribution.produced_by.group": "SYNTHETIC SELF-TEST GROUP",
     "attribution.produced_by.organization": "SYNTHETIC SELF-TEST ORGANISATION",
     "context.environment": enum_first("context", "environment", prefer="ex_situ"),
+    # a run held at a set-point fills its control mode (yellow), so the record needs the potential's scale,
+    # which no synthetic file states: it is asked, and answered here like any other required value
+    "context.electrochemistry.potential_scale": enum_first("context", "electrochemistry", "potential_scale", prefer="RHE"),
     "sample.sample_form": portal["Sample"]["sample.sample_form"]["values"][0],
     "system.domain": enum_first("system", "domain", prefer="experimental"),
     "sample.material.name": "SYNTHETIC SELF-TEST MATERIAL",
@@ -365,6 +368,16 @@ fi
 
 # 8. upload is a dry run only ------------------------------------------------------------------------
 run "$ISAAC" bundle upload "$RECORDS" --dry-run; UP_RC=$RC; cp "$OUT" "$WORK/upload.json"
+# 1.22.0 (DEC-100): records carrying guesses or rule-filled values are held for the final check ("these are guesses,
+# submit anyway?"); the self-test answers it with a SYNTHETIC yes over the digest the check printed, then dry-runs again
+GUESSES="$(json "$WORK/upload.json" "int((d.get('final_check') or {}).get('values') or 0)" 2>/dev/null || echo 0)"
+if [[ $UP_RC -ne 0 && "$GUESSES" -gt 0 ]]; then
+  if [[ "$(json "$WORK/upload.json" "d['network_calls']" 2>/dev/null)" == "0" ]]; then
+    report PASS "upload holds guesses for a yes" "$GUESSES value(s) are guesses or rule-filled: listed, nothing would be sent without --guesses-ok"
+  else report FAIL "upload holds guesses for a yes" "exit $UP_RC: $(head -c 200 "$OUT" | tr '\n' ' ')"; fi
+  DIGEST="$(json "$WORK/upload.json" "d['final_check']['digest']" 2>/dev/null)"
+  run "$ISAAC" bundle upload "$RECORDS" --dry-run --guesses-ok "$DIGEST" --by "$BY" --bundle "$BUNDLE"; UP_RC=$RC; cp "$OUT" "$WORK/upload.json"
+fi
 if [[ $UP_RC -eq 0 && "$(json <(cat "$OUT") "d['network_calls']" 2>/dev/null)" == "0" ]] && grep -q "Nothing was sent" "$OUT"; then
   report PASS "upload --dry-run" "0 network calls; nothing was sent; the key is not read"; else report FAIL "upload --dry-run" "exit $UP_RC: $(head -c 200 "$OUT" | tr '\n' ' ')"; fi
 if [[ "$WROTE" -gt 0 ]]; then
