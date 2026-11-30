@@ -7,26 +7,44 @@ your experiment.
 ## What you need
 
 - A Mac.
-- Claude Code installed and signed in (typing `claude` in Terminal should start it).
+- The Claude desktop app, signed in, with its **Code** tab. (Claude Code in Terminal works too.)
 - git (type `git --version` in Terminal; if the Mac offers to install developer tools, say yes).
 - Access to this repository on GitHub.
 - About 2 GB of free disk space.
 
-Python 3.11 is also needed. You probably do not have to do anything: the setup script finds it, or
+Python 3.11 is also needed. You probably do not have to do anything: the setup finds it, or
 tells you the one thing to install if it cannot.
 
-## Four steps
+## Get the folder (once)
 
-1. **Get the folder.** In Terminal:
+In Terminal:
+
+```
+git clone https://github.com/ISAAC-DOE/isaac-metadata-assistant.git
+```
+
+This makes an `isaac-metadata-assistant` folder inside the folder Terminal is in, usually your home
+folder. That is where you will find it in the app's folder picker.
+
+## In the Claude desktop app (the usual way)
+
+1. Open the **Code** tab and start a **New session**. Pick the `isaac-metadata-assistant` folder
+   (not your beamtime folder). It may ask whether you trust the folder. Say yes.
+2. Type `/isaac-historical-import` and where your beamtime folder is, for example
+   `/isaac-historical-import ~/Desktop/my-beamtime`. A ZIP works too.
+3. Claude may ask before it runs a command. Saying yes each time, or "allow for this session", is fine.
+4. The first time, ISAAC is not set up yet. Claude says so and offers to run the setup for you:
+   10 to 20 minutes, it needs the internet, asks you nothing and needs no password. Say yes and wait.
+
+The app runs each session in a temporary copy of the folder. That is fine: Claude finds your
+`isaac-metadata-assistant` folder by itself and sets up and updates ISAAC there.
+
+## Or in Terminal
+
+1. **Run the setup** (once; 10 to 20 minutes, needs internet):
 
    ```
-   git clone https://github.com/ISAAC-DOE/isaac-metadata-assistant.git
    cd isaac-metadata-assistant
-   ```
-
-2. **Run the setup** (once; 10 to 20 minutes, needs internet):
-
-   ```
    scripts/setup_isaac_local.sh
    ```
 
@@ -39,7 +57,7 @@ tells you the one thing to install if it cannot.
      offline, or GitHub did not answer in time). Nothing is wrong; it just could not check for a
      newer version.
 
-3. **Open Claude Code in this folder** (the `isaac-metadata-assistant` folder, not your beamtime folder):
+2. **Open Claude Code in this folder** (the `isaac-metadata-assistant` folder, not your beamtime folder):
 
    ```
    claude
@@ -48,7 +66,7 @@ tells you the one thing to install if it cannot.
    The first time, it asks whether you trust the folder. Say yes. Claude Code then uses this folder's
    own copy of the import skill, so there is nothing else to install.
 
-4. **Type `/isaac-historical-import`** and tell it where your beamtime folder is, for example
+3. **Type `/isaac-historical-import`** and tell it where your beamtime folder is, for example
    `~/Desktop/my-beamtime`. A ZIP works too.
 
 ## What happens next
@@ -63,11 +81,13 @@ tells you the one thing to install if it cannot.
 - It writes the finished records into a `records` folder. **It never uploads anything.** When you
   are happy with them, you upload that folder yourself through the ISAAC portal.
 
-You can stop at any point and pick up later; your answers are saved.
+You can stop at any point and pick up later. Your answers are saved in a working folder beside your
+beamtime folder (for example `my-beamtime-isaac`), so closing or archiving a chat loses nothing.
 
 ## If something fails
 
-Run this in the same folder and look at the lines that do not say `[ok]`:
+Ask Claude to run the setup check, or run this yourself in Terminal in the `isaac-metadata-assistant`
+folder, and look at the lines that do not say `[ok]`:
 
 ```
 scripts/setup_isaac_local.sh --check

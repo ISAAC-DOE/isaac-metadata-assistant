@@ -40,8 +40,7 @@ ISAAC's own code reads the files on this computer. You read only what code canno
 6. **Never pick a side in a conflict.** Show each reading with its source and ask.
 7. **A record is one result:** one sample, one measurement type, one set of conditions. Repeats and spots at one
    condition are scans of ONE record. A different condition is a different record. When unsure, split and ask.
-   What belongs in a record: `vendor/isaac-portal-validator/a1cb1c8/data/record_contract.json` in the ISAAC folder
-   and the wiki page "What an ISAAC record is". Quote it.
+   What belongs in a record: `vendor/isaac-portal-validator/a1cb1c8/data/record_contract.json` in the ISAAC folder and the wiki page "What an ISAAC record is". Quote it.
 8. **Who produced the data:** the group may be filled from the folder when a second source agrees (the code checks). Otherwise ask once, with the folder's name as the suggestion.
 9. **End with the review.** Before the final summary the scientist reviews the values filled in the built records, guesses first, and answers the final check (Step 10).
 10. **Never open by hand:** `bundle.json`, `runs.json`, `reading.full.json`, the groups file, `processing_results.json`. Use `isaac bundle list/show` pages and `summary.md`. Never paste a large file.
@@ -52,23 +51,23 @@ ISAAC's own code reads the files on this computer. You read only what code canno
 
 ## Step 0 · Check the setup
 
-1. Find the ISAAC folder: the path in `checkout-path.txt` beside this file. No such file: ask where their ISAAC folder
-   is (the one with `scripts/setup_isaac_local.sh`). They have none: point them to `docs/local-skill-quickstart.md` and stop.
-2. From that folder run `scripts/setup_isaac_local.sh --check --skill-dir <skills>`. `<skills>` is the folder that
-   holds this skill's folder. It changes no file of theirs and sends no data.
-3. `<isaac>` is `<folder>/.venv/bin/isaac`. `<python>` is `<folder>/.venv/bin/python`.
-
-What its lines mean:
-- skill `[stale]` → say "Your installed skill is out of date, I'm updating it". Run
-  `scripts/setup_isaac_local.sh --refresh-skill --skill-dir <skills>`, Read the file its `Skill written to:` line names,
-  and follow THAT text from Step 0 on. Refresh at most once; if it is still stale, say so and continue with this text.
+1. Find the ISAAC folder, `<isaac-folder>`: the path in `checkout-path.txt` beside this file. No such file, and this file sits in `<dir>/.claude/skills/isaac-historical-import/`
+   with a `<dir>/scripts/setup_isaac_local.sh`: run that script with `--where`; the line it prints is `<isaac-folder>` (the main folder when `<dir>` is a temporary copy, as in a desktop
+   app session). It refuses, or neither works: ask where their ISAAC folder is. They have none: point them to `docs/START-HERE-scientist.md` (https://github.com/ISAAC-DOE/isaac-metadata-assistant/blob/main/docs/START-HERE-scientist.md) and stop.
+2. `<setup>` is `<isaac-folder>/scripts/setup_isaac_local.sh`, always that full path, also for every `scripts/setup_isaac_local.sh` this skill names (this session may run in
+   another folder). `<isaac>` is `<isaac-folder>/.venv/bin/isaac`; `<python>` is `<isaac-folder>/.venv/bin/python`.
+3. Run `<setup> --check --skill-dir <skills>` (`<skills>`: the folder that holds the folder of the skill file you are following). It changes no file of theirs and sends no data. Its lines:
+- skill `[use main copy]` → nothing to say, nothing to run: Read the file it names and follow THAT text from Step 0 on (its `reference/` files are the ones beside it).
+- skill `[stale]` → say "Your installed skill is out of date, I'm updating it". Run `<setup> --refresh-skill --skill-dir <skills>`, Read the file its `Skill written to:` line
+  names and follow it the same way. Refresh at most once; if it is still stale, say so and continue with this text.
 - skill `[skipped]`, or this copy runs from somewhere else → compare the copies first (`reference/troubleshooting.md`).
-- `[behind N commits]` → ask once: "Your ISAAC folder is N updates behind. Update now? It only changes the ISAAC code,
-  not your data." Yes: `scripts/setup_isaac_local.sh --update --skill-dir <skills>`, then re-read the skill as above.
-  No, or refused (exit 3): continue, and say the version in use. Update check `[skipped]` → fine; say its reason.
-- command `[missing]` → the one fix is `scripts/setup_isaac_local.sh` (then `--install-skill` if there was no `checkout-path.txt`). Stop.
-- processing or portal check `[missing]` → say what it costs and continue: "curves and quality checks need
-  `scripts/setup_isaac_local.sh --with-processing`"; "no record can become *exportable* without `scripts/setup_isaac_local.sh`".
+- `[behind N commits]` → ask once: "Your ISAAC folder is N updates behind. Update now? It only changes the ISAAC code, not your data." Yes: `<setup> --update --skill-dir <skills>`,
+  then follow the file its `Skill written to:` line names, as above. No, or refused (exit 3): continue, and say the version in use. Update check `[skipped]` → fine; say its reason.
+- command `[missing]` → say once: "ISAAC isn't set up on this computer yet. I can run the setup now: about 10 to 20 minutes, it needs the internet, puts the ISAAC tools inside
+  <isaac-folder> (and, if this Mac has no Python 3.11, one in uv's own folder), asks you nothing, needs no password and sends none of your data. Shall I?" Yes: run `<setup>` in the
+  background, wait until it ends, then start Step 0 again. It stopped: say what its last lines tell them to do (e.g. install uv), then offer to run it again. No: give them `<setup>` to run in Terminal, and stop.
+- processing or portal check `[missing]` → say what it costs and continue: "curves and quality checks need `<setup> --with-processing`";
+  "no record can become *exportable* without `<setup>`". Offer to run it for them, as above.
 
 ## Step 1 · Permission and their name, BEFORE reading anything
 
@@ -76,14 +75,18 @@ Read `reference/data-flow-and-consent.md` and ask its question. In short:
 
 - ISAAC's code reads the folder on this computer. That sends nothing.
 - **Anything I open myself, and every command output I see, is sent to the Claude model service.**
-- Ask whether they are allowed to let Claude read this data (`docs/local-first-data-flows.md`), and their name, once:
-  it is recorded with every answer (`--by "<name>"`). Say that you will run the spot check in Step 3 unless they would rather skip it.
+- Ask whether they are allowed to let Claude read this data (`docs/local-first-data-flows.md`), and their name, once: it is recorded with every answer (`--by "<name>"`). Say that you will run the spot check in Step 3 unless they would rather skip it.
 - **Yes** → continue. Write "Consent given by <name> at <time> for <folder>" in your reply; record it right after the import (Step 2: it needs the working folder).
 - **No / not sure** → run `<isaac> import` and nothing else (it prints counts, no content). Open no file. Give them the
   other commands to run themselves. Stop unless they change their answer.
   The consent holds for this conversation and this folder. A new conversation asks again, in one line.
 
 ## Step 2 · Import, or continue
+
+**Where the working folder lives.** `<bundle>`, `<bundle>-notes/` and `<records>` are never inside the ISAAC folder or this session's own folder (a desktop app session runs in
+a temporary copy that the app deletes). The defaults sit beside the beamtime folder (its path without a trailing `/`): `<bundle>` is `<folder>-isaac`, `<records>` is
+`<folder>-isaac-records`. A default inside either of those folders, or that cannot be written: ask where instead. Look there first: when `<folder>-isaac` exists,
+`<isaac> bundle status <bundle>` says whether it holds this beamtime; when it does not, ask once whether they already have a working folder for this beamtime from before (use it if so) before importing fresh.
 
 **The working folder already exists.** If `<bundle>` holds an earlier import of this beamtime, do NOT import again.
 
@@ -98,7 +101,7 @@ Read `reference/data-flow-and-consent.md` and ask its question. In short:
 **A new beamtime.**
 
 - A ZIP: processing reads a folder, not a ZIP. Say so now. Ask for the unzipped folder (outside the working folder) and import that.
-- `<isaac> import <folder> --out <bundle>`. `<bundle>` is a new, empty folder outside the data. Then record the Step 1 consent: `<isaac> bundle consent <bundle> --by "<name>"`.
+- `<isaac> import <folder> --out <bundle>`. `<bundle>` is a new, empty folder outside the data (the default above). Then record the Step 1 consent: `<isaac> bundle consent <bundle> --by "<name>"`.
 - Then read only `<bundle>/summary.md`. Tell them in four lines: files, runs, conflicts, files no reader could open.
   Which of its counts not to quote: `reference/records-and-validation.md` ("Reading summary.md"). Import refused:
   `reference/troubleshooting.md`. Do not list the questions yet: that would show values before the spot check.
@@ -163,8 +166,7 @@ Keep `reference/grouping-and-processing.md` open ("Processing"). Athena is never
    Record `decide --target experiment --decision set_dose_reading --value <their pick> --by "<name>"`, then re-process.
 5. **A curve with no warning, or only a QC `warn` / plain flag, goes in by rule** (`taken_by_rule`, yellow, its `warnings` shown: the skill's documented
    protocol, not yet approved; no QC status until the review's yes). Page `<isaac> bundle list <bundle> processing-results --state needs_review --limit 200 --reasons` (every drop's reasons, no `show` each); needs a look:
-   `fail`, a flag a bulk approval refuses, or a legacy result (`engine_fallback`: `reference/legacy-processing.md`;
-   with `glitch_check_few_scans`, say its sentence).
+   `fail`, a flag a bulk approval refuses, or a legacy result (`engine_fallback`: `reference/legacy-processing.md`; with `glitch_check_few_scans`, say its sentence).
    - Not for approval: `not_applicable` (not a fail: "no ISAAC processing protocol covers this data yet"), no curve, or a `fail` for `no_edge`, `edge_step_implausible` or `post_edge_not_at_1`. Offer reject or `needs_changes`.
 6. **The curves taken, in one message:** how many, a short table (sample and condition, scans kept and dropped with why, edge
    position), two or three plots opened with Read. Approve only if they ask (`--qc-status`: their word said back, never the verdict).
@@ -206,9 +208,8 @@ the answer) and an `answer_command` template; the page has `minimum_for_one_grou
 
 ## Step 8 · Build and validate
 
-`<isaac> bundle build-records <bundle>`, then `<isaac> bundle review <bundle> --html` and open the page it names for them
-(`open <path>` on macOS): every field of every record, green certain, yellow my guess or worked out, red needs you, grey
-optional and not stated. Then `<isaac> bundle validate <bundle>`. Read `reference/records-and-validation.md`.
+`<isaac> bundle build-records <bundle>`, then `<isaac> bundle review <bundle> --html` and open the page it names for them (`open <path>` on macOS): every field
+of every record, green certain, yellow my guess or worked out, red needs you, grey optional and not stated. Then `<isaac> bundle validate <bundle>`. Read `reference/records-and-validation.md`.
 
 - `nothing_validated`, or `review` (`--json` or `--html`, which still writes the page) exit 1 "built no record": no group is confirmed or taken yet (is the counter question open?): back to Step 5. Explain the verdicts from `by_reason`, `missing_required_by_field` and `not_exportable_first`, in plain words, with
   the exact fix. Then go back to the step that fixes it (a `processing_fix` means the curve needs approval: Step 6).
@@ -220,9 +221,7 @@ optional and not stated. Then `<isaac> bundle validate <bundle>`. Read `referenc
 
 `<isaac> bundle export <bundle> --out <records>` writes only `exportable` records.
 
-- Read its `outcome`, not its exit code: "N record(s) ready (U unchanged, W written), refused M group(s)".
-  `records_ready` is N. `refused_by_reason` says why groups were refused.
-  Say how many are ready, how many were refused and why, and each kind of warning once with its count.
+- Read its `outcome`, not its exit code: "N record(s) ready (U unchanged, W written), refused M group(s)". `records_ready` is N. `refused_by_reason` says why groups were refused. Say how many are ready, how many were refused and why, and each kind of warning once with its count.
 - Nothing exportable: say "no record is ready yet", name what blocks the nearest group, go to Step 10. A record with values not yet reviewed exports with them as inferred; Step 10 re-exports after the review.
 
 ## Step 10 · The review of the final records
