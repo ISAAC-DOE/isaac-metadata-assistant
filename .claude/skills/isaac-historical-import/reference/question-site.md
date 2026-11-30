@@ -32,14 +32,14 @@ questions it covers get no card of their own.
 
 **Suggestions.** A card shows a suggestion when the bundle holds one: a value the files give, a reading you
 loaded with `<isaac> bundle annotate <bundle> --from-readings <file> --model "<model name>" --root <folder> --apply`,
-or an earlier answer when the scientist has the answer memory on. `--suggestions <file>` adds hints from a
+or an earlier answer while the answer memory is on (the default). `--suggestions <file>` adds hints from a
 file (see `docs/question-site-contract.md` for its two shapes). A suggestion is a hint with its source and its
 quote. It is never recorded on its own: the scientist accepts it, picks another value, or types one. A value
 that is not on a field's list is shown beside the card as a quote, never as a one-click answer.
 
 ## Read the answers back
 
-`<isaac> bundle site import <bundle> <answers.json> --site-data <folder>/data/site-data.json [--apply] [--remember] [--note-read <card id>] [--json]`
+`<isaac> bundle site import <bundle> <answers.json> --site-data <folder>/data/site-data.json [--apply] [--note-read <card id>] [--json]`
 
 `<answers.json>` is the file downloaded from the site. `--site-data` is the same `site-data.json` the site
 was showing.
@@ -71,9 +71,9 @@ What each answer becomes:
   listed under "Cards no longer asked" and not applied. The answer already there is kept.
 - A second run records nothing new. They can answer ten cards today and fifteen next week: import the new
   download each time.
-- `--remember` also keeps the recorded answers in the answer memory, only when the scientist turned it on
-  themselves (`<isaac> answer-memory on --by "<name>"`). When it is off, nothing is remembered and the report
-  says so. Never turn it on for them.
+- An applied import is remembered like any other answer while the answer memory is on (the default); the report
+  says what was remembered. `--remember` is no longer needed. When they turned it off, nothing is remembered.
+  Never turn it back on for them.
 - After an import, run `<isaac> bundle questions <bundle>` again, and export the site again when they want to
   go on: answered cards drop out, and card ids stay the same for the questions still open.
 - The processing question changes which scans are merged: after it is answered, run `<isaac> process` again

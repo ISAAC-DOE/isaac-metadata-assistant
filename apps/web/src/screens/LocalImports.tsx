@@ -1756,7 +1756,7 @@ function QuestionCard({
   const [value, setValue] = useState('');
   const optionalFields = Object.keys(d.fields);
   const [field, setField] = useState(optionalFields[0] ?? '');
-  // EARLIER ANSWERS (opt-in answer memory): "Use this" only FILLS the answer box; the person still answers. While the
+  // EARLIER ANSWERS (the answer memory, on by default): "Use this" only FILLS the answer box; the person still answers. While the
   // box holds exactly that value, the answer says it was confirmed from the earlier one (`from_earlier_answer`).
   const earlier = earlierAnswerLines(q);
   const [fromEarlier, setFromEarlier] = useState<EarlierAnswerLine | null>(null);

@@ -1,7 +1,9 @@
 """Earlier answers (``answer_memory``): what a scientist confirmed on an EARLIER beamtime, offered as a hint on a new one.
 
 Pinned:
-* OPT-IN: with the memory off nothing is written (no file), nothing is suggested and ``learn`` is refused.
+* ON BY DEFAULT since the memory's 1.1.0 (DEC-108; pinned in ``test_local_import_answer_memory_default_on.py``), and
+  ``off`` sticks: with the memory off nothing is remembered, nothing is suggested and ``learn`` is refused.
+  (Superseded 29 Nov 2026: this module pinned the memory as OPT-IN, off with no file.)
 * The round trip across two synthetic beamtimes: an answer on A is a hint beside B's matching question, in the
   suggestions' hint style; confirming it records a normal decision by the person answering now, whose note says it
   was confirmed from the earlier answer.
@@ -9,11 +11,13 @@ Pinned:
   on BOTH beamtimes and equal; a beamline fact never to another beamline (``BL11-2`` is never ``BL1-12``, an
   ambiguous ``BL152`` matches nothing); a people fact only within the same organization or group; a key the new
   bundle does not hold yet is no match.
-* WHEN: only decisions a write ADDS while the memory is on are stored (never one recorded before opt-in, never by a
-  dry run or a preview); a forgotten entry or beamtime is not re-learned from the bundle's existing decisions;
-  ``learn`` (the scientist's explicit yes, ``--by``) is the one way to remember earlier decisions. Workbook and
-  template imports applied while on are remembered, as the skill docs say.
-* An unreadable memory file is removed by ``forget --all`` (and only that file at the configured path).
+* WHEN: decisions a write ADDS while the memory is on are stored, and the first write to a bundle the memory has not
+  seen also stores its earlier answers (never one recorded while the memory was off, never by a dry run or a preview);
+  a forgotten entry or beamtime is not re-learned from the bundle's existing decisions; ``learn`` (the scientist's
+  explicit yes, ``--by``) also remembers what an off period held back. Workbook and template imports applied while on
+  are remembered, as the skill docs say.
+* An unreadable memory file is replaced by ``forget --all`` with an empty memory that is OFF (and only that file at
+  the configured path).
 * An earlier answer shown is recorded in the bundle's ``exposures`` log, as the parser values a page shows are.
 * The top-level ``isaac`` entry point dispatches ``answer-memory``.
 * Disagreeing earlier answers are all shown and said to disagree.
@@ -173,17 +177,20 @@ def _entries(memory, field=None) -> list[dict]:
     return [e for e in json.loads(memory.read_text())["entries"] if field is None or e["field"] == field]
 
 
-# --- opt-in ---------------------------------------------------------------------------------------------------------
+# --- on by default, off sticks (1.1.0) -------------------------------------------------------------------------------
 
-def test_off_by_default_writes_nothing_and_suggests_nothing(bundles, memory):
+def test_turned_off_it_writes_nothing_more_and_suggests_nothing(bundles, memory):
+    """29 Nov 2026 (DEC-108): was ``test_off_by_default_writes_nothing_and_suggests_nothing``. The memory is on by
+    default now; ``off`` with no file writes an OFF memory, and from then on nothing is remembered or suggested."""
     a, b = bundles["alpha"], bundles["beta"]
+    assert _cli(["answer-memory", "status"])[1]["enabled"] is True  # the default
+    assert _cli(["answer-memory", "off"])[0] == 0 and memory.is_file()  # off WRITES a file, so it sticks
     _answer(a, _form_q(a, "zz1")["question_id"], "pellet", ANGEL)
-    assert not memory.exists() and not memory.parent.exists()
+    assert _entries(memory) == []
     code, out = _cli(["answer-memory", "status"])
-    assert code == 0 and out["enabled"] is False and out["file_exists"] is False
-    # off with no file writes nothing; learn is refused while off
-    assert _cli(["answer-memory", "off"])[0] == 0 and not memory.exists()
-    assert _cli(["answer-memory", "learn", a, "--by", ANGEL])[0] == 2 and not memory.exists()
+    assert code == 0 and out["enabled"] is False and out["default"] is False and out["file_exists"] is True
+    # learn is refused while off
+    assert _cli(["answer-memory", "learn", a, "--by", ANGEL])[0] == 2 and _entries(memory) == []
     page = _page(b)
     assert not any("earlier_answers" in q for q in page["questions"])
     assert "earlier_answers" not in json.dumps(page["minimum_for_one_group"])
@@ -420,7 +427,7 @@ def _without_hint(q: dict) -> dict:
 
 def test_ids_counts_blocking_and_text_are_unchanged_with_the_memory_present(bundles, memory):
     a, b = bundles["alpha"], bundles["beta"]
-    _group(b, by=NOW)  # B's group, recorded while the memory is off
+    _group(b, by=NOW)  # B's group (on by default: remembered too)
     plain = _page(b)
     _on()
     _answer(a, _form_q(a, "zz1")["question_id"], "pellet", ANGEL)
@@ -516,7 +523,8 @@ def test_the_top_level_isaac_entry_dispatches_answer_memory(memory, capsys):
     assert "answer-memory" in isaac_cli.LOCAL_IMPORT_COMMANDS
     capsys.readouterr()
     assert isaac_cli.main(["answer-memory", "status"]) == 0
-    assert json.loads(capsys.readouterr().out)["enabled"] is False
+    shown = json.loads(capsys.readouterr().out)
+    assert shown["enabled"] is True and shown["default"] is True and not memory.exists()  # 1.1.0: on by default
     assert isaac_cli.main(["answer-memory", "on", "--by", ANGEL]) == 0
     assert json.loads(capsys.readouterr().out)["enabled"] is True and memory.is_file()
     # the real entry, as a separate interpreter runs it (`python -m isaac_records.cli`, what the `isaac` script calls)
@@ -565,8 +573,9 @@ def test_a_sample_fact_given_under_group_and_organization_needs_both_confirmed()
     assert AM._matches(org_entry, only_org)
 
 
-def test_forget_all_removes_an_unreadable_file_and_the_error_names_a_command_that_works(memory):
-    """MED: a corrupt file could never be cleared (``forget --all`` parsed it first), and the error pointed there."""
+def test_forget_all_replaces_an_unreadable_file_and_the_error_names_a_command_that_works(memory):
+    """MED: a corrupt file could never be cleared (``forget --all`` parsed it first), and the error pointed there.
+    1.1.0: removing it would turn the memory back on by default, so it is REPLACED, unread, by an OFF memory."""
     memory.parent.mkdir(parents=True)
     memory.write_text('{"format": "isaac.answer_memory", "entries": [', encoding="utf-8")
     err = io.StringIO()
@@ -575,10 +584,11 @@ def test_forget_all_removes_an_unreadable_file_and_the_error_names_a_command_tha
     assert code == 2 and "forget --all" in err.getvalue()
     assert _cli(["answer-memory", "forget", "--entry", "am-000000000000"])[0] == 2 and memory.exists()
     code, out = _cli(["answer-memory", "forget", "--all"])
-    assert code == 0 and out["removed_unreadable_file"] is True and not memory.exists()
+    assert code == 0 and out["removed_unreadable_file"] is True and out["enabled"] is False
+    assert json.loads(memory.read_text())["entries"] == []  # readable now, empty
     code, out = _cli(["answer-memory", "status"])
-    assert code == 0 and out["enabled"] is False and out["file_exists"] is False
-    _on()  # and a new one starts
+    assert code == 0 and out["enabled"] is False and out["default"] is False and out["file_exists"] is True
+    _on()  # and only the scientist's `on` starts it again
     assert _cli(["answer-memory", "status"])[1]["enabled"] is True
 
 
@@ -592,14 +602,18 @@ def test_forget_all_never_removes_a_file_that_is_not_an_answer_memory(memory):
     assert AM.MEMORY_ENV in err.getvalue()  # it says what to do instead
 
 
-def test_decisions_recorded_before_opt_in_are_never_learned_unless_the_scientist_says_learn(bundles, memory):
-    """MED: any write re-learned EVERY person decision in the bundle, including those recorded before opt-in."""
+def test_decisions_recorded_while_off_are_never_learned_unless_the_scientist_says_learn(bundles, memory):
+    """MED: any write re-learned EVERY person decision in the bundle, including those recorded before opt-in.
+    1.1.0 (DEC-108): the memory is on by default and a bundle's earlier answers are learned the first time a write
+    touches it, but never those recorded while the scientist had it OFF (was: "...recorded before opt-in...")."""
     a = bundles["alpha"]
+    assert _cli(["answer-memory", "off"])[0] == 0
     _group(a)
-    _answer(a, _form_q(a, "zz1")["question_id"], "pellet", ANGEL)  # before opt-in
+    _answer(a, _form_q(a, "zz1")["question_id"], "pellet", ANGEL)  # while off
     _on()
     out = _answer(a, _form_q(a, "zz2")["question_id"], "powder", ANGEL)
-    assert out["answer_memory"]["remembered"] == 1
+    assert out["answer_memory"]["remembered"] == 1 and out["answer_memory"]["backfilled"] == 0
+    assert out["answer_memory"]["held_back"] == 2 and "while the memory was off" in out["answer_memory"]["statement"]
     assert [(e["field"], e["value"]) for e in _entries(memory)] == [(FORM, "powder")]
     # a defer re-learns nothing either
     assert _cli(["bundle", "decide", a, "--question", _form_q(a, "zz3")["question_id"], "--decision", "defer",

@@ -662,10 +662,11 @@ FILL_SIBLING_ANSWER_RULE = (
     "where the answer writes it; never green, never where two siblings' answers would give it different values, never "
     "over a decision, a conflict, a reading of the field or another rule's fill."
 )
-#: Across beamtimes: an earlier answer the opt-in answer memory holds, matched by its scope.
+#: Across beamtimes: an earlier answer the answer memory holds (on by default since its 1.1.0, DEC-108), matched by its scope.
 FILL_EARLIER_ANSWER_RULE_ID = "isaac.fill.earlier_answer.v1"
 FILL_EARLIER_ANSWER_RULE = (
-    f"{FILL_EARLIER_ANSWER_RULE_ID}: with the answer memory turned on by the scientist, an answer they confirmed on an "
+    f"{FILL_EARLIER_ANSWER_RULE_ID}: while the answer memory on this computer is on (the default; the scientist can "
+    "turn it off), an answer they confirmed on an "
     "earlier beamtime whose scope matches this beamtime (the facility and beamline, the same sample, the folder's PI or "
     "the confirmed group or organization) is filled, yellow, naming that beamtime and date, where nothing else fills the "
     "value; never where earlier answers disagree, where this beamtime's own files read the field otherwise (that is "

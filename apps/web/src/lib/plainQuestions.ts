@@ -487,7 +487,7 @@ export interface EarlierAnswerLine {
 }
 
 /**
- * THE EARLIER ANSWERS of a question (the opt-in answer memory): each said as the server says it ("Earlier answer:
+ * THE EARLIER ANSWERS of a question (the answer memory, on by default): each said as the server says it ("Earlier answer:
  * pellet — Angel, 17 Nov 2026, beamtime … (same sample ZZ3)"), the field named first when the card asks several
  * fields, and one plain sentence when earlier beamtimes answered differently. A hint, never an answer: nothing here
  * is recorded, and no value is chosen for the person.

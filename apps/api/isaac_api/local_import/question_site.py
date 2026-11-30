@@ -27,7 +27,7 @@ PLAIN WORDS ONLY (``plain_questions.py``): a card's title and detail never carry
 flag (checked: a card that would is left out). A question kind with no plain wording is left out and counted.
 
 A SUGGESTION IS A HINT and says where it came from: a value the files give (``basis: files``), an earlier answer
-from the opt-in answer memory, an AI reading with its quote, a rule's proposal, or an entry of ``--suggestions``.
+from the answer memory (on by default), an AI reading with its quote, a rule's proposal, or an entry of ``--suggestions``.
 Nothing is chosen for the scientist; "accept" on the site records their decision, not the hint's.
 
 THE BUNDLE IS READ, AND ITS EXPOSURE LOG IS WRITTEN: the parser values the cards show are recorded as exposures

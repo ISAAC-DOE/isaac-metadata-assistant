@@ -298,7 +298,7 @@ export interface LocalQuestionDisplay {
   /** The question and its reason as the page says them: the command line's sentences, less its own instructions. */
   text?: string | null;
   why?: string | null;
-  /** OPT-IN answer memory: what a scientist confirmed on an EARLIER beamtime for the same sample, beamline or group
+  /** The answer memory (on by default, on this computer only): what a scientist confirmed on an EARLIER beamtime for the same sample, beamline or group
    *  (`answer_memory`). A hint, never an answer: "Use this" fills the answer box and never submits. */
   earlier_answers?: LocalEarlierAnswer[];
   earlier_answers_statement?: string | null;

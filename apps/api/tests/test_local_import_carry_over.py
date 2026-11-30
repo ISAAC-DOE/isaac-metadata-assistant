@@ -8,7 +8,7 @@ and the material "ZzTestCat beads".
 * the scientist's answer for one sample is offered to sibling samples (labels that differ only by a trailing number, or
   the same describing line) as a yellow GUESS (``isaac.fill.sibling_answer.v1``), with the source sample's label
   replaced by the sibling's where the answer writes it; never green, never over the sibling's own evidence;
-* with the opt-in answer memory ON, an earlier beamtime's answer fills yellow (``isaac.fill.earlier_answer.v1``), matched
+* with the answer memory ON (opt-in until 29 Nov 2026; on by default since, DEC-108), an earlier beamtime's answer fills yellow (``isaac.fill.earlier_answer.v1``), matched
   by the same sample and the folder's PI; this beamtime's own files win, and a disagreement stays asked; the group's
   full name reaches the next beamtime of the same PI; with the memory OFF nothing is carried;
 * status, the review listing, the review page and the final check show the carried values yellow with their source;
@@ -287,7 +287,7 @@ def test_a_sibling_offer_by_the_same_describing_line(bdir):
     assert all(_rule(_obj(d, NAME, rid)) is None for rid in ZZ2)  # ZZ2: no same line, no family
 
 
-# --- 3. earlier beamtimes (the opt-in answer memory) ------------------------------------------------------------------
+# --- 3. earlier beamtimes (the answer memory; on by default since DEC-108) --------------------------------------------
 
 
 @pytest.fixture()

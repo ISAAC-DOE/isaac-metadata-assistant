@@ -23,9 +23,12 @@ Modelled on the question-workbook import (``workbook_answers.py``), and sharing 
 * A card the bundle no longer asks (answered since with another answer, or the bundle changed) is reported, not
   applied. A card answered since with the SAME answer is "already recorded", so a second run records nothing.
 * ``apply`` refuses a bundle inside a folder whose name starts with ``_runs`` (``workbook_answers.protected_part``).
-* ``remember``: after an apply, the answers this import recorded are also written to the answer memory
-  (``answer_memory``), only when the scientist has turned it on; when it is off nothing is remembered, and the
-  report says so.
+* The answer memory (``answer_memory``, on by default since its 1.1.0, DEC-108): an APPLIED import is remembered like
+  any other write while the memory is on (the answers it recorded, and the first time the memory sees this bundle its
+  earlier answers), and the report says what was remembered. A preview writes nothing to it. ``remember``
+  (``--remember``) is kept so older commands still run, and is no longer needed: it only adds a sentence saying why
+  nothing was remembered when nothing was. (Superseded 29 Nov 2026: ``--remember`` used to be the only way an import
+  reached the memory, and only once the scientist had turned it on.)
 """
 
 from __future__ import annotations
@@ -404,7 +407,7 @@ def import_answers(bundle_dir: Path, answers: Path, *, site_data: Path, apply: b
             for row in work:
                 for p in row["_plans"]:
                     p.update(_judge(p, ctx, Path(tmp), by=row["recorded_by"], note=p["_note"]))
-    before = AM.snapshot(bundle_dir) if apply and remember else None
+    before = AM.snapshot(bundle_dir) if apply else None  # 1.1.0: every applied import, --remember or not
     if apply:
         # 1.24.0 (slice 5c, item 5): every card's answer recorded with ONE write of the bundle (mutations.one_write:
         # the same result as one write per answer, replayed answer by answer if any step fails)
@@ -429,18 +432,17 @@ def import_answers(bundle_dir: Path, answers: Path, *, site_data: Path, apply: b
         row["reason"] = next((p.get("reason") for p in plans if p.get("reason")), None)
     rows.sort(key=lambda r: r["entry"])
 
-    learned = None
-    if remember:
+    learned = AM.after_write(bundle_dir, before) if apply and before is not None else None
+    if learned is None and remember:  # the old flag: say why nothing was remembered
         if not apply:
-            learned = {"remembered": None, "statement": "Preview: nothing is remembered. With --apply, --remember "
-                                                         "keeps the recorded answers in the answer memory when it is on."}
+            learned = {"remembered": None, "statement": "Preview: nothing is remembered. An applied import is "
+                                                         "remembered like any other answer while the memory is on."}
         elif before is None:
             learned = {"remembered": None, "statement": (
-                "The answer memory is off, so nothing was remembered. The scientist turns it on themselves "
-                "(`isaac answer-memory on --by \"<their name>\"`); it is never turned on for them.")}
+                "The answer memory is off on this computer, so nothing was remembered. Only the scientist turns it "
+                "back on (`isaac answer-memory on --by \"<their name>\"`); it is never turned on for them.")}
         else:
-            learned = AM.after_write(bundle_dir, before) or {
-                "remembered": 0, "statement": "Nothing new to remember: this import recorded no new answer."}
+            learned = {"remembered": 0, "statement": "Nothing new to remember: this import recorded no new answer."}
 
     outcomes: dict[str, int] = {}
     for r in rows:

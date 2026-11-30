@@ -8,7 +8,8 @@
 # group, process, decide, build-records, validate, export (the local completeness gate, then the
 # records written with --allow-indistinguishable), upload --dry-run, and prints PASS,
 # FAIL or SKIP for each step with the reason. Every decision it records is labelled
-# "SYNTHETIC SELF-TEST (not a scientist)". It uploads nothing and needs no network.
+# "SYNTHETIC SELF-TEST (not a scientist)". It uploads nothing and needs no network. Its answers go to
+# its own answer memory in the temporary folder, never the scientist's ~/.isaac (checked at the end).
 #
 # Exit 0: no step failed (skipped steps are listed, with what to install). Exit 1: a step failed.
 # Exit 2: ISAAC is not installed (run scripts/setup_isaac_local.sh).
@@ -40,6 +41,22 @@ WORK="$(mktemp -d "${TMPDIR:-/tmp}/isaac-selftest.XXXXXX")"
 cleanup() { if [[ $KEEP -eq 0 ]]; then rm -rf "$WORK"; else echo "Kept: $WORK"; fi; }
 trap cleanup EXIT
 BUNDLE="$WORK/bundle"; RECORDS="$WORK/records"; N=0; PASSED=0; FAILED=0; SKIPPED=0; RC=0; OUT=""
+
+# THE ANSWER MEMORY (answer_memory, on by default since its 1.1.0, DEC-108) is the scientist's own file. Every decision
+# this test records is SYNTHETIC, so it must never reach it: the test keeps its own memory inside $WORK, and checks at
+# the end (step 10) that the scientist's file was not created or changed. Its state is read WITHOUT touching it.
+REAL_AM="${ISAAC_ANSWER_MEMORY:-$HOME/.isaac/answer-memory.json}"
+am_state() {  # exists:size:mtime of the scientist's memory file and whether its folder exists (nothing is opened)
+  "$PY" -c 'import os,sys
+p=sys.argv[1]
+try:
+    s=os.stat(p); f="%d:%d" % (s.st_size, s.st_mtime_ns)
+except OSError:
+    f="absent"
+print(f + ":" + ("dir" if os.path.isdir(os.path.dirname(p)) else "nodir"))' "$REAL_AM"
+}
+REAL_AM_BEFORE="$(am_state)"
+export ISAAC_ANSWER_MEMORY="$WORK/answer-memory.json"
 
 # Always run from a neutral folder, so a pass cannot depend on the current directory.
 cd "$WORK" || exit 2
@@ -395,6 +412,12 @@ run "$ISAAC" bundle upload "$RECORDS"; expect "upload without --dry-run is refus
 
 # 9. the bundle is still valid after every change ------------------------------------------------------
 run "$ISAAC" bundle check "$BUNDLE"; expect "bundle check (after all changes)" 0 "still meets the v1 contract"
+
+# 10. the scientist's answer memory was not touched --------------------------------------------------------------
+REAL_AM_AFTER="$(am_state)"
+if [[ "$REAL_AM_AFTER" == "$REAL_AM_BEFORE" ]]; then
+  report PASS "answer memory left alone" "the test's synthetic answers went to its own memory, not $REAL_AM"
+else report FAIL "answer memory left alone" "$REAL_AM changed during the test ($REAL_AM_BEFORE -> $REAL_AM_AFTER)"; fi
 
 echo
 echo "SELF-TEST RESULT: $PASSED passed, $FAILED failed, $SKIPPED skipped (synthetic data; nothing was sent)"

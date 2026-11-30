@@ -139,7 +139,9 @@ Rules for the import:
 - A card the bundle no longer asks (answered since, or the bundle changed) is reported, not applied.
 - `--apply` refuses a bundle inside a folder whose name starts with `_runs`, as the workbook import does.
 - A second run records nothing new.
-- With `--remember`, applied answers are also written to answer memory when the scientist has opted in to it.
+- ~~With `--remember`, applied answers are also written to answer memory when the scientist has opted in to it.~~
+  Superseded 2026-11-29 (`DEC-108`): the answer memory is on by default, and an applied import is remembered like any
+  other write while it is on, `--remember` or not; the flag is still accepted and only adds why nothing was remembered.
 
 ## Additions (all additive; no shape above changed)
 

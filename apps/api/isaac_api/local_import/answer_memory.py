@@ -1,22 +1,47 @@
-"""Earlier answers: what a scientist confirmed on EARLIER beamtimes, offered as hints on a new one. Stdlib only.
+"""Earlier answers: what a scientist confirmed on EARLIER beamtimes, carried to later ones. Stdlib only.
 
 WHY
 ===
 
 Inside one beamtime an answer persists and one answer can cover many groups. Across beamtimes nothing carried over:
-"pellet" for sample ZZ3 on beamtime A was asked again from scratch on beamtime B. This module keeps a small,
-OPT-IN memory of confirmed scientist decisions in ONE file on the scientist's own computer, and shows a matching
-earlier answer beside a new question as a HINT. It never sets a value: the person answering now confirms it with a
-normal decision (``decide ... --from-earlier-answer <entry_id>``), which records them as the decider and notes where
-the value came from.
+"pellet" for sample ZZ3 on beamtime A was asked again from scratch on beamtime B. This module keeps a small memory of
+confirmed scientist decisions in ONE file on the scientist's own computer. A matching earlier answer FILLS a later
+beamtime's value yellow (``isaac.fill.earlier_answer.v1``, ``carry_over``) or shows beside a question as a HINT. It
+never sets a value a person stands behind: the person answering now confirms it in the review or with a normal
+decision (``decide ... --from-earlier-answer <entry_id>``), which records them as the decider and notes where the
+value came from.
+
+ON BY DEFAULT (1.1.0, DEC-108, the owner's direction of 29 Nov 2026)
+====================================================================
+
+The memory is ON by default, on this computer only; ``isaac answer-memory off`` stops it and the off switch sticks.
+(Superseded 29 Nov 2026: until then it was OPT-IN, off until ``isaac answer-memory on --by <name>`` created the file.)
+
+* No file (a fresh computer) means ON. The first write that remembers something creates the file (``0600``, its
+  ``~/.isaac`` folder ``0700``) with ``enabled: true`` and ``enabled_basis: "default"``; an explicit ``on --by``
+  records ``enabled_basis: "scientist"`` and ``enabled_by``. ``status`` says ``default: true`` while the setting is
+  the default one.
+* ``off`` with no file WRITES a file with ``enabled: false`` (an empty memory), so the default never turns it back on;
+  a file with ``enabled: false`` stays off until ``on``. Each ``off`` opens an entry of ``off_periods``
+  (``{off_utc, on_utc}``) that ``on`` closes.
+* ``forget --all`` on a file that cannot be read replaces it, unread, with an empty memory that is OFF (the scientist
+  asked to forget everything: nothing starts being remembered again until they say ``on``), and nothing decided
+  before that moment is ever learned automatically (``backfill_from_utc``). ``forget`` with NO file writes an empty
+  memory (on by default) that keeps what was named as forgotten, so no later write brings it in; ``--all`` also sets
+  ``backfill_from_utc``.
+* THE NOTICE: Claude tells the scientist once that the memory is on, then records it with ``isaac answer-memory told
+  --by <name>`` (``notice_given_utc`` / ``notice_given_by``; ``status`` says ``notice_given``). It never changes the
+  on/off setting, and the notice does not depend on whether a file exists.
+* PRIVACY: ``seen_bundles`` and ``forgotten_beamtimes`` keep a beamtime folder name only as its sha256 hex
+  (:func:`name_sha256`), never the name (a folder name may hold the PI's surname). Entries keep the folder name, as
+  they always did, because a hint says which beamtime an answer came from.
 
 WHERE
 =====
 
 ``~/.isaac/answer-memory.json`` (:data:`MEMORY_ENV` overrides it; tests always set it). Outside every bundle and
-outside the repository: a path inside either is refused. Nothing is written until the scientist turns it on
-(``isaac answer-memory on --by <name>``); ``off`` stops both writing and suggesting (entries are kept until
-``forget``). Under pytest without :data:`MEMORY_ENV` the memory is off and nothing is read or written.
+outside the repository: a path inside either is refused (the memory is then off). Under pytest without
+:data:`MEMORY_ENV` the memory is OFF and nothing is read or written.
 
 WHAT IS STORED (:func:`entries_from_bundle`)
 ============================================
@@ -29,13 +54,35 @@ person confirmed, and never a value a registered fill rule FILLED (1.18.0, DEC-9
 is no decision, so :func:`person_values` (which reads decisions only) never sees one, and a filled value's scope keys
 (the facility, beamline, group and organization a person confirmed) are never read from it either.
 
-WHEN: at the moment of the decision, never retroactively (:func:`snapshot` before a write, :func:`after_write`
-after it). A write stores only the decisions IT added, while the memory is on: never a decision recorded before the
-scientist turned it on, while it was off, or by a dry run or a preview (which add none). A later decision on a
-remembered target (a defer, a reject, another value) withdraws it from its entry. A forgotten entry or beamtime is
-therefore never re-learned from the bundle's existing decisions: only a NEW decision on it is stored. The one
-exception is ``isaac answer-memory learn <bundle> --by <name>``, the scientist's explicit yes to remember a bundle's
-recorded answers (it replaces that bundle's entries).
+WHEN: only on a write (:func:`snapshot` before it, :func:`after_write` after it: ``bundle decide``, the Local Imports
+page's answer, an applied template, workbook or question-site import). A read (``isaac import``, ``bundle
+questions``, ``status``, ``list``) never writes the memory, and a dry run or a preview (which add no decision) neither
+writes it nor marks a bundle seen. While the memory is on, a write stores:
+
+* the decisions IT added, at that moment; a later decision on a remembered target (a defer, a reject, another value)
+  withdraws it from its entry;
+* AND, the first time a write touches a bundle the memory has never seen (``seen_bundles``: ``{bundle_id,
+  beamtime_sha256, first_seen_utc}``), that bundle's existing person answers, as ``learn`` stores them (1.1.0: so a
+  beamtime answered before this change carries over the next time anything is recorded in it; one never written again
+  carries over only through ``learn``). Never one decided in an
+  ``off_periods`` entry or before ``backfill_from_utc``, never an entry id the scientist forgot (``forgotten_entry_ids``),
+  never a bundle whose beamtime folder name they forgot (``forgotten_beamtimes``). The bundle is then seen: after that
+  only the decisions each write adds, so a forgotten entry or beamtime is never re-learned from the bundle's existing
+  decisions (``forget`` keeps a forgotten bundle seen); a NEW decision on it is stored (and lifts that entry's
+  tombstone: the scientist gave it again). Each entry keeps the decision each target was remembered from
+  (``decision_ids``): when another decision governs that target by the next write (a correction recorded while the
+  memory was off) with another value, the entry is withdrawn there.
+
+``isaac answer-memory learn <bundle> --by <name>`` (normally unneeded now) is the scientist's explicit yes to remember
+a bundle's recorded answers NOW: it replaces that bundle's entries with every person answer it records (an off period
+does not hold it back: it is their explicit yes), marks the bundle seen and clears that bundle's tombstones and its
+forgotten beamtime name, since the scientist has just asked for exactly those answers back.
+
+A 1.0.0 file (opt-in) is read as it is and rewritten as 1.1.0 by the next write: its ``enabled`` value is respected,
+the bundles its entries came from count as seen (they were learned under the old rules), and nothing decided before
+it is read as 1.1.0 is learned automatically (``backfill_from_utc``): under 1.0.0 an answer decided while the memory
+was on was remembered then, so one missing now was forgotten or withdrawn, and one decided before the scientist
+opted in was promised to stay out unless they said ``learn``.
 
 Only the fields in :data:`FIELD_SCOPES` are stored, each with the scope that makes it reusable:
 
@@ -91,7 +138,20 @@ from typing import Any, Iterable, Mapping, Sequence
 from . import bundle as B
 
 FORMAT_ID = "isaac.answer_memory"
-FORMAT_VERSION = "1.0.0"
+FORMAT_VERSION = "1.1.0"
+#: the versions this build reads (a 1.0.0 file is read as it is: :func:`_upgraded`)
+READABLE_VERSIONS = ("1.0.0", "1.1.0")
+#: ``enabled_basis``: on because nothing said otherwise (no file, or a file the default created) ...
+BASIS_DEFAULT = "default"
+#: ... or the scientist's own ``on`` / ``off`` (or their ``forget --all`` of an unreadable file)
+BASIS_SCIENTIST = "scientist"
+#: why ``backfill_from_utc`` is set: the file was read as 1.1.0 from 1.0.0, or the scientist forgot everything
+FLOOR_UPGRADE, FLOOR_FORGET_ALL = "format_1.0.0", "forget_all"
+#: what a held-back earlier answer was, said to the scientist
+HELD_WORDS = {"off": "recorded while the memory was off",
+              FLOOR_UPGRADE: "recorded before this computer's answer memory was upgraded (`answer-memory learn` takes "
+                             "them, on the scientist's yes)",
+              FLOOR_FORGET_ALL: "recorded before the scientist asked to forget every remembered answer"}
 MEMORY_ENV = "ISAAC_ANSWER_MEMORY"
 HINT_KIND = "earlier_answer"
 MAX_ENTRIES = 5000
@@ -179,33 +239,85 @@ def location_problem(path: Path) -> str | None:
     return None
 
 
-def _empty() -> dict:
-    return {"format": FORMAT_ID, "format_version": FORMAT_VERSION, "enabled": False, "entries": [],
-            "statement": ("Answers a scientist confirmed on earlier beamtimes, kept on this computer only and shown as "
-                          "hints on later beamtimes. Never uploaded, never a value: each is confirmed again.")}
+def name_sha256(name: Any) -> str:
+    """How ``seen_bundles`` and ``forgotten_beamtimes`` keep a beamtime folder name (which may hold the PI's surname):
+    its sha256 hex, never the name. An incoming name is matched by hashing it."""
+    return hashlib.sha256(str(name or "").encode("utf-8")).hexdigest()
+
+
+def _is_forgotten_beamtime(data: Mapping, name: Any) -> bool:
+    kept = set(data.get("forgotten_beamtimes") or ())
+    return name_sha256(name) in kept or (bool(name) and name in kept)  # a plain name: an early 1.1.0 test file only
+
+
+def _empty(*, enabled: bool = True, basis: str | None = BASIS_DEFAULT) -> dict:
+    """An empty memory: ON by default (1.1.0); ``enabled=False`` for one turned off (or not configured)."""
+    return {"format": FORMAT_ID, "format_version": FORMAT_VERSION, "enabled": enabled,
+            **({"enabled_basis": basis} if basis else {}), "entries": [], "seen_bundles": [], "off_periods": [],
+            "forgotten_entry_ids": [], "forgotten_beamtimes": [],
+            "statement": ("Answers a scientist confirmed on earlier beamtimes, kept on this computer only and used on "
+                          "later beamtimes as yellow guesses or hints. Never uploaded, never a value until a person "
+                          "confirms it again. On by default; `isaac answer-memory off` stops it.")}
+
+
+def _upgraded(data: dict) -> dict:
+    """A memory as 1.1.0 reads it. A 1.0.0 file (opt-in): its ``enabled`` value as it is, its entries' bundles seen,
+    and nothing decided before now learned automatically (``backfill_from_utc``, see the module docstring). The file
+    itself is rewritten only by the next write."""
+    out = dict(data)
+    if str(data.get("format_version") or "1.0.0") == "1.0.0":
+        firsts: dict[str, dict] = {}
+        for e in data.get("entries") or ():
+            if isinstance(e, Mapping) and e.get("bundle_id"):
+                bid = str(e["bundle_id"])
+                when = str(e.get("decided_utc") or "") or None
+                seen = firsts.setdefault(bid, {"bundle_id": bid, "beamtime_sha256": name_sha256(e.get("beamtime")),
+                                               "first_seen_utc": when, "basis": "format_1.0.0"})
+                if when and (seen["first_seen_utc"] is None or when < seen["first_seen_utc"]):
+                    seen["first_seen_utc"] = when
+        out.update(format_version=FORMAT_VERSION, upgraded_from="1.0.0", seen_bundles=list(firsts.values()),
+                   backfill_from_utc=_now(), backfill_from_reason=FLOOR_UPGRADE,
+                   enabled_basis=BASIS_SCIENTIST)  # a 1.0.0 file only ever came from `on`
+        out["off_periods"] = ([] if data.get("enabled") else
+                              [{"off_utc": data.get("disabled_utc"), "on_utc": None}])
+    for key in ("seen_bundles", "off_periods", "forgotten_entry_ids", "forgotten_beamtimes"):
+        if not isinstance(out.get(key), list):
+            out[key] = []
+    out.setdefault("enabled_basis", BASIS_SCIENTIST)
+    return out
 
 
 def load(path: Path | None = None) -> dict:
-    """The memory (an empty, disabled one when there is no file). A file that is not a memory is refused."""
+    """The memory, as 1.1.0 reads it (:func:`_upgraded`): with no file an empty one that is ON by default; not
+    configured (``None``: a test without :data:`MEMORY_ENV`) an empty one that is off. A file that is not a memory is
+    refused; one that cannot be parsed raises :class:`MemoryUnreadable`."""
     path = path if path is not None else memory_path()
-    if path is None or not path.is_file():
-        return _empty()
+    if path is None:
+        return _empty(enabled=False, basis=None)  # not configured (a test without MEMORY_ENV): off
+    if not path.is_file():
+        return _empty()  # 1.1.0: no file means ON by default
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         raise MemoryUnreadable(f"The answer memory at {path} cannot be read ({exc.__class__.__name__}); nothing was "
-                               "changed. `isaac answer-memory forget --all` removes the unreadable file (every "
-                               "remembered answer is lost and the memory is off until `isaac answer-memory on`).") \
-            from None
+                               "changed. `isaac answer-memory forget --all` replaces the unreadable file with an empty "
+                               "one (every remembered answer is lost, and the memory stays off until `isaac "
+                               "answer-memory on`).") from None
     if not isinstance(data, dict) or data.get("format") != FORMAT_ID or not isinstance(data.get("entries"), list):
         raise MemoryRefused(f"{path} is not an ISAAC answer memory; nothing was changed. It is left alone: set "
                             f"{MEMORY_ENV} to another file (or move this one away) to keep an answer memory.")
-    return data
+    version = str(data.get("format_version") or "1.0.0")
+    if version.split(".", 1)[0] != FORMAT_VERSION.split(".", 1)[0]:
+        raise MemoryRefused(f"The answer memory at {path} is format {version}, which this ISAAC cannot read (it reads "
+                            f"{', '.join(READABLE_VERSIONS)}); nothing was changed and it is left as it is. Update ISAAC "
+                            "(scripts/setup_isaac_local.sh --update).")
+    return _upgraded(data)
 
 
 def is_enabled(path: Path | None = None) -> bool:
+    """On: configured, at an allowed place, and not turned off (no file means ON, 1.1.0). An unreadable file: off."""
     path = path if path is not None else memory_path()
-    if path is None:
+    if path is None or location_problem(path) is not None:
         return False
     try:
         return bool(load(path).get("enabled"))
@@ -260,39 +372,75 @@ def _now() -> str:
 
 # --- turning it on and off, listing, forgetting --------------------------------------------------------------------
 
+def _parse_utc(value: Any) -> _dt.datetime | None:
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        t = _dt.datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return t if t.tzinfo is not None else t.replace(tzinfo=_dt.timezone.utc)
+
+
+def _close_off_periods(data: dict, now: str) -> None:
+    for p in data.get("off_periods") or ():
+        if isinstance(p, dict) and not p.get("on_utc"):
+            p["on_utc"] = now
+
+
 def set_enabled(enabled: bool, *, by: str | None = None) -> dict:
-    """``on`` (with the scientist's name: their agreement) or ``off``. ``off`` with no file writes nothing."""
+    """``on`` (with the scientist's name) or ``off``. Both are the scientist's own setting and both WRITE the file
+    (1.1.0): ``off`` with no file writes an empty memory that is off, so the default never turns it back on."""
     path = _require_path()
-    if enabled:
-        if not by or B.decider_name_problem(by) is not None:
-            raise MemoryRefused("Turning the answer memory on needs --by \"<your name>\": it is your agreement. "
-                                "Nothing was written.")
-    elif not path.is_file():
-        return status(path) | {"statement": "The answer memory is off. Nothing was written (there is no memory file)."}
+    if enabled and (not by or B.decider_name_problem(by) is not None):
+        raise MemoryRefused("Turning the answer memory on needs --by \"<your name>\": it is your agreement. "
+                            "Nothing was written.")
     with _locked(path):
         data = load(path)
+        now = _now()
         data["enabled"] = enabled
-        data[("enabled_utc" if enabled else "disabled_utc")] = _now()
+        data["enabled_basis"] = BASIS_SCIENTIST
+        data[("enabled_utc" if enabled else "disabled_utc")] = now
         if enabled:
             data["enabled_by"] = by.strip()
+            _close_off_periods(data, now)
+        elif not any(isinstance(p, dict) and not p.get("on_utc") for p in data["off_periods"]):
+            data["off_periods"].append({"off_utc": now, "on_utc": None})
         _save(path, data)
-    said = ("On: from now on, answers you confirm with --by, and workbook or template imports you apply, are "
-            "remembered on this computer only and shown as hints on later beamtimes (answers recorded before now are "
-            "not, unless you say `isaac answer-memory learn <bundle> --by`). Nothing is ever applied without you."
+    said = ("On: answers you confirm are remembered on this computer only and used on later beamtimes as guesses for "
+            "you to check (marked as from the earlier beamtime). A beamtime answered before is remembered the first "
+            "time you record an answer in it, except what was recorded while the memory was off. Nothing is ever "
+            "applied without you."
             if enabled else
-            "Off: nothing is remembered and no earlier answer is shown. Entries already kept stay until you forget them "
-            "(`isaac answer-memory forget --all`).")
+            "Off: nothing is remembered and no earlier answer is used, until `isaac answer-memory on --by "
+            "\"<your name>\"`. Entries already kept stay until you forget them (`isaac answer-memory forget --all`).")
     return status(path) | {"statement": said}
+
+
+def _status_statement(enabled: bool, default: bool, file_exists: bool) -> str:
+    if enabled and default:
+        return ("On by default, on this computer only: answers the scientist confirms are remembered and used on later "
+                "beamtimes as guesses for them to check. `isaac answer-memory off` stops it."
+                + ("" if file_exists else " Nothing is remembered yet."))
+    if enabled:
+        return "On (turned on by the scientist), on this computer only. `isaac answer-memory off` stops it."
+    return ("Off: nothing is remembered and no earlier answer is used. Only the scientist turns it back on "
+            "(`isaac answer-memory on --by \"<their name>\"`).")
 
 
 def status(path: Path | None = None) -> dict:
     path = path if path is not None else memory_path()
-    data = load(path) if path is not None else _empty()
+    data = load(path)
     entries = data.get("entries") or []
-    return {"enabled": bool(data.get("enabled")), "path": str(path) if path is not None else None,
-            "file_exists": bool(path is not None and path.is_file()), "entries": len(entries),
-            "beamtimes": len({e.get("beamtime") for e in entries}),
-            **({"enabled_by": data["enabled_by"]} if data.get("enabled") and data.get("enabled_by") else {})}
+    enabled = is_enabled(path) if path is not None else False
+    default = enabled and data.get("enabled_basis") == BASIS_DEFAULT
+    exists = bool(path is not None and path.is_file())
+    return {"enabled": enabled, "default": default, "enabled_basis": data.get("enabled_basis"),
+            "notice_given": bool(data.get("notice_given_utc")),
+            "path": str(path) if path is not None else None, "file_exists": exists, "entries": len(entries),
+            "beamtimes": len({e.get("beamtime") for e in entries}), "beamtimes_seen": len(data.get("seen_bundles") or ()),
+            **({"enabled_by": data["enabled_by"]} if enabled and data.get("enabled_by") else {}),
+            "statement": _status_statement(enabled, default, exists)}
 
 
 def list_entries(*, field: str | None = None, beamtime: str | None = None, limit: int = 50, offset: int = 0) -> dict:
@@ -301,51 +449,117 @@ def list_entries(*, field: str | None = None, beamtime: str | None = None, limit
             if (field is None or e.get("field") == field) and (beamtime is None or e.get("beamtime") == beamtime)]
     rows.sort(key=lambda e: (str(e.get("decided_utc") or ""), str(e.get("entry_id"))), reverse=True)
     page = rows[offset: offset + limit]
-    return {"enabled": bool(data.get("enabled")), "total": len(rows), "offset": offset, "returned": len(page),
+    return {"enabled": is_enabled(), "total": len(rows), "offset": offset, "returned": len(page),
             "entries": [{**e, "said": said(e)} for e in page]}
 
 
+def _seen_ids(data: Mapping) -> set[str]:
+    return {str(s.get("bundle_id")) for s in data.get("seen_bundles") or () if isinstance(s, Mapping)}
+
+
+def _mark_seen(data: dict, bundle_id: Any, beamtime: Any, when: str) -> bool:
+    """``bundle_id`` seen: kept with its beamtime folder name HASHED (:func:`name_sha256`), never the name."""
+    if not bundle_id or str(bundle_id) in _seen_ids(data):
+        return False
+    data["seen_bundles"].append({"bundle_id": str(bundle_id), "beamtime_sha256": name_sha256(beamtime),
+                                 "first_seen_utc": when})
+    return True
+
+
+def record_notice(*, by: str | None) -> dict:
+    """``isaac answer-memory told --by <name>``: Claude told the scientist, once, that the memory is on (DEC-108).
+    Kept as ``notice_given_utc`` / ``notice_given_by``, so the notice is never repeated, whatever else made the file.
+    It never changes the on/off setting; with no file it writes an empty memory that is on by default."""
+    path = _require_path()
+    if not by or B.decider_name_problem(by) is not None:
+        raise MemoryRefused("`answer-memory told` needs --by \"<the scientist's name>\": who was told. Nothing was "
+                            "written.")
+    with _locked(path):
+        data = load(path)
+        data["notice_given_utc"] = _now()
+        data["notice_given_by"] = by.strip()
+        data["format_version"] = FORMAT_VERSION
+        _save(path, data)
+    return status(path) | {"statement": "Noted: the scientist has been told the answer memory is "
+                                        + ("on" if is_enabled(path) else "off") + "; it is not said again."}
+
+
+def _add_unique(items: list, values: Iterable[Any]) -> None:
+    have = set(items)
+    for v in values:
+        if v and v not in have:
+            items.append(v)
+            have.add(v)
+
+
 def forget(*, entry_ids: Sequence[str] = (), beamtime: str | None = None, all_entries: bool = False) -> dict:
-    """Remove entries by id, every entry from one beamtime folder, or all of them (the on/off setting is kept)."""
+    """Remove entries by id, every entry from one beamtime folder, or all of them (the on/off setting is kept). A
+    forget is never undone by a later write (1.1.0): every bundle a forgotten entry came from stays seen, a forgotten
+    entry id is tombstoned and a forgotten beamtime folder name is kept, so no automatic backfill brings them back."""
     if not entry_ids and beamtime is None and not all_entries:
         raise MemoryRefused("Name what to forget: --entry <id>, --beamtime <folder name> or --all. Nothing was changed.")
     path = _require_path()
-    if not path.is_file():
-        return {"forgotten": 0, "entries": 0, "statement": "Nothing to forget: there is no memory file."}
     with _locked(path):
+        existed = path.is_file()
         try:
-            data = load(path)
+            data = load(path)  # with no file, an empty memory on by default: it keeps what was forgotten
         except MemoryUnreadable:
             if not all_entries:
                 raise
-            return _remove_unreadable(path)
+            return _replace_unreadable(path)
         before = data["entries"]
         if all_entries:
             kept = []
+        elif not existed:
+            kept = []  # nothing is remembered yet; the forget is still kept, so no later write undoes it
         else:
             unknown = [i for i in entry_ids if not any(e.get("entry_id") == i for e in before)]
             if unknown:
                 raise MemoryRefused(f"No remembered entry {', '.join(unknown)}. Nothing was changed.")
             kept = [e for e in before if e.get("entry_id") not in set(entry_ids)
                     and (beamtime is None or e.get("beamtime") != beamtime)]
+        kept_ids = {id(e) for e in kept}
+        gone = [e for e in before if id(e) not in kept_ids]
+        now = _now()
+        for e in gone:
+            _mark_seen(data, e.get("bundle_id"), e.get("beamtime"), now)
+        _add_unique(data["forgotten_entry_ids"], list(entry_ids))
+        if all_entries:
+            _add_unique(data["forgotten_beamtimes"], [name_sha256(e.get("beamtime")) for e in before])
+            # forget EVERYTHING: nothing recorded before now is learned automatically afterwards, from any beamtime
+            data["backfill_from_utc"], data["backfill_from_reason"] = now, FLOOR_FORGET_ALL
+        if beamtime is not None:
+            _add_unique(data["forgotten_beamtimes"], [name_sha256(beamtime)])
         data["entries"] = kept
+        data["format_version"] = FORMAT_VERSION
         _save(path, data)
     n = len(before) - len(kept)
-    return {"forgotten": n, "entries": len(kept), "statement": f"Forgot {n} remembered answer(s); {len(kept)} kept."}
+    return {"forgotten": n, "entries": len(kept),
+            "statement": (f"Forgot {n} remembered answer(s); {len(kept)} kept. A later answer does not bring them back."
+                          if existed else "Nothing was remembered yet; what you named is kept as forgotten, so a "
+                                          "later answer does not bring it in.")}
 
 
-def _remove_unreadable(path: Path) -> dict:
-    """``forget --all`` on a memory file that cannot be parsed: removed WITHOUT parsing it, once it is confirmed to
-    be the memory file at the configured path (a regular file, not a link, where :func:`memory_path` points)."""
+def _replace_unreadable(path: Path) -> dict:
+    """``forget --all`` on a memory file that cannot be parsed: replaced WITHOUT parsing it, once it is confirmed to
+    be the memory file at the configured path (a regular file, not a link, where :func:`memory_path` points). Removing
+    it would turn the memory back ON by default (1.1.0), and the scientist asked to forget everything: the file is
+    replaced by an empty memory that is OFF, and nothing decided before now is ever learned automatically."""
     configured = memory_path()
     if (configured is None or path.is_symlink() or not path.is_file()
             or path.resolve() != configured.expanduser().resolve()):
         raise MemoryRefused(f"{path} is not the configured answer-memory file; nothing was changed.")
-    path.unlink()
-    return {"forgotten": None, "entries": 0, "removed_unreadable_file": True, "enabled": False,
-            "statement": (f"The answer memory at {path} could not be read, so it was removed without reading it: "
-                          "nothing is remembered and the memory is off. `isaac answer-memory on --by \"<your name>\"` "
-                          "starts a new one.")}
+    now = _now()
+    fresh = _empty(enabled=False, basis=BASIS_SCIENTIST)
+    fresh.update(disabled_utc=now, backfill_from_utc=now, backfill_from_reason=FLOOR_FORGET_ALL,
+                 off_periods=[{"off_utc": now, "on_utc": None}], replaced_unreadable_utc=now)
+    _save(path, fresh)
+    return {"forgotten": None, "entries": 0, "removed_unreadable_file": True, "replaced_unreadable_file": True,
+            "enabled": False,
+            "statement": (f"The answer memory at {path} could not be read, so it was replaced without reading it by "
+                          "an empty one that is OFF: nothing is remembered, and nothing starts being remembered again "
+                          "until you say so (`isaac answer-memory on --by \"<your name>\"`). Answers recorded "
+                          "before now are not learned again automatically.")}
 
 
 # --- what a bundle holds -------------------------------------------------------------------------------------------
@@ -585,13 +799,18 @@ def _entries(values: Sequence[Mapping], ctx: Context) -> dict[str, dict]:
         d = v["decision"]
         entry = {"field": v["field"], "scope_class": cls, "value": v["value"], "by": _person(d),
                  "decided_utc": d.get("decided_utc"), "beamtime": ctx.beamtime, "bundle_id": ctx.bundle_id,
-                 "decision": d.get("decision"), "scope": ctx.scope_for(cls, sample), "targets": [v["target"]]}
+                 "decision": d.get("decision"), "scope": ctx.scope_for(cls, sample), "targets": [v["target"]],
+                 # 1.1.0: the decision each target was remembered from, so one that governs it later (a correction
+                 # recorded while the memory was off, say) withdraws it (:func:`learn_new_decisions`)
+                 "decision_ids": {v["target"]: str(d.get("decision_id") or "")}}
         entry["entry_id"] = _entry_id(entry)
         prior = out.get(entry["entry_id"])
         if prior is not None:
             entry["targets"] = sorted(set(prior["targets"]) | set(entry["targets"]))
+            ids = {**(prior.get("decision_ids") or {}), **entry["decision_ids"]}
             if str(entry["decided_utc"] or "") < str(prior["decided_utc"] or ""):
                 entry = {**prior, "targets": entry["targets"]}
+            entry["decision_ids"] = ids
         out[entry["entry_id"]] = entry
     return out
 
@@ -637,16 +856,61 @@ def snapshot(bundle_dir: Path) -> frozenset[str] | None:
     return _decision_ids(raw if isinstance(raw, Mapping) else {})
 
 
-def _statement(n: int) -> str:
-    return (f"Remembered on this computer: {n} answer(s) from this beamtime, for later beamtimes (hints only)."
-            if n else "Nothing from this beamtime is remembered for later beamtimes (no answer with a reusable scope).")
+def _statement(n: int, backfilled: int = 0, held: Mapping[str, int] | None = None, created: bool = False) -> str:
+    total = n + backfilled
+    out = (f"Remembered on this computer: {total} answer(s) from this beamtime, for later beamtimes"
+           + (f" ({backfilled} of them recorded here earlier, remembered the first time the memory saw this beamtime)"
+              if backfilled else "") + "."
+           if total else "Nothing from this beamtime is remembered for later beamtimes (no answer with a reusable scope).")
+    for reason, count in (held or {}).items():
+        if count:
+            out += f" {count} earlier answer(s) {HELD_WORDS.get(reason, HELD_WORDS['off'])} are not."
+    if created:
+        out += (" The answer memory is on by default, on this computer only; `isaac answer-memory off` stops it.")
+    return out
+
+
+def _held_reason(data: Mapping, decided_utc: Any) -> str | None:
+    """Why a decision already in a bundle is NOT learned automatically (a key of :data:`HELD_WORDS`), or ``None``."""
+    if _backfillable(data, decided_utc):
+        return None
+    t, floor = _parse_utc(decided_utc), _parse_utc(data.get("backfill_from_utc"))
+    if t is not None and floor is not None and t.replace(microsecond=0) <= floor.replace(microsecond=0):
+        return str(data.get("backfill_from_reason") or FLOOR_FORGET_ALL)
+    return "off"
+
+
+def _backfillable(data: Mapping, decided_utc: Any) -> bool:
+    """A decision already in a bundle may be learned automatically (the first write to a bundle the memory has not
+    seen): never one decided in an ``off_periods`` entry or before ``backfill_from_utc``. Decisions are timed to the
+    second, so the second the memory was turned off or on (or reset) counts as OFF: a decision in it is held back,
+    never guessed to be on the right side. A decision whose time cannot be read is learned only when the memory has
+    never been off or reset (nothing it could fall in)."""
+    def sec(value: Any) -> _dt.datetime | None:
+        t = _parse_utc(value)
+        return t.replace(microsecond=0) if t is not None else None
+
+    floor = sec(data.get("backfill_from_utc"))
+    periods = [p for p in data.get("off_periods") or () if isinstance(p, Mapping)]
+    t = sec(decided_utc)
+    if t is None:
+        return floor is None and not periods
+    if floor is not None and t <= floor:
+        return False
+    for p in periods:
+        start, end = sec(p.get("off_utc")), sec(p.get("on_utc"))
+        if (start is None or start <= t) and (end is None or t <= end):
+            return False
+    return True
 
 
 def learn_new_decisions(bundle_dir: Path, before: frozenset[str] | None) -> dict | None:
     """After a write: remember the person answers among the decisions it ADDED (ids not in ``before``), withdraw a
-    remembered target a new decision now governs, and refresh this bundle's entries' scope keys. Nothing else of the
-    bundle is learned: never a decision recorded before (before opt-in, while off, or forgotten since). ``None``
-    (nothing written) when the memory is off or the write added no decision (a dry run, a preview, a replay)."""
+    remembered target a new decision now governs, and refresh this bundle's entries' scope keys. The FIRST time a
+    write touches a bundle the memory has not seen, also its existing person answers (:func:`_backfillable`, never a
+    forgotten one), and the bundle is marked seen. ``None`` (nothing written) when the memory is off or the write
+    added no decision (a dry run, a preview, a replay); with no file yet, also when there is nothing to remember (the
+    file is created by the first write that remembers something)."""
     if before is None:
         return None
     path = _writable_path()
@@ -662,27 +926,56 @@ def learn_new_decisions(bundle_dir: Path, before: frozenset[str] | None) -> dict
     ctx = Context(bundle, values)
     governed = {v["target"]: v for v in values}
 
-    def still(target: str) -> bool:  # governed by the same, older person decision as when it was remembered
+    def still(entry: Mapping, target: str) -> bool:
+        """Governed by the person decision it was remembered from (1.1.0: by its id; an entry written before ids were
+        kept: by any older one), or by a later one giving the same value. A NEW decision of this write replaces it
+        the normal way; any other governing decision (one recorded while the memory was off, say) withdraws it."""
         v = governed.get(target)
-        return v is not None and str(v["decision"].get("decision_id")) not in new_ids
+        if v is None:
+            return False
+        gov = str(v["decision"].get("decision_id"))
+        if gov in new_ids:
+            return False
+        was = (entry.get("decision_ids") or {}).get(target)
+        return not was or was == gov or _norm(v["value"]) == _norm(entry.get("value"))
 
     fresh = _entries([v for v in values if str(v["decision"].get("decision_id")) in new_ids], ctx)
     bid = bundle.get("bundle_id")
+    if not path.is_file() and not fresh and not _entries(values, ctx):
+        return None  # no file yet and nothing to remember: no file, no folder, no lock is created
     with _locked(path):
+        existed = path.is_file()
         data = load(path)
         if not data.get("enabled"):
             return None
+        first_time = bool(bid) and str(bid) not in _seen_ids(data)
+        backfill: dict[str, dict] = {}
+        held: dict[str, int] = {}
+        if first_time and not _is_forgotten_beamtime(data, ctx.beamtime):
+            older = [v for v in values if str(v["decision"].get("decision_id")) not in new_ids]
+            reasons = {id(v): _held_reason(data, v["decision"].get("decided_utc")) for v in older}
+            tomb = set(data["forgotten_entry_ids"])
+            backfill = {k: e for k, e in _entries([v for v in older if reasons[id(v)] is None], ctx).items()
+                        if k not in tomb}
+            for reason in dict.fromkeys(r for r in reasons.values() if r):
+                held[reason] = len(_entries([v for v in older if reasons[id(v)] == reason], ctx))
         kept, mine, withdrawn = [], {}, 0
         for e in data["entries"]:
             if e.get("bundle_id") != bid:
                 kept.append(e)
                 continue
-            targets = [t for t in e.get("targets") or () if still(t)]
+            targets = [t for t in e.get("targets") or () if still(e, t)]
             if not targets:
                 withdrawn += 1
                 continue
-            mine[e["entry_id"]] = _refreshed({**e, "targets": targets}, ctx)
+            ids = {t: i for t, i in (e.get("decision_ids") or {}).items() if t in targets}
+            mine[e["entry_id"]] = _refreshed({**e, "targets": targets, **({"decision_ids": ids} if ids else {})}, ctx)
         added = 0
+        backfilled = 0
+        for eid, e in backfill.items():
+            if eid not in mine and eid not in fresh:
+                mine[eid] = e
+                backfilled += 1
         for eid, e in fresh.items():
             prior = mine.get(eid)
             if prior is None:
@@ -690,19 +983,31 @@ def learn_new_decisions(bundle_dir: Path, before: frozenset[str] | None) -> dict
                 mine[eid] = e
             else:
                 mine[eid] = {**prior, "targets": sorted(set(prior["targets"]) | set(e["targets"])),
+                             "decision_ids": {**(prior.get("decision_ids") or {}), **(e.get("decision_ids") or {})},
                              "decided_utc": max(str(prior.get("decided_utc") or ""), str(e.get("decided_utc") or ""))
                              or None, "decision": e.get("decision")}
+        if not existed and not mine:
+            return None  # no file yet and nothing to remember: nothing is written (the next write looks again)
+        if fresh:  # given again, now, by a person: a NEW decision lifts that entry's tombstone
+            data["forgotten_entry_ids"] = [i for i in data["forgotten_entry_ids"] if i not in fresh]
+        if first_time:
+            _mark_seen(data, bid, ctx.beamtime, _now())
         merged = kept + list(mine.values())
         merged.sort(key=lambda e: str(e.get("decided_utc") or ""))
         data["entries"] = merged[-MAX_ENTRIES:]
+        data["format_version"] = FORMAT_VERSION
         _save(path, data)
-    return {"remembered": len(fresh), "added": added, "withdrawn": withdrawn,
-            "beamtime": ctx.beamtime, "statement": _statement(len(fresh))}
+    return {"remembered": len(fresh), "added": added, "withdrawn": withdrawn, "backfilled": backfilled,
+            **({"held_back": sum(held.values()), "held_back_why": {k: v for k, v in held.items() if v}}
+               if any(held.values()) else {}),
+            **({"memory_file_created": True} if not existed else {}),
+            "beamtime": ctx.beamtime, "statement": _statement(len(fresh), backfilled, held, created=not existed)}
 
 
 def learn_from_bundle(bundle_dir: Path) -> dict | None:
     """``isaac answer-memory learn``, the scientist's explicit yes: remember EVERY person answer ``bundle_dir``
-    records now, REPLACING that bundle's earlier entries. ``None`` when the memory is off (nothing written)."""
+    records now, REPLACING that bundle's earlier entries; the bundle is marked seen, and its tombstones and forgotten
+    beamtime name are cleared (they asked for exactly these answers back). ``None`` when the memory is off."""
     path = _writable_path()
     if path is None:
         return None
@@ -710,19 +1015,27 @@ def learn_from_bundle(bundle_dir: Path) -> dict | None:
 
     bundle = M.load(Path(bundle_dir))
     new = entries_from_bundle(bundle)
+    beamtime = str((bundle.get("source_root") or {}).get("label") or "")
     with _locked(path):
         data = load(path)
         if not data.get("enabled"):
             return None
-        kept = [e for e in data["entries"] if e.get("bundle_id") != bundle.get("bundle_id")]
-        before = {e.get("entry_id") for e in data["entries"] if e.get("bundle_id") == bundle.get("bundle_id")}
+        bid = bundle.get("bundle_id")
+        kept = [e for e in data["entries"] if e.get("bundle_id") != bid]
+        before = {e.get("entry_id") for e in data["entries"] if e.get("bundle_id") == bid}
         merged = (kept + new)
         merged.sort(key=lambda e: str(e.get("decided_utc") or ""))
         data["entries"] = merged[-MAX_ENTRIES:]
+        now_ids = {e["entry_id"] for e in new}
+        data["forgotten_entry_ids"] = [i for i in data["forgotten_entry_ids"] if i not in now_ids]
+        data["forgotten_beamtimes"] = [b for b in data["forgotten_beamtimes"]
+                                       if b not in (beamtime, name_sha256(beamtime))]
+        _mark_seen(data, bid, beamtime, _now())
+        data["format_version"] = FORMAT_VERSION
         _save(path, data)
     now = {e["entry_id"] for e in new}
     return {"remembered": len(new), "added": len(now - before), "removed": len(before - now),
-            "beamtime": str((bundle.get("source_root") or {}).get("label") or ""), "statement": _statement(len(new))}
+            "beamtime": beamtime, "statement": _statement(len(new))}
 
 
 def after_write(bundle_dir: Path, before: frozenset[str] | None) -> dict | None:
@@ -928,7 +1241,8 @@ def annotate(questions: Sequence[Mapping], bundle: Mapping, *, entries: Sequence
 
 
 def memory_on() -> bool:
-    """1.24.0 (review minor 1): whether the scientist has the memory ON here (configured, allowed, enabled)."""
+    """1.24.0 (review minor 1): whether the memory is ON here (configured, allowed, not turned off; 1.1.0: no file
+    means on by default)."""
     path = memory_path()
     if path is None or location_problem(path) is not None:
         return False
@@ -936,8 +1250,8 @@ def memory_on() -> bool:
 
 
 def active_entries() -> list[dict]:
-    """1.24.0 (DEC-102): the memory's entries when the scientist turned it ON (``[]`` when it is off, absent, not
-    configured or unreadable): what an earlier-answer FILL may rest on."""
+    """1.24.0 (DEC-102): the memory's entries while it is ON (``[]`` when it is off, empty, not configured or
+    unreadable): what an earlier-answer FILL may rest on."""
     path = memory_path()
     if path is None or location_problem(path) is not None:
         return []

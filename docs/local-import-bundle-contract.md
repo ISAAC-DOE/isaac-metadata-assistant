@@ -1885,7 +1885,7 @@ moved value in `eligibility_rederived` (`bundle.CHANGES_ADDED_IN["1.24.0"]` in i
   token ("ZzTestCat beads (ZZ-A1)" → "ZzTestCat beads (ZZ-A2)"), else the answer is copied. Never where two siblings'
   answers would give it different values, and never to a sample one of whose runs is not open (the sample is then asked
   as a whole). `carried_from` adds `to_sample` and `basis` (`same_line` / `label_family`).
-- **`isaac.fill.earlier_answer.v1`** (yellow, `filled`): the answer memory (`answer_memory.py`, opt-in, unchanged) FILLS
+- **`isaac.fill.earlier_answer.v1`** (yellow, `filled`): the answer memory (`answer_memory.py`, opt-in, unchanged — superseded 2026-11-29: on by default since the memory file's 1.1.0, §31) FILLS
   where nothing in this beamtime does. Every write while the memory is ON keeps the memory's MATCHING entries in the
   bundle (`earlier_answers: {statement, entries}`, `carry_over.refresh_earlier_answers`, `answer_memory.matching_entries`:
   per field and target, the newest entry per distinct value, so a fill read from them is the fill the whole memory gives,
@@ -3607,3 +3607,87 @@ blocks: false}`. Shown as context on a filter conflict's question (`question_con
 a decision or a blocker. Not made: a cross-beamtime energy check (`CROSS_BEAMTIME_SKIPPED`: nothing kept holds
 another beamtime's measured value).
 
+## 31. The answer memory on by default (2026-11-29, `DEC-108`) — no bundle format bump; memory file 1.1.0
+
+The owner's direction (Krish, 29 Nov 2026): "the skill should automatically be able to carry over answers to later
+beamtimes, dont let it just be something u have to mnaually call, althought th eoption to should be there". The
+bundle's shape does not change (its `earlier_answers` section and `isaac.fill.earlier_answer.v1` are as §9 "What 1.24.0
+added" says); what changes is the per-computer memory file `~/.isaac/answer-memory.json`
+(`answer_memory.py`, `isaac.answer_memory` 1.0.0 → **1.1.0**).
+
+**What changed.**
+
+- ~~The memory is OPT-IN: no file means off, nothing is remembered until `isaac answer-memory on --by <name>` creates
+  the file.~~ Superseded 2026-11-29: **no file means ON**. The first write that remembers something creates the file
+  (`0600`, its `~/.isaac` folder `0700`) with `enabled: true` and `enabled_basis: "default"`; `on --by` records
+  `enabled_basis: "scientist"` and `enabled_by`. `answer-memory status` with no file says `enabled: true`,
+  `default: true`, `file_exists: false`. Under pytest without `ISAAC_ANSWER_MEMORY` the memory stays OFF and nothing is
+  read or written.
+- **The off switch sticks.** `off` with no file WRITES an empty memory with `enabled: false` (and an open
+  `off_periods` entry, `{off_utc, on_utc}`, that `on` closes), so the default never turns it back on. `forget` keeps
+  the on/off setting. ~~`forget --all` on an unreadable file removes it.~~ Superseded 2026-11-29: removing it would
+  turn the memory back on by default, so it is **replaced, unread, by an empty memory that is OFF**, with
+  `backfill_from_utc` at that moment; it stays off until `on`, and nothing decided before the reset is learned
+  automatically afterwards.
+- **Earlier beamtimes, automatically.** ~~A write stores only the decisions it adds; a bundle's earlier answers only
+  on `learn`.~~ Superseded 2026-11-29: the first time a write touches a bundle the memory has never seen
+  (`seen_bundles: [{bundle_id, beamtime_sha256, first_seen_utc}]`), that bundle's existing person answers are
+  remembered as `learn` remembers them, and the bundle is marked seen; after that only the decisions each write adds,
+  as before. So every beamtime answered from now on carries over automatically; a beamtime answered BEFORE this change
+  carries over the next time anything is recorded in it, or right away with `answer-memory learn <bundle> --by`. One
+  never written again does not carry over by itself: nothing scans folders for old bundles (the skill offers `learn`
+  on the bundle folders the scientist points to). Never
+  a decision decided in an off period (decisions are timed to the second, so the second of an `off` / `on` counts as
+  off) or before `backfill_from_utc`; never an entry id the scientist forgot (`forgotten_entry_ids`, set by
+  `forget --entry`), never a bundle whose beamtime folder name they forgot (`forgotten_beamtimes`, set by
+  `forget --beamtime` and `--all`); a forgotten bundle stays seen. A NEW decision that gives a forgotten entry again
+  stores it and lifts its tombstone. The backfill rides only on the write paths that already called
+  `snapshot` / `after_write` (`bundle decide`, the Local Imports page's answer, applied template, workbook and
+  question-site imports); `isaac import` and `bundle questions` only read the memory, and a dry run or a preview writes
+  nothing and marks nothing seen.
+- **`learn` stays the manual option** ("also remember a bundle's answers now, normally automatic"): the scientist's
+  explicit yes, replacing that bundle's entries with every person answer it records (an off period does not hold it
+  back), marking it seen and clearing that bundle's tombstones and forgotten beamtime name, because they have just
+  asked for exactly those answers back.
+- **A 1.0.0 file** is read as it is (nothing is written by a read) and rewritten as 1.1.0 by the next write: its
+  `enabled` value is respected, the bundles its entries came from count as seen, `enabled_basis` is `scientist` (a
+  1.0.0 file only ever came from `on`), and `backfill_from_utc` is the moment of that first 1.1.0 write: under 1.0.0 an
+  answer decided while the memory was on was remembered then (so one missing now was forgotten or withdrawn), and one
+  decided before the scientist opted in was promised to stay out unless they said `learn`.
+- `bundle site import --remember` is accepted and no longer needed: an applied site import is remembered like any other
+  write while the memory is on; with the flag the report also says why nothing was remembered when nothing was.
+- Each write's `answer_memory` report adds `backfilled` (and `held_back` with `held_back_why` — `off`, `format_1.0.0`
+  or `forget_all` — when earlier answers were held back, said in words; `memory_file_created` on the write that
+  created the file).
+
+**Independent review of this change (MERGE-after-fixes, 2026-11-29; all fixed):**
+
+- `scripts/isaac_selftest.sh` (setup tells every new user to run it) records synthetic `bundle decide` answers: with
+  the memory on by default they would have reached the scientist's own `~/.isaac`. It now exports
+  `ISAAC_ANSWER_MEMORY` inside its temporary folder before any step, and a final step checks (existence, size and
+  modification time, read without opening it) that the scientist's memory file was neither created nor changed.
+- The one-time notice is kept in the file (`notice_given_utc`, `notice_given_by`), recorded by the new
+  `isaac answer-memory told --by <name>` (with no file it writes an empty memory on by default; it never changes the
+  on/off setting); `status` reports `notice_given`. Superseded the same day: the notice keyed on `default: true` and
+  `file_exists: false`, which any earlier write (the self-test's, say) made false.
+- `forget` with NO file used to write nothing, so a later write backfilled what was just forgotten. It now writes an
+  empty memory (on by default) holding the tombstones; `--all` (with a file or without) also sets `backfill_from_utc`
+  to that moment (`backfill_from_reason: forget_all`), so nothing recorded before it is learned automatically.
+- Privacy: `seen_bundles` and `forgotten_beamtimes` keep a beamtime folder name (which may hold the PI's surname) only
+  as its sha256 hex (`answer_memory.name_sha256`); an incoming name is matched by hashing it. Entries keep the folder
+  name as before (a hint names the beamtime). The skill's data-flow table lists what the file holds.
+- Each entry keeps the decision each target was remembered from (`decision_ids`). A target that another decision now
+  governs with another value (a correction recorded while the memory was off) is withdrawn at the bundle's next write;
+  a new decision of that write replaces it the normal way. (An entry written without ids keeps the old rule.)
+- `load` refuses a memory file of another major format version (`MemoryRefused`, nothing changed) instead of reading
+  and rewriting it.
+
+**Named residue, not built:** a `forget --entry` tombstone is an entry id, and an entry id includes the bundle id, so
+it does not survive a re-import of that beamtime under a new bundle id: the forgotten answer can be backfilled from
+the new bundle (M2). `forget --beamtime` and `--all` do survive it, because they also keep the folder name's sha256.
+The Local Imports website shows neither the
+memory's on/off state nor its notice (M4); a stale remembered value is withdrawn only at the next write to ITS bundle.
+
+Pinned by `apps/api/tests/test_local_import_answer_memory_default_on.py`; the 1.0.0-era tests in
+`test_local_import_answer_memory.py` and `test_local_import_question_site.py` are updated in place, each marked with the
+date and what it pinned before.

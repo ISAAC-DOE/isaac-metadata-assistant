@@ -8,7 +8,7 @@ Read this at Step 7. Open another file only on its trigger:
 | a start-time or clock question is listed, or a record warns "start time left out" | `start-times-and-clock.md` |
 | the scientist takes the template, or says a filled sheet is theirs | `template-and-own-sheet.md` |
 | they keep a word that is not on a field's list | `vocabulary-requests.md` |
-| a question shows `earlier_answers`, or you are about to ask whether to remember answers | `earlier-answers.md` |
+| a question shows `earlier_answers`, or `answer-memory status` says `notice_given: false` | `earlier-answers.md` |
 | a filled question workbook came back | `workbook-answers.md` |
 | they would rather answer a few at a time on a small site, or a site's `answers.json` came back | `question-site.md` |
 

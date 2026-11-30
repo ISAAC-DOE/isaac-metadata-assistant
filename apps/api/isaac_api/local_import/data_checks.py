@@ -24,7 +24,7 @@ question or on the review page, never a value, never a decision, never a flag th
   reference group of the same absorber and edge in THIS bundle with a usable curve. Never another beamtime's.
 
 NOT DONE: a cross-beamtime energy note (the same standard's white line against an earlier beamtime's). Nothing the
-bundle or the opt-in answer memory keeps holds another beamtime's measured value (the memory keeps scientists'
+bundle or the answer memory keeps holds another beamtime's measured value (the memory keeps scientists'
 answers only), so there is nothing to compare with: :data:`CROSS_BEAMTIME_SKIPPED` says so where the checks are shown.
 """
 

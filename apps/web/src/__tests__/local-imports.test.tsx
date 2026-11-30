@@ -2104,7 +2104,7 @@ describe('plain words on the questions page (2026-11-17, owner: “reads like an
   });
 });
 
-describe('earlier answers (the opt-in answer memory): a hint with "Use this", never a value', () => {
+describe('earlier answers (the answer memory, on by default): a hint with "Use this", never a value', () => {
   const EARLIER_PELLET = {
     field: 'sample.sample_form', value: 'pellet', entry_id: 'am-syn00000001', by: 'SYN Angel', date: '17 Nov 2099',
     beamtime: 'SYN_2099_beamtime_A', matched_on: 'same sample syn1', disagrees: false,

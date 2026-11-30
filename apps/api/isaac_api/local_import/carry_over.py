@@ -18,7 +18,7 @@ from another carried value):
   the files, or a label of the same family (labels that differ only by a trailing number, ``ZZ-A1`` / ``ZZ-A2``) with no
   evidence of its own pointing elsewhere. Where the answer writes the source sample's own label, the sibling's label
   replaces it ("ZzTestCat beads (ZZ-A1)" -> "ZzTestCat beads (ZZ-A2)").
-* :data:`bundle.FILL_EARLIER_ANSWER_RULE_ID` (yellow, ``filled``): with the opt-in answer memory ON, an answer from an
+* :data:`bundle.FILL_EARLIER_ANSWER_RULE_ID` (yellow, ``filled``): with the answer memory ON (the default since its 1.1.0), an answer from an
   earlier beamtime whose scope matches (``answer_memory.earlier_answers_for``) fills where nothing else does. The
   matching memory entries are kept in the bundle (:data:`bundle.EARLIER_ANSWERS_KEY`, refreshed by every write,
   :func:`refresh_earlier_answers`) so the derivation never reads a file outside the bundle. This beamtime's own evidence
@@ -457,7 +457,7 @@ def refresh_earlier_answers(bundle: dict) -> bool:
     return True
 
 
-EARLIER_STATEMENT = ("Answers the scientist confirmed on earlier beamtimes, from the answer memory they turned on, whose "
+EARLIER_STATEMENT = ("Answers the scientist confirmed on earlier beamtimes, from the answer memory on this computer, whose "
                      "scope matches this beamtime; each fills a value yellow (isaac.fill.earlier_answer.v1) where "
                      "nothing in this beamtime does. Refreshed by every write; removed while the memory is off.")
 
