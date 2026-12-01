@@ -294,13 +294,24 @@ def test_no_known_range_means_no_check(bdir):
     assert AD.edge_not_scanned(b, group=g, element="Pt", edge="L3") == []
 
 
+def _scanned_edge_entry(b, key, *, path="SYN_scan_001.xdi", window=(11200.0, 11240.0), rng=(11000.0, 11500.0)):
+    """The scanned-edge evidence entry the importer itself writes (``B.scanned_edge_evidence``), so a wording change
+    there fails a test instead of silently disabling the check."""
+    from types import SimpleNamespace
+
+    scan = {"relative_path": path, "energy_check": {"finest_window_eV": list(window), "range_eV": list(rng),
+                                                    "finest_step_eV": 0.25, "finest_window_rows": [10, 40]}}
+    run = next(r for r in b["runs"] if r["run_key"] == key)
+    [entry] = B.scanned_edge_evidence([(run["run_id"], SimpleNamespace(scans=[scan]), [scan])],
+                                      {run["run_id"]: run}, {path: "src-9999"})
+    return entry
+
+
 def test_the_scanned_edge_evidence_the_import_keeps_gives_a_range(bdir):
     gid = _with_group(bdir, grid_eV=None); b = M.load(bdir); g = _group(b, gid)
     key = next(r["run_key"] for r in b["runs"] if r["run_id"] == "run-001")
-    entry = {"element": "Ir", "edge": "L3", "source_path": "SYN_scan_001.xdi", "run_key": key, "role": S.SCANNED_EDGE_ROLE,
-             "locator": "'Requested Energy' column, data rows 10..40",
-             "literal": "finest steps (0.25 eV) from 11200 to 11240 eV, inside a scan from 11000 to 11500 eV"}
-    assert AD.scanned_range_of(entry) == (11000.0, 11500.0)
+    entry = _scanned_edge_entry(b, key)
+    assert entry["role"] == S.SCANNED_EDGE_ROLE and AD.scanned_range_of(entry) == (11000.0, 11500.0)
     b["experiment"].setdefault("element_evidence", []).append(entry)
     assert AD.edge_not_scanned(b, group=g, element="Ir", edge="L3") == []
     [d] = AD.edge_not_scanned(b, group=g, element="Pt", edge="L3")
@@ -310,3 +321,39 @@ def test_the_scanned_edge_evidence_the_import_keeps_gives_a_range(bdir):
 def test_unreadable_range_data_never_raises():
     assert AD.scanned_range_of({"literal": None}) is None and AD.scanned_range_of({}) is None
     assert AD.edge_not_scanned({}, group={"group_id": "g1"}, element="Pt", edge="L3") == []
+
+
+def test_a_result_that_does_not_apply_gives_no_range(bdir):
+    gid = _with_group(bdir, grid_eV=None); b = M.load(bdir)
+    next(r for r in b["processing_results"] if r["result_id"] == "p1").update(
+        applicability={"status": B.NOT_APPLICABLE},
+        steps=[{"step": "merge", "params": {}, "flags": [], "outcome": {"grid_eV": [11100.0, 11400.0]}}])
+    g = _group(b, gid)
+    assert AD.scanned_ranges(b, g) == [] and AD.edge_not_scanned(b, group=g, element="Pt", edge="L3") == []
+
+
+def test_ranges_from_different_files_are_judged_by_their_union_and_no_file_is_named_for_the_span(bdir):
+    from isaac_api.local_import.readers import xray_tables as X
+
+    gid = _with_group(bdir, grid_eV=(11100.0, 11400.0)); b = M.load(bdir); g = _group(b, gid)
+    key = next(r["run_key"] for r in b["runs"] if r["run_id"] == "run-001")
+    entry = _scanned_edge_entry(b, key, path="SYN_scan_002.xdi", window=(11560.0, 11580.0), rng=(11450.0, 11700.0))
+    b["experiment"].setdefault("element_evidence", []).append(entry)
+    assert len(AD.scanned_ranges(b, g)) == 2
+    # Pt L3 (11564 eV) is outside the grid but inside the other file's range: inside the union, nothing raised
+    assert AD.edge_not_scanned(b, group=g, element="Pt", edge="L3") == []
+    assert X.edge_energy("Au", "L3") is not None and X.edge_energy("Au", "L3") > 11700.0
+    [d] = AD.edge_not_scanned(b, group=g, element="Au", edge="L3")
+    assert "the scans cover 11100 to 11700 eV" in d.statement and ".xdi" not in d.statement and ".py" not in d.statement
+    assert {e.get("relative_path") for e in d.evidence if "range_eV" in e} >= {"SYN_scan_002.xdi"}
+
+
+def test_an_unreadable_source_never_raises_into_the_write(bdir, monkeypatch):
+    from isaac_api.local_import.readers import xray_tables as X
+
+    def boom(*a, **k):
+        raise OSError("table unreadable")
+
+    gid = _with_group(bdir); b = M.load(bdir)
+    monkeypatch.setattr(X, "edge_energy", boom)
+    assert AD.edge_not_scanned(b, group=_group(b, gid), element="Pt", edge="L3") == []

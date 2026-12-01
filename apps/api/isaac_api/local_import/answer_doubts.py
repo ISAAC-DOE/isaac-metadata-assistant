@@ -376,12 +376,15 @@ def edge_not_scanned(bundle: Mapping, *, group: Mapping, element: str, edge: str
             return []
         keys = set(group.get("member_run_keys") or ())
         run_ids = [r["run_id"] for r in bundle.get("runs") or () if r.get("run_key") in keys and r.get("run_id")]
-        where = next((r["relative_path"] for r in ranges if r.get("relative_path")), None)
-        statement = (f"the tabulated {element} {edge} edge is at {energy:g} eV, but {where or 'the scan'} was "
-                     f"scanned from {lo:g} to {hi:g} eV")
+        # a file is named only when its own range is the whole span; else the sentence names no file
+        where = next((r["relative_path"] for r in ranges
+                      if r.get("relative_path") and r["range_eV"] == [lo, hi]), None)
+        scanned = f"{where} was scanned" if where else "the scans cover"
+        statement = (f"the tabulated {element} {edge} edge is at {energy:g} eV, but {scanned} "
+                     f"{'from ' if where else ''}{lo:g} to {hi:g} eV")
         evidence = [{"compared_with": energy, "source": EDGE_TABLE}, *ranges]
         value = f"{element} {edge}"
         return [make_doubt("edge_not_scanned", target={"kind": "record_group", "id": gid}, value=value, value_key=value,
                            field_path=None, run_ids=run_ids, statement=statement, evidence=evidence)]
-    except (AttributeError, KeyError, TypeError, ValueError):
+    except (AttributeError, KeyError, OSError, TypeError, ValueError):
         return []
