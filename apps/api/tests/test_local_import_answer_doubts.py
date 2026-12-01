@@ -171,3 +171,83 @@ def test_a_filter_label_answer_is_saved_said_once_and_kept_out_of_the_note(bdir)
     again = L.decide(b, q, decision="correct", value="filter10", only=f"group:{item['group_id']}", note=None,
                      by="Synthetic Scientist", orcid=None)
     assert "doubts" not in again and "contradicts_files" not in again
+
+
+def test_only_a_correction_of_a_candidate_is_checked_and_a_missing_value_is_checked_on_confirm_too(bdir):
+    b = M.load(bdir); d4, e2 = _start(b, "run-001", local=True), _start(b, "run-001", local=False)
+    wrong = "2100-03-05T00:00:00Z"
+    assert len(AD.contradicts_files(b, kind="candidate", obj=d4, decision="correct", value=wrong)) == 1
+    for decision in ("confirm", "reject"):
+        assert AD.contradicts_files(b, kind="candidate", obj=d4, decision=decision, value=wrong) == []
+    m = _miss(b, "timestamps.acquired_end_utc", "run-001"); m["beamtime_context_candidate_ids"] = [e2["candidate_id"]]
+    assert len(AD.contradicts_files(b, kind="missing_value", obj=m, decision="confirm", value=wrong)) == 1
+    assert AD.contradicts_files(b, kind="missing_value", obj=m, decision="reject", value=wrong) == []
+
+
+def _temperature_pair(b, *, stated):
+    """Two invented temperature candidates of run-001: the one the files plainly state (value ``stated``, written
+    ``12 K``) and the one the scientist corrects."""
+    def cand(cid, value, literal):
+        return {"candidate_id": cid, "run_id": "run-001", "target_field_path": "context.temperature_K",
+                "value": value, "observed_literals": [literal],
+                "evidence": [{"relative_path": "SYN_T_001.dat", "locator": "line 4 header #T", "literal_value": literal,
+                              "method": "deterministic_parser", "relation": "supports"}]}
+    filed, asked = cand("cand-9001", stated, "12 K"), cand("cand-9002", 30.0, "30")
+    b["candidates"] += [filed, asked]
+    return asked
+
+
+def test_a_raw_literal_with_no_stated_value_is_not_file_evidence(bdir):
+    b = M.load(bdir); asked = _temperature_pair(b, stated=None)
+    assert AD.contradicts_files(b, kind="candidate", obj=asked, decision="correct", value=12) == []
+    assert AD.contradicts_files(b, kind="candidate", obj=asked, decision="correct", value=15) == []
+
+
+def test_a_stated_value_is_file_evidence_and_its_written_form_matches_too(bdir):
+    b = M.load(bdir); asked = _temperature_pair(b, stated=12.0)
+    [d] = AD.contradicts_files(b, kind="candidate", obj=asked, decision="correct", value=15)
+    assert d.statement == "SYN_T_001.dat (line 4 header #T) says 12.0 K, you said 15 K"
+    assert AD.contradicts_files(b, kind="candidate", obj=asked, decision="correct", value="12") == []
+    assert AD.contradicts_files(b, kind="candidate", obj=asked, decision="correct", value="12 K") == []
+
+
+def test_a_conflict_answer_outside_every_reading_that_another_file_reading_contradicts_is_raised(bdir):
+    b = M.load(bdir)
+    index = AD.Index(b)
+    conf = next(cf for cf in b["conflicts"] if (index.candidates.get(cf.get("candidate_id") or "") or {})
+                .get("target_field_path") == "timestamps.acquired_start_utc")
+    cand = index.candidates[conf["candidate_id"]]
+    e = _start(b, cand["run_id"], local=False)
+    [d] = AD.contradicts_files(b, kind="conflict", obj=conf, decision="correct", value="2100-03-05T00:00:00Z",
+                               index=index)
+    assert d.target == {"kind": "conflict", "id": conf["conflict_id"]}
+    assert d.evidence[0]["candidate_id"] == e["candidate_id"] and d.evidence[0]["locator"].endswith("#E")
+    assert all(x["candidate_id"] != cand["candidate_id"] for x in d.evidence)
+
+
+def test_a_doubt_must_name_its_target():
+    for target in ({"kind": "candidate"}, {"id": "cand-0004"}, {"kind": "candidate", "id": None}, {}):
+        with pytest.raises(ValueError):
+            AD.make_doubt("contradicts_files", target=target, value="x", value_key="x", field_path=None, run_ids=(),
+                          statement="s", evidence=())
+
+
+@pytest.mark.parametrize("broken", ["contradicts_files", "Index"])
+def test_a_check_that_fails_never_stops_the_label_answer_being_saved(bdir, monkeypatch, broken):
+    assert cli.main(["bundle", "group", str(bdir)]) == 0
+    b = M.load(bdir)
+    q = next(q for q in L.label_questions(b) if q["label"] == "filter" and q["proposals"])
+    item = next(i for i in q["proposals"] if "run-001" in i["run_ids"])
+
+    def boom(*a, **k):
+        raise RuntimeError("synthetic failure inside the check")
+
+    monkeypatch.setattr(AD, broken, boom)
+    out = L.decide(b, q, decision="correct", value="filter20", only=f"group:{item['group_id']}", note=None,
+                   by="Synthetic Scientist", orcid=None)
+    assert out["slots_recorded"] == len(item["run_ids"]) and "doubts" not in out and "contradicts_files" not in out
+    slots = {m["value_id"] for m in b["missing_values"] if m["target_field_path"] == L.FILTER_PATH
+             and m["run_id"] in item["run_ids"]}
+    assert len(slots) == len(item["run_ids"])
+    assert sum(1 for d in b["scientist_decisions"] if d["target"]["id"] in slots and d["value"] == "filter20") \
+        == len(item["run_ids"])

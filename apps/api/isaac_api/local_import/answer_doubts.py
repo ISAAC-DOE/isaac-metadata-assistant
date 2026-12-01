@@ -146,7 +146,9 @@ def make_doubt(kind: str, *, target: Mapping, value: Any, value_key: str, field_
                run_ids: Sequence[str], statement: str, evidence: Sequence[Mapping]) -> Doubt:
     if kind not in DOUBT_KINDS:
         raise ValueError(f"unknown doubt kind {kind!r}")
-    t = {"kind": str(target.get("kind")), "id": str(target.get("id"))}
+    if not target.get("kind") or not target.get("id"):
+        raise ValueError(f"a doubt names its target's kind and id, got {dict(target)!r}")
+    t = {"kind": str(target["kind"]), "id": str(target["id"])}
     return Doubt(doubt_id=doubt_id(kind, t, value_key), kind=kind, target=t, value=value, value_key=value_key,
                  field_path=field_path, run_ids=tuple(run_ids), statement=statement,
                  evidence=tuple(dict(e) for e in evidence))
@@ -191,29 +193,24 @@ class Index:
 # --- check 1: contradicts_files ----------------------------------------------------------------------------------------
 
 
-def _file_readings(index: Index, cand: Mapping, path: str | None) -> list[dict]:
-    """The readings of ``cand`` that count as file evidence at ``path``: its value, then its observed literals, each
-    with the parser line that supports it. None when the candidate is suspect or no parser line supports it."""
-    cid = cand.get("candidate_id")
-    if cid in index.suspect:
-        return []
+def _file_reading(index: Index, cand: Mapping, path: str | None) -> tuple[dict, list[Any]] | None:
+    """The value ``cand`` plainly states as file evidence at ``path``, with the parser line that supports it, and the
+    forms the files write it in (the value, then its observed literals: an answer matching any of them matches the
+    file). ``None`` when the parser states no value (its raw literals alone are no stated value: ``12 K`` is not
+    ``12``), the candidate is suspect, no parser line supports it, or, on a ``*_utc`` path, the value is no zoned
+    instant."""
+    cid, reading = cand.get("candidate_id"), cand.get("value")
+    if reading is None or cid in index.suspect or (_utc_path(path) and _instant(reading) is None):
+        return None
     lines = [e for e in cand.get("evidence") or () if e.get("method") == _FILE_METHOD
              and e.get("relation") == _FILE_RELATION and e.get("relative_path")]
     if not lines:
-        return []
-    out, seen = [], set()
-    for reading in (cand.get("value"), *(cand.get("observed_literals") or ())):
-        if reading is None or (_utc_path(path) and _instant(reading) is None):
-            continue
-        key = value_key(path, reading)
-        if key in seen:
-            continue
-        seen.add(key)
-        e = next((e for e in lines if e.get("literal_value") is not None
-                  and same_answer(path, e.get("literal_value"), reading)), lines[0])
-        out.append({"candidate_id": cid, "relative_path": e.get("relative_path"), "locator": e.get("locator"),
-                    "reading": reading})
-    return out
+        return None
+    e = next((e for e in lines if e.get("literal_value") is not None
+              and same_answer(path, e.get("literal_value"), reading)), lines[0])
+    forms = [reading, *(x for x in cand.get("observed_literals") or () if x is not None)]
+    return ({"candidate_id": cid, "relative_path": e.get("relative_path"), "locator": e.get("locator"),
+             "reading": reading}, forms)
 
 
 def _disagreeing_readings(index: Index, cid: str | None) -> list[Any]:
@@ -249,7 +246,8 @@ def contradicts_files(bundle: Mapping, *, kind: str, obj: Mapping, decision: str
     """Check 1 on one answer: ``decision`` with ``value`` on ``obj`` (a ``candidate``, ``conflict`` or
     ``missing_value``). Candidates and disagreements are checked on ``correct`` only, missing values on ``confirm`` and
     ``correct``; nothing is checked without a value. At most one doubt, whose evidence is every file reading the answer
-    does not match (the statement names the first)."""
+    does not match (the statement names the first). A candidate counts as file evidence only where its parser states a
+    value (:func:`_file_reading`)."""
     from . import labels as L
     from . import review as RV
 
@@ -290,9 +288,10 @@ def contradicts_files(bundle: Mapping, *, kind: str, obj: Mapping, decision: str
         others = [index.candidates[c] for c in obj.get("beamtime_context_candidate_ids") or () if c in index.candidates]
     else:
         others = [c for c in index.by_fact.get((path, obj.get("run_id")), ()) if c.get("candidate_id") != own_id]
-    evidence = [r for c in others for r in _file_readings(index, c, path)]
-    if not evidence or any(same_answer(path, value, e["reading"]) for e in evidence):
+    read = [r for c in others if (r := _file_reading(index, c, path)) is not None]
+    if not read or any(same_answer(path, value, f) for _, forms in read for f in forms):
         return []
+    evidence = [e for e, _ in read]
     first = evidence[0]
     statement = (f"{first['relative_path']} ({first['locator']}) says {RV.value_words(path, first['reading'])}, "
                  f"you said {RV.value_words(path, value)}")
