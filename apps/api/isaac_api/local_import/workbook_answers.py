@@ -36,6 +36,7 @@ import tempfile
 from pathlib import Path, PurePosixPath
 from typing import Any, Iterable, Mapping, Sequence
 
+from . import answer_doubts as AD
 from . import bundle as B
 from . import template as T
 
@@ -878,9 +879,12 @@ def _outcome(plan: dict, bundle_dir: Path, *, by: str, orcid: str | None, dry_ru
     if recorded is None:
         recorded = result.get("slots_recorded")
     n = len(recorded) if isinstance(recorded, (list, tuple)) else int(recorded or 0)
+    doubts = list(result.get("doubts") or ()) if n else []
+    # the answer's doubts are said once, in the import's own list (answer_doubts.bulk_summary), not in its line
     return {"outcome": ("would_record" if dry_run else "recorded") if n else "unchanged", "targets": n,
-            "statement": result.get("statement"),
-            "_recorded_targets": [str(t) for t in recorded] if isinstance(recorded, (list, tuple)) else []}
+            "statement": AD.without_sentence(result.get("statement"), doubts),
+            "_recorded_targets": [str(t) for t in recorded] if isinstance(recorded, (list, tuple)) else [],
+            **({"doubts": doubts} if doubts else {})}
 
 
 # --- a decision recorded since the workbook was made (MED-1) ------------------------------------------------------
@@ -1139,6 +1143,7 @@ def import_answers(bundle_dir: Path, xlsx: Path, *, by: str, orcid: str | None =
                     p["statement"] = f"REPLACES a later decision: {said}. " + (p.get("statement") or "")
                 else:
                     p.pop("statement", None)
+                    p.pop("doubts", None)   # not recorded: nothing to check
                     p.update(outcome="refused_replaces", reason=(
                         f"{said}; this workbook answer would replace it. Not recorded: ask which holds, and add "
                         "--supersede to record the workbook's answer over it"))
@@ -1149,6 +1154,7 @@ def import_answers(bundle_dir: Path, xlsx: Path, *, by: str, orcid: str | None =
             got = M.one_write(bundle_dir, [
                 (lambda p=p: _outcome(p, bundle_dir, by=by, orcid=orcid, dry_run=False)) for p in todo])
             for p, outcome in zip(todo, got):
+                p.pop("doubts", None)   # the preview's doubts give way to what the write itself said
                 p.update(outcome)
             for p in todo:
                 if p.get("replaces") and p["outcome"] == "recorded":
@@ -1184,6 +1190,11 @@ def import_answers(bundle_dir: Path, xlsx: Path, *, by: str, orcid: str | None =
                      f"({', '.join(f'{v} {k}' for k, v in sorted(outcomes.items())) or 'none'}); {len(problems)} "
                      f"answer(s) not applied, {len(free_text)} free-text and {len(athena)} Athena-merge row(s) to "
                      "translate by hand. Add --apply to record (a copy first).")
+    # answers worth a check: ONE list for the whole workbook, each line naming its cell
+    doubts = AD.bulk_summary([{"where": f"'{p['tab']}'!{p['cell']}", "doubts": p.get("doubts") or []} for p in plans
+                              if p.get("outcome") in ("recorded", "would_record")], applied=apply)
+    if doubts is not None:
+        statement = f"{statement} {doubts['statement']}"
     return {
         "format": FORMAT_ID, "format_version": FORMAT_VERSION, "applied": apply, "workbook": xlsx.name,
         "bundle_id": bundle.get("bundle_id"), "folder": folder, "bundle_folder": label,
@@ -1196,7 +1207,7 @@ def import_answers(bundle_dir: Path, xlsx: Path, *, by: str, orcid: str | None =
         "tabs": tab_rows,
         "unknown_tabs": [i["tab"] for i in tab_rows if i["kind"] == "unknown"],
         "decisions": plans, "not_applied": problems, "free_text": free_text, "athena_merges": athena,
-        "same_for_all": same_for_all,
+        "same_for_all": same_for_all, **({"doubts": doubts} if doubts is not None else {}),
     }
 
 
@@ -1209,7 +1220,8 @@ def _lines(items: Iterable[Mapping], fmt) -> list[str]:
 
 def render_report(rep: Mapping) -> str:
     out = [f"Workbook answers: {rep['workbook']} -> bundle {rep['folder'] or rep['bundle_id']} "
-           f"({'APPLIED' if rep['applied'] else 'preview: nothing written'})", rep["statement"], "", "By tab:"]
+           f"({'APPLIED' if rep['applied'] else 'preview: nothing written'})",
+           AD.without_summary(rep["statement"], rep.get("doubts")), "", "By tab:"]
     for t in rep["tabs"]:
         if t["kind"] == "info":
             out.append(f"  '{t['tab']}' (info): not read")
@@ -1236,6 +1248,7 @@ def render_report(rep: Mapping) -> str:
                 out.append(f"      then: {f}")
             if p.get("also_from"):
                 out.append(f"      same answer also in: {', '.join(p['also_from'])}")
+    out += AD.bulk_lines(rep.get("doubts"), applied=rep["applied"])
     if rep["not_applied"]:
         out += ["", f"Not applied ({len(rep['not_applied'])}):"]
         out += _lines(rep["not_applied"], lambda p: f"  '{p['tab']}'!{p['cell']} [{p.get('ref')}] {p['problem']}: "

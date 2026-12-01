@@ -444,32 +444,54 @@ def curve_decisions(waiting: Sequence[Mapping], remarked: Sequence[Mapping]) -> 
 # --- answers worth a check (feat/answer-doubts fills ``row["doubt"]``) --------------------------------------------------
 
 
-def doubt_decision(records: Sequence[Mapping]) -> dict | None:
-    notes: list[str] = []
+def _doubt_notes(rec: Mapping) -> list[Mapping]:
+    """A record's notes: each row's ``doubt``, then the record's own (a doubt with no row of its own: an absorber's)."""
+    return [*(r["doubt"] for r in rec.get("rows") or () if isinstance(r.get("doubt"), Mapping)),
+            *(d for d in rec.get("doubts") or () if isinstance(d, Mapping))]
+
+
+def doubt_decision(records: Sequence[Mapping], doubts: Mapping | None = None) -> dict | None:
+    """ONE "worth a check" item for every open answer worth a check. ``doubts`` (``page_data``'s, from
+    ``answer_doubts.current_doubts``): its ``lines`` are the notes, one per answer with its runs named, and its
+    ``open`` the count of answers; without it, the open notes the records' rows and records carry. ``measurements``:
+    the records whose values carry an open note. ``None`` when nothing is open."""
+    from . import answer_doubts as AD
+
     names: list[str] = []
+    row_notes: list[str] = []
     for rec in records:
-        for row in rec.get("rows") or ():
-            d = row.get("doubt")
-            if isinstance(d, Mapping) and d.get("open") and d.get("text"):
-                if d["text"] not in notes:
-                    notes.append(str(d["text"]))
+        for d in _doubt_notes(rec):
+            if d.get("open") and d.get("text"):
+                if d["text"] not in row_notes:
+                    row_notes.append(str(d["text"]))
                 if rec["title"]["label"] not in names:
                     names.append(rec["title"]["label"])
+    lines = list((doubts or {}).get("lines") or ())
+    notes = [f"{AD.OPEN_PREFIX}{line}" for line in lines] if lines else row_notes
     if not notes:
         return None
-    return _decision("doubts", f"{_plural(len(notes), 'answer')} of yours {'is' if len(notes) == 1 else 'are'} worth a "
-                     "check", about="Each answer is saved as you gave it; the files seem to say otherwise. Keep it, or "
-                     "change it.", say=["keep my answer", "change it to …"], measurements=names, notes=notes)
+    n = int((doubts or {}).get("open") or 0) if lines else len(notes)
+    n = n or len(notes)
+    one = n == 1
+    return _decision("doubts", f"{_plural(n, 'answer')} of yours {'is' if one else 'are'} worth a check",
+                     about=(f"{'It is' if one else 'Each is'} saved as you gave it and holds nothing back; something in "
+                            "your files, or another of your answers, reads otherwise. Say whether "
+                            f"{'it is' if one else 'they are'} right, or give the right value."),
+                     say=(["yes, it is right", "no, it is …"] if one else
+                          ["yes, they are all right", "the one about … is wrong: it is …"]),
+                     measurements=names, notes=notes)
 
 
 def all_decisions(bundle: Mapping, questions: Sequence[Mapping], records: Sequence[Mapping],
                   needs_first: Sequence[Mapping], groups: Sequence[Mapping], checks: Mapping, *,
-                  waiting: Sequence[Mapping] = (), remarked: Sequence[Mapping] = ()) -> list[dict]:
-    """Every open decision, in the page's order. ``questions`` already worded (``ask``) and annotated."""
+                  waiting: Sequence[Mapping] = (), remarked: Sequence[Mapping] = (),
+                  doubts: Mapping | None = None) -> list[dict]:
+    """Every open decision, in the page's order. ``questions`` already worded (``ask``) and annotated; ``doubts`` the
+    page's answers worth a check (:func:`doubt_decision`)."""
     fields = field_decisions(needs_first, records)
     out = [*question_decisions(bundle, questions, records), *[d for d in fields if d["kind"] == "field"],
            *grouping_decisions(bundle, groups, checks), *[d for d in fields if d["kind"] == "unprocessed"],
            *curve_decisions(waiting, remarked)]
-    if (d := doubt_decision(records)) is not None:
+    if (d := doubt_decision(records, doubts)) is not None:
         out.append(d)
     return out

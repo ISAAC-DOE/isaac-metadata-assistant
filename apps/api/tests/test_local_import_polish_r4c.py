@@ -66,7 +66,11 @@ def _scaled(b: dict, copies: int) -> dict:
 
 def test_a_campaign_clash_cell_of_4000_runs_is_offered_its_question_command_in_bounded_time(bdir, monkeypatch):
     """Measured before the fix (the reviewer's 4,000-run bundle): 177 s (two consolidations, and a search of every
-    question per answered question and field). After: one consolidation, ~4-5 s here."""
+    question per answered question and field). After: one consolidation, ~4-5 s here.
+
+    1 Dec 2026: measured 16-18 s on a developer Mac for main and a branch alike (two interleaved pairs, either one
+    faster), and 25.8 s on a CI runner, so the old 25 s bound had become a coin toss on CI. 40 s still fails the
+    177 s shape this guards against by a factor of four; the consolidation count below is the exact check."""
     _recorded_campaign(bdir)  # every run's facility name recorded: the Campaign Info cell's targets are answered
     b = M.load(bdir)
     big = _scaled(b, 4000 // len(b["runs"]))
@@ -79,7 +83,7 @@ def test_a_campaign_clash_cell_of_4000_runs_is_offered_its_question_command_in_b
     start = time.perf_counter()
     command = T._question_command(big, pairs, "Synthetic Light Source", {}, cache := {})
     elapsed = time.perf_counter() - start
-    assert elapsed < 25, f"_question_command took {elapsed:.1f}s for {len(big['runs'])} runs"
+    assert elapsed < 40, f"_question_command took {elapsed:.1f}s for {len(big['runs'])} runs"
     assert len(calls) == 1 and calls[0]["include_answered"] is True  # consolidated ONCE
     assert re.search(rf"--question Q-\w+ --field {FACILITY} --decision correct --value='Synthetic Light Source'", command)
     assert list(cache["by_field"]) == [FACILITY]  # only the cell's own field was indexed

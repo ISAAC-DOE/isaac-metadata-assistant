@@ -538,3 +538,18 @@ def test_l10_a_campaign_answer_reaches_only_the_file_list_runs(grouped, tmp_path
     assert rep["recorded"] == 9 - len(outside)
     nf = rep["campaign_not_filled"][0]
     assert nf["targets"] == len(outside) and set(nf["run_ids"]) == outside
+
+
+def test_a_template_import_lists_its_doubts_once(grouped, tmp_path, capsys):
+    b = M.load(grouped); run1 = b["runs"][0]
+    gid = next(g["group_id"] for g in b["record_groups"] if run1["run_key"] in g["member_run_keys"])
+    M.decide(grouped, target_ids=[gid], decision="set_absorber", value=None, element="Ru", edge="K", by=WHO, orcid=None)
+    xlsx = _export(grouped, tmp_path)
+    filled = _fill(xlsx, tmp_path / "f.xlsx", {("File List", f"{_col('Sample Formula')}{_row_of(xlsx, run1['run_id'])}"): "IrO2"})
+    before = _digest(grouped)
+    code, preview, _ = _import(grouped, filled, capsys)
+    assert code == 0 and _digest(grouped) == before
+    assert [d["kind"] for d in preview["doubts"]["items"]] == ["absorber_not_in_formula"]
+    code, applied, _ = _import(grouped, filled, capsys, "--apply")
+    assert code == 0 and [d["kind"] for d in applied["doubts"]["items"]] == ["absorber_not_in_formula"]
+    assert "1 answer is worth a check" in applied["doubts"]["statement"]

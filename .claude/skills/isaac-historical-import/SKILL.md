@@ -180,7 +180,7 @@ Always say: **the processing protocol is a draft until the ISAAC processing revi
 
 ## Step 7 · Questions: only what remains
 
-Read `reference/questions-and-decisions.md`. Use `<isaac> bundle questions <bundle> --blocking-only --limit 10`, never the raw list.
+Read `reference/questions-and-decisions.md` (including answers worth a check). Use `<isaac> bundle questions <bundle> --blocking-only --limit 10`, never the raw list.
 What a rule filled, guessed or carried over is not in it: it waits for the review (Step 10). Each question has `ask`, `answer` (its options),
 `suggested` (in plain words), the full `text`, `hints`, a `context` (the lines, values and plots to show with it; never
 the answer) and an `answer_command` template; the page has `minimum_for_one_group`, `groups_held` (each held group, the question that frees it) and the counts. Work from the JSON, not `--plain`.

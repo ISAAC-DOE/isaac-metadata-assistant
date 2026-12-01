@@ -142,6 +142,12 @@ Read this at Step 10. The owner's direction: the scientist reviews the final rec
   evidence changed since: `listed_again` (filled again, in the listing), `filled_outside_records` (filled again, in no
   built record yet) and `now_asked` (no rule fills them any more: they are back among the questions). An old review
   never confirms a changed value.
+- `doubts` (only when there are some): the answers worth a check as the bundle is now (DEC-109; "Answers worth a
+  check" in `reference/questions-and-decisions.md`): `open` (each with its `doubt_id` and plain `statement`), `lines`
+  (one per answer, its runs named: read these), `confirmed` (the ones the scientist said stand, with who). Read the
+  open lines once and ask "are these right?"; on yes, `bundle doubts --confirm`. They are outside the listing and its
+  digest: the yes to the review does not confirm them, and none holds anything back. The page lists the open ones
+  under "Left for you" and shows each beside its value.
 - `records_built_since_last_change: false`: the records changed since `build-records`. Build again first.
 - `listing`: the digest of exactly what is listed. The accept command in `next` carries it.
 - No record built (before `build-records`, or a `build-records` that built none because no group is confirmed or taken
@@ -240,6 +246,9 @@ confirmed; a grouping or a curve taken by rule counts too), the dry run lists th
 on, and sends nothing (exit 1, `sent: false`). Ask ONE plain question, its `question`: "These N values are my guesses
 from your files or worked out by a rule (G guesses, D worked out by a rule). Send them as they are, or check them
 first?" A record with no readable evidence file is listed too ("I cannot tell"): what it holds cannot be told.
+With `--bundle`, the `statement` also names each answer still worth a check ("1 of your answers is still worth a
+check: …", `open_doubts`) and the question ends with the count: say them; they never stop the upload or change the
+digest.
 
 - **Send:** the same command with `--guesses-ok <digest> --by "<name>"` (the digest it printed). It is refused if the
   list changed since you showed it. It records one `submit_with_guesses` decision in the bundle (who, when, the list):

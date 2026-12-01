@@ -2147,6 +2147,25 @@ def cmd_bundle_consent(args) -> int:
                                               note=args.note))
 
 
+def cmd_bundle_doubts(args) -> int:
+    """``isaac bundle doubts <dir> [--confirm <id>]... [--by NAME] [--orcid] [--note] [--dry-run]`` (1.29.0,
+    ``answer_doubts``): with no ``--confirm``, the answers worth a check now (reads only); with ``--confirm``, the
+    scientist's yes, after the list was read to them, that the named answers stand (``--by`` required)."""
+    from . import answer_doubts as AD
+
+    bundle_dir = Path(args.bundle_dir).expanduser()
+    if not args.confirm:
+        given = [flag for flag, v in (("--by", args.by), ("--orcid", args.orcid), ("--note", args.note))
+                 if v is not None] + (["--dry-run"] if args.dry_run else [])
+        if given:
+            _err(f"{', '.join(given)} {'goes' if len(given) == 1 else 'go'} with --confirm <id>: the answers worth a "
+                 "check the scientist said stand. Nothing was recorded.")
+            return EXIT_USAGE
+        return _mutation(lambda: AD.listing(bundle_dir))
+    return _mutation(lambda: AD.confirm(bundle_dir, args.confirm, by=args.by, orcid=args.orcid, note=args.note,
+                                        dry_run=args.dry_run))
+
+
 def cmd_bundle_check_readings(args) -> int:
     """``isaac bundle check-readings <dir> <findings.json> [--root <folder>]``: every finding's quote held against the
     file it cites (:mod:`.reading_check`), the report ``annotate --from-readings`` prints. Reads only. Exit 0 when
@@ -2500,6 +2519,7 @@ def _earlier_answer_note(args) -> str | None:
 
 
 def cmd_bundle_decide(args) -> int:
+    from . import answer_doubts as AD
     from . import answer_memory as AM
     from . import mutations as M
 
@@ -2550,12 +2570,21 @@ def cmd_bundle_decide(args) -> int:
                 return {"answer": a, "refused": str(exc), "code": exc.code}
 
         done = M.one_write(Path(args.bundle_dir), [(lambda a=a: guarded(a)) for a in answers])
+        for d in done:  # each answer's doubts are said once, in the one list below, not again in its own line
+            r = d.get("result")
+            if isinstance(r, dict) and r.get("doubts"):
+                r["statement"] = AD.without_sentence(r.get("statement"), r["doubts"])
         refused = [d for d in done if "refused" in d]
+        statement = (f"{len(done) - len(refused)} of {len(done)} answer(s) recorded with one write of the bundle"
+                     + (f"; {len(refused)} refused (each says why; nothing was recorded for them)" if refused else "")
+                     + ".")
+        # answers worth a check: ONE list for every answer of the file, each line naming its answer
+        doubts = AD.bulk_summary([{"where": f"answer {i + 1}", "doubts": (d.get("result") or {}).get("doubts") or []}
+                                  for i, d in enumerate(done)])
+        if doubts is not None:
+            statement = f"{statement} {doubts['statement']}"
         return {"answers": len(done), "recorded": len(done) - len(refused), "refused": len(refused),
-                "results": done,
-                "statement": (f"{len(done) - len(refused)} of {len(done)} answer(s) recorded with one write of the bundle"
-                              + (f"; {len(refused)} refused (each says why; nothing was recorded for them)"
-                                 if refused else "") + ".")}
+                "results": done, **({"doubts": doubts} if doubts is not None else {}), "statement": statement}
 
     def decide():
         note = _earlier_answer_note(args)
@@ -3371,6 +3400,18 @@ def build_parser(prog: str = "isaac") -> argparse.ArgumentParser:
     q.add_argument("--withdraw", action="store_true", help="record that the consent is withdrawn (it holds from now on)")
     q.add_argument("--note", help="optional: what they said, in a few words (e.g. a limit on what may be read)")
     q.set_defaults(func=cmd_bundle_consent)
+
+    q = bsub.add_parser("doubts", help="answers worth a check: list them, or record the scientist's yes that they "
+                                       "stand (--confirm <id> --by)")
+    q.add_argument("bundle_dir")
+    q.add_argument("--confirm", action="append", metavar="DOUBT_ID",
+                   help="an answer worth a check the scientist said stands, by the id the list gives; give it again for "
+                        "more (only on their explicit yes, after the list was read to them)")
+    q.add_argument("--by", help="with --confirm: the scientist's name, as they gave it")
+    q.add_argument("--orcid", help="with --confirm: the scientist's ORCID, claimed for credit")
+    q.add_argument("--note", help="with --confirm: the scientist's own words, kept with the decision")
+    q.add_argument("--dry-run", action="store_true", help="with --confirm: say what would be noted, record nothing")
+    q.set_defaults(func=cmd_bundle_doubts)
 
     q = bsub.add_parser("annotate", help="record an AI interpretation (--target: never above needs_review; "
                                          "--from-readings: quotes checked and kept, a checked reading can fill)")

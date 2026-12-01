@@ -709,6 +709,10 @@ def page_data(bundle_dir: Path) -> dict:
                         "grouping_by_rule": bool(grouping.get("by_rule")), "curve_by_rule": curve_taken,
                         "curve_remarks": remarks})
     records.sort(key=lambda x: (x["title"]["sample"] or "~", x["title"]["conditions"], x["title"]["label"]))
+    # Task 7 (DEC-109): the answers worth a check, worked out from the bundle as it is, beside their values; the parser
+    # values their sentences quote are shown, so recorded as shown
+    doubts = attach_doubts(bundle, records)
+    exposed += [("candidate", c) for c in doubts.pop("quoted")]
     if exposed:
         M.record_exposures(bundle_dir, [(sorted(set(exposed)), EXPOSURE_COMMAND)])
     # what needs the scientist first: the red items, by field, each with its one-line ask; then the open questions. A
@@ -814,8 +818,9 @@ def page_data(bundle_dir: Path) -> dict:
         M.record_exposures(bundle_dir, [(shown_groupings, EXPOSURE_COMMAND)])
     decisions = RD.all_decisions(bundle, decision_questions, records, sorted(first.values(), key=lambda r: (-r["records"], r["field"])),
                                  asked_groups, checks, waiting=waiting_curves,
-                                 remarked=[{**x, "picture": pictures.get(x["label"]) or {}} for x in one_by_one])
-    return {"beamtime": str(folder), "built": built, "decisions": decisions, "filled": filled,
+                                 remarked=[{**x, "picture": pictures.get(x["label"]) or {}} for x in one_by_one],
+                                 doubts=doubts)
+    return {"beamtime": str(folder), "built": built, "decisions": decisions, "filled": filled, "doubts": doubts,
             "methods": RS.methods_once(records),
             "runs": len(bundle.get("runs") or ()), "stale": bool(stale), "records": records, "totals": totals,
             "needs_first": sorted(first.values(), key=lambda r: (-r["records"], r["field"])),
@@ -831,6 +836,62 @@ def page_data(bundle_dir: Path) -> dict:
             "counter_deduction": _counter_said(bundle),
             # slice 5f (final review): the scientist's answers an ex situ record leaves out, said
             "answers_not_in_records": [x["statement"] for x in R.ex_situ_dropped_answers(bundle, composed)]}
+
+
+def attach_doubts(bundle: Mapping, records: Sequence[dict]) -> dict:
+    """Task 7 (DEC-109): put each answer worth a check beside its value. A doubt reaches every record of the live
+    groups it is about (``answer_doubts.groups_of``); there it is the ``doubt`` (``{"open", "text"}``) of the row of
+    its field, and, with no such row (an absorber's, a filter label's) or when an open note already holds that row, one
+    of the record's ``doubts``. Open: "Worth a check: …"; one the scientist said stands: "You said this one stands:
+    …". One answer for several runs of a record is one line naming them. Changes no colour, label or count. Returns
+    ``{"open": open answers, "confirmed": confirmed answers, "lines": the open ones, one per answer, "quoted": the
+    parser values the sentences quote}``, counting only the doubts about a live record group (one whose runs are in
+    no group concerns no record the page shows, so it is not left for the scientist here); a check that fails leaves
+    the page without notes."""
+    from . import answer_doubts as AD
+    from .records import FIELD_REMAP
+
+    out: dict = {"open": 0, "confirmed": 0, "lines": [], "quoted": []}
+    # the whole block in one try (fix round 1, I-1): whatever part fails, the page shows the records without notes,
+    # and no record is left with half of them (the notes are put on copies first, then onto the records)
+    try:
+        index = AD.Index(bundle)
+        now = AD.current_doubts(bundle, index)
+        groups = {d.doubt_id: AD.groups_of(bundle, d, index) for d in [*now["open"], *(d for d, _ in now["confirmed"])]}
+        # final review M-4: a doubt about no live record group concerns no record to send: not left for you here
+        live_open = [d for d in now["open"] if groups[d.doubt_id]]
+        confirmed = [d for d, _ in now["confirmed"] if groups[d.doubt_id]]
+        by_gid = {rec["group_id"]: rec for rec in records}
+        placed: list[tuple[dict, dict | None, dict]] = []   # (record, row or None, note)
+        taken: set[int] = set()
+        for is_open, ds in ((True, live_open), (False, confirmed)):
+            prefix = AD.OPEN_PREFIX if is_open else AD.CONFIRMED_PREFIX
+            per: dict[tuple, list] = {}
+            for d in ds:
+                for gid in groups[d.doubt_id]:
+                    if gid in by_gid:
+                        path = FIELD_REMAP.get(d.field_path, d.field_path) if d.field_path else None
+                        per.setdefault((gid, path), []).append(d)
+            for (gid, path), group in per.items():
+                rec = by_gid[gid]
+                note = {"open": is_open, "text": ". ".join(prefix + line for line in AD.said_lines(group))}
+                row = next((r for r in rec["rows"] if r["path"] == path), None) if path else None
+                if row is not None and row.get("doubt") is None and id(row) not in taken:
+                    taken.add(id(row))
+                    placed.append((rec, row, note))
+                else:
+                    placed.append((rec, None, note))
+        result = {"open": AD._answers(live_open), "confirmed": AD._answers(confirmed),
+                  "lines": AD.said_lines(live_open), "quoted": AD.quoted_candidates([*live_open, *confirmed])}
+    except Exception:  # noqa: BLE001 - the page still shows the records
+        return out
+    for rec, row, note in placed:
+        if row is not None:
+            row["doubt"] = note
+        else:
+            rec.setdefault("doubts", []).append(note)
+    out.update(result)
+    return out
 
 
 def _decision_questions(bundle: Mapping, bundle_dir: Path, payload: Mapping, blocking: Sequence[Mapping],
@@ -1549,9 +1610,14 @@ def _record_detail(rec: Mapping) -> str:
                     '<th scope="col">Where it came from</th></tr></thead><tbody>' + "".join(_row(r) for r in needs)
                     + "</tbody></table>")
     own = rec.get("own_rows") if rec.get("own_rows") is not None else rec.get("rows")
+    notes = [d for d in rec.get("doubts") or () if isinstance(d, Mapping) and d.get("text")]
+    if notes:
+        # Task 7 (DEC-109): an answer worth a check with no value row of its own (an absorber's, a filter label's)
+        body.append('<ul class="plain doubts">' + "".join(
+            f'<li class="doubt{" open" if d.get("open") else ""}">{_e(d["text"])}</li>' for d in notes) + "</ul>")
     if own:
         body.append(_own_values(own))
-    elif not needs:
+    elif not needs and not notes:
         body.append('<p class="muted">Nothing of its own beyond the values every record shares.</p>')
     g = rec.get("grouping")
     if g:
@@ -1618,10 +1684,14 @@ def _record(rec: Mapping) -> str:
     if t.get("files_conditions"):
         cond += f' <span class="muted">· file names: {" · ".join(_e(c) for c in t["files_conditions"])}</span>'
     needs = len(rec.get("needs") or ())
+    from . import review_decisions as RD
+
+    doubted = any(d.get("open") for d in RD._doubt_notes(rec))
     summary = (f'<summary><span class="rt">{head}{by_files}</span><span class="rc">{cond}</span>'
                f'<span class="rm">{_plural(rec["measurements"], "measurement")} · {_e(t["label"])}</span>'
                f'<span class="rn">{_curve_line(rec)}'
-               + (f' <span class="need">{_plural(needs, "value")} needed</span>' if needs else "") + "</span></summary>")
+               + (f' <span class="need">{_plural(needs, "value")} needed</span>' if needs else "")
+               + (' <span class="muted">an answer worth a check</span>' if doubted else "") + "</span></summary>")
     return f'<details class="record">{summary}<div class="rb">{_record_detail(rec)}</div></details>'
 
 

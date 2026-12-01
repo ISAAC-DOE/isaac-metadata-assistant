@@ -1157,6 +1157,51 @@ no bundle format bump, no fill rule change. Supersedes the opt-in half of `DEC-1
   answers are asked; processing-method answers are never remembered; under pytest without `ISAAC_ANSWER_MEMORY`
   nothing is read or written. The truth plane is unedited; question ids are unchanged.
 
+### DEC-109
+*(2026-12-01; answers worth a check. The owner's direction; synthetic tests only, no real data, file or name is in the
+repository.)*
+
+**Warn, don't block: an answer the beamtime's own files say otherwise about is saved as given and flagged once.**
+Format 1.29.0, for the confirmation only; no fill rule change (fill rule set 9). Extends `DEC-96` (fill first, review at
+the end) and `DEC-100` (the final check). Spec `docs/superpowers/specs/2026-12-01-answer-doubts-design.md`; contract
+§9 "What 1.29.0 added" and §32.
+
+- **The owner's words (Krish, 1 Dec 2026), quoted:** "i agree w the warn and dont block", then "Save it, flag it".
+- **The decision.** Every answer is checked, by deterministic code, against this beamtime's own files and the X-ray
+  table the repo ships: it differs from a file value of the same fact the question did not show; its absorber edge
+  lies outside the scanned energies; its time is more than a day outside the beamtime's own file times; the sample's
+  formula does not hold the absorbing element. A failing check is a doubt. The answer is saved anyway; the reply says
+  "Recorded as you gave it. Worth a check: …" with the evidence; Claude reads it once and asks "is that right?" (after
+  several answers, the whole list once: "are these right?"). On yes, `isaac bundle doubts --confirm <id> --by <name>`
+  records it; on a new value the new answer is recorded and checked afresh. Claude never argues twice, never calls
+  it an error, never says an id. No doubt refuses, holds or changes an answer, and none affects whether a record
+  builds, validates or exports.
+- **Settled after the builder check (Claude's calls, 1 Dec 2026; Krish may override):**
+  1. A correction of the value the question showed is not a doubt: an answer is compared only with file evidence the
+     question did not show (another target or scope for the same fact, or the beamtime evidence of a missing value).
+  2. Doubts are worked out from the current bundle, never stored as a snapshot; the reply, the listing, the review,
+     its page and the final check compute them again, so a later correction or a re-import clears them correctly.
+     The review and its page show the open ones (the page as one "Left for you" item and beside each value) and the
+     confirmed ones ("You said this one stands: …"); the final check names every open one. None of them refuses.
+  3. A confirmation is tied to kind, target and value, not the evidence: a moved locator keeps it, a changed value
+     ends it; the `doubt_id` is a stable hash of the same three.
+  4. Only deterministic file evidence counts for the files check: parser values whose own line supports them — never
+     Claude's readings, anchored knowledge, fills, or values flagged `contradicts_locator`.
+  5. The scanned energy range comes only from evidence the bundle already holds (a processing result's merge grid,
+     the import's scanned-edge evidence); with none, the edge check does not run.
+  6. Bulk answers are confirmed together: one list, one question; the confirm takes several ids, and runs only on the
+     scientist's explicit yes after the list was read to them.
+  7. The formula check compares `sample.material.formula` (and `sample.material.name` only where it reads entirely as
+     a formula) with the absorber of every record group holding that sample's runs, only when at least one side is
+     the scientist's answer.
+  8. Doubts and confirmations stay local review information: never in a draft's evidence, a record or a sidecar.
+  9. Confirmations are ordinary decision entries of a new kind (`confirm_doubts`); the kind needed the format raised
+     to 1.29.0, and an older bundle reads as having no confirmations.
+- **Named residue:** a dry run or preview that quotes a file value records no exposure of it; the default engine
+  `isaac.xas.v1` states no merge energy grid, so the edge check runs there only from the scanned-edge evidence.
+- **Not changed:** the truth plane (`schema/`, `src/isaac_records`) is unedited; question ids are unchanged; every
+  value, colour and fill is as before.
+
 ### DEC-36 — Settings is grouped, not collapsed: "Advanced" is a label on a flat tablist
 *(2026-09-15, in response to the owner's "Settings simplified with developer material under
 Advanced")*

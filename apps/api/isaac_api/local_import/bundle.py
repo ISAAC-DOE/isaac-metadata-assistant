@@ -229,7 +229,14 @@ FORMAT_ID = "isaac.local-import-bundle"
 #: extends the folder's surname replacing the folder's fill. A run's corroboration that it was electrochemical cites its
 #: own section before a beamtime-wide line about the same fact (:func:`run_corroboration`). A 1.27.0 validator refuses
 #: the strength, the block and the rule, hence the version; :data:`FILL_RULE_SET` 9.
-FORMAT_VERSION = "1.28.0"
+#: 1.29.0 (DEC-109): ANSWERS WORTH A CHECK, CONFIRMED. An answer the beamtime's own files say otherwise about is saved as
+#: given and said once with its evidence (``answer_doubts``; derived, never stored). The scientist's yes that such an
+#: answer stands, after the list was read to them, is ONE experiment decision :data:`CONFIRM_DOUBTS_DECISION`
+#: (``bundle doubts --confirm <id> --by``; never ``decide``) whose ``value`` lists each confirmed doubt by kind, target
+#: and value key (:func:`doubt_confirmation_errors`). It changes no value, colour or fill, and stops applying the moment
+#: the answer's value changes. A 1.28.0 validator refuses the decision kind, hence the version; an older bundle holds
+#: none, so it reads as having no confirmations. No fill rule changed (:data:`FILL_RULE_SET` 9).
+FORMAT_VERSION = "1.29.0"
 #: The electrochemical control mode. Its allowed values are the official schema's enum (read at
 #: runtime by :func:`value_problem`); the schema's conditional rules key the set-point a record
 #: requires on it (:func:`required_record_paths`). Never defaulted, never derived.
@@ -255,7 +262,7 @@ VALUE_IDS_APPEND_FROM = "1.5.0"
 IMPORT_RULES_ADDED_IN: Mapping[str, tuple] = {
     "1.4.0": (("generic:ssrl_xdc_v1", "ssrl_xdc_scan_start_v1"),),
 }
-_VERSION_ORDER = ("1.0.0", "1.1.0", "1.2.0", "1.3.0", "1.4.0", "1.5.0", "1.6.0", "1.7.0", "1.8.0", "1.9.0", "1.10.0", "1.11.0", "1.12.0", "1.13.0", "1.14.0", "1.15.0", "1.16.0", "1.17.0", "1.18.0", "1.19.0", "1.20.0", "1.21.0", "1.22.0", "1.23.0", "1.24.0", "1.25.0", "1.26.0", "1.27.0", "1.28.0")
+_VERSION_ORDER = ("1.0.0", "1.1.0", "1.2.0", "1.3.0", "1.4.0", "1.5.0", "1.6.0", "1.7.0", "1.8.0", "1.9.0", "1.10.0", "1.11.0", "1.12.0", "1.13.0", "1.14.0", "1.15.0", "1.16.0", "1.17.0", "1.18.0", "1.19.0", "1.20.0", "1.21.0", "1.22.0", "1.23.0", "1.24.0", "1.25.0", "1.26.0", "1.27.0", "1.28.0", "1.29.0")
 #: A change a format version made that moves no eligibility and adds no import rule, but that the
 #: first save by a newer build still DISCLOSES in its ``format_upgrades`` entry (never silently).
 CHANGES_ADDED_IN: Mapping[str, str] = {
@@ -327,6 +334,7 @@ CHANGES_ADDED_IN: Mapping[str, str] = {
     "1.26.0": "1.26.0: the file-name counter deduced from a file sequence, yellow until confirmed (DEC-105)",
     "1.27.0": "1.27.0: common sense, yellow: operando, the logbook's one scale, reaction kind, weighed conditions (DEC-106)",
     "1.28.0": "1.28.0: anchored knowledge, yellow: the group, organization or facility long name, a formula's name (DEC-107)",
+    "1.29.0": "1.29.0: confirm_doubts, the scientist's yes that an answer worth a check stands (DEC-109)",
 }
 #: A field composed into a draft only beside another of the SAME run (interim decision for the
 #: set-point, pending domain-owner review; ``records.compose_group`` applies it). The CURRENT
@@ -2662,6 +2670,15 @@ def encode(bundle: Mapping) -> bytes:
 CONFIRMING_DECISIONS = frozenset({"confirm", "correct", "choose_reading", "provide_value", "approve"})
 #: Decisions that settle nothing: the target keeps the state its evidence supports.
 NEUTRAL_DECISIONS = frozenset({"defer"})
+#: 1.29.0 (DEC-109): the scientist's yes that the listed answers worth a check stand (``bundle doubts --confirm
+#: <id> --by``; never ``decide``), on the experiment; :func:`doubt_confirmation_errors` holds its shape.
+CONFIRM_DOUBTS_DECISION = "confirm_doubts"
+#: The most doubts one confirmation lists (a bulk import's whole list, read once, fits well inside it).
+MAX_DOUBTS_CONFIRMED = 500
+#: The kinds of answer worth a check (``answer_doubts``, which re-exports this tuple): one check each.
+DOUBT_KINDS = ("contradicts_files", "edge_not_scanned", "outside_beamtime_times", "absorber_not_in_formula")
+#: The longest value key a confirmation keeps; ``answer_doubts.value_key`` stands for a longer one by its hash.
+MAX_DOUBT_VALUE_KEY_CHARS = 300
 #: Which decisions each target kind accepts. ``isaac bundle decide`` refuses the rest.
 DECISIONS_BY_KIND: Mapping[str, frozenset[str]] = {
     "candidate": frozenset({"confirm", "correct", "reject", "defer"}),
@@ -2673,7 +2690,8 @@ DECISIONS_BY_KIND: Mapping[str, frozenset[str]] = {
     "processing_result": frozenset({"approve", "reject", "needs_changes", "defer", "select_athena_version"}),
     # `defer` (1.9.x polish): "I don't know" to the counter question — recorded, changes no grouping
     "experiment": frozenset({"set_counter_positions", "set_clock_time_zone", "set_not_counter_positions", "defer",
-                             "set_dose_reading", "set_environment_convention", "review", "submit_with_guesses"}),
+                             "set_dose_reading", "set_environment_convention", "review", "submit_with_guesses",
+                             CONFIRM_DOUBTS_DECISION}),
     # 1.6.0: a merge candidate is decided only to say its groups are DISTINCT; merging stays a
     # record-group decision (``merge --merge-with``)
     "merge_candidate": frozenset({"keep_apart"}),
@@ -6712,6 +6730,34 @@ def submit_decision_errors(d: Mapping) -> list[str]:
         out.append(f"decision: {did} {SUBMIT_WITH_GUESSES_DECISION} needs the 16-hex digest of the listing it accepted")
     if not d.get(SUBMIT_ITEMS_KEY) or not d.get(SUBMIT_RECORDS_KEY):
         out.append(f"decision: {did} {SUBMIT_WITH_GUESSES_DECISION} lists no value or no record")
+    return out
+
+
+_DOUBT_ITEM_KEYS = frozenset({"kind", "target", "value", "value_key"})
+
+
+def doubt_confirmation_errors(d: Mapping) -> list[str]:
+    """Why the decision ``d`` breaks the confirmation's contract (validator, 1.29.0): a confirm_doubts is for the
+    experiment, and its ``value`` lists 1 to :data:`MAX_DOUBTS_CONFIRMED` doubts, each exactly ``kind`` (one of
+    :data:`DOUBT_KINDS`), ``target`` (``{kind, id}``), ``value`` and ``value_key`` (text of at most
+    :data:`MAX_DOUBT_VALUE_KEY_CHARS` characters)."""
+    if not isinstance(d, Mapping) or d.get("decision") != CONFIRM_DOUBTS_DECISION:
+        return []
+    did, out = d.get("decision_id"), []
+    if (d.get("target") or {}).get("kind") != "experiment":
+        out.append(f"decision: {did} {CONFIRM_DOUBTS_DECISION} is for the experiment")
+    items = d.get("value")
+    if not isinstance(items, list) or not 1 <= len(items) <= MAX_DOUBTS_CONFIRMED:
+        return out + [f"decision: {did} {CONFIRM_DOUBTS_DECISION} lists 1 to {MAX_DOUBTS_CONFIRMED} doubts in its value"]
+    for n, item in enumerate(items):
+        target = item.get("target") if isinstance(item, Mapping) else None
+        key = item.get("value_key") if isinstance(item, Mapping) else None
+        if not (isinstance(item, Mapping) and set(item) == _DOUBT_ITEM_KEYS and item.get("kind") in DOUBT_KINDS
+                and isinstance(target, Mapping) and set(target) == {"kind", "id"}
+                and all(isinstance(target.get(k), str) and target.get(k) for k in ("kind", "id"))
+                and isinstance(key, str) and len(key) <= MAX_DOUBT_VALUE_KEY_CHARS):
+            out.append(f"decision: {did} {CONFIRM_DOUBTS_DECISION} item {n} is not a doubt (exactly kind, target "
+                       f"{{kind, id}}, value and a value_key of at most {MAX_DOUBT_VALUE_KEY_CHARS} characters)")
     return out
 
 
@@ -11820,6 +11866,7 @@ def validate_bundle(bundle: Any, *, max_errors: int = 50, encoded: bytes | None 
         # 1.21.0 (DEC-99): the end review binds items that exist, under a registered rule, with an evidence hash
         errors.extend(review_decision_errors(bundle, d))
         errors.extend(submit_decision_errors(d))  # 1.22.0 (DEC-100): the final check's yes
+        errors.extend(doubt_confirmation_errors(d))  # 1.29.0 (DEC-109): the yes that an answer worth a check stands
         if d.get("decision") == DOSE_READING_DECISION:
             problem = dose_reading_problem(d.get("value"))
             if problem is not None or (d.get("target") or {}).get("kind") not in ("record_group", "experiment"):

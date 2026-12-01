@@ -41,6 +41,7 @@ from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from typing import Any, Iterable, Mapping, Sequence
 
+from . import answer_doubts as AD
 from . import bundle as B
 
 #: The most file-name positions one counter answer names (the schema's ``positions`` maxItems).
@@ -3646,6 +3647,7 @@ def _would_say(statement: str | None) -> str | None:
     recorded: …"."""
     if not statement:
         return statement
+    statement = statement.replace(AD.WRITE_LEAD, AD.DRY_RUN_LEAD)  # a doubt is said as it would be recorded
     if statement.startswith("Nothing new recorded"):
         return "Nothing would be recorded" + statement[len("Nothing new recorded"):] + " Nothing was written."
     return f"Would record: {statement} Nothing was written."
@@ -3715,6 +3717,11 @@ def _decide_arguments(*, target_ids, decision, by, orcid, qc_status, element, ed
         raise MutationRefused("The yes to sending guesses is recorded by `isaac bundle upload <records_dir> --dry-run "
                               "--bundle <bundle_dir> --guesses-ok <digest> --by \"<your name>\"`, over the list of guesses "
                               "it showed; `decide` cannot record it. Nothing was recorded.")
+    if decision == B.CONFIRM_DOUBTS_DECISION:
+        # 1.29.0 (DEC-109): the yes that an answer worth a check stands is recorded over the list read to the scientist
+        raise MutationRefused("An answer worth a check is confirmed by `isaac bundle doubts <bundle_dir> --confirm <id> "
+                              "--by \"<your name>\"`, after the list was read to the scientist; `decide` cannot record "
+                              "it. Nothing was recorded.")
     if (decision == "defer" and value is not None and "experiment" in target_ids
             and not (clock_zone_defer and value == CLOCK_ZONE_DEFER_VALUE)):
         raise MutationRefused(EXPERIMENT_DEFER_VALUE_REFUSAL)
@@ -4396,6 +4403,22 @@ def record_decision(
             statement = " ".join([statement, *said[:3]] + ([f"(and {len(said) - 3} more)"] if len(said) > 3 else []))
         if result.get("confirmed_with_a_care_flag"):
             statement = f"{statement} {result['confirmed_with_a_care_flag']['statement']}"  # finding 12: named, with why
+        # ANSWERS WORTH A CHECK (answer_doubts): an answer that looks wrong is saved as given, and said once with its
+        # evidence. A check that fails says nothing: the answer stands whatever happens here.
+        try:
+            mine = set(recorded)
+            doubts = AD.write_doubts(bundle, [(tid, kind, obj) for tid, (kind, obj) in zip(target_ids, planned) if tid in mine],
+                                     decision=decision, value=value, element=element, edge=edge)
+            if doubts:
+                said = AD.doubt_sentence(doubts)
+                quoted = list(dict.fromkeys(e.get("candidate_id") for d in doubts for e in d.evidence
+                                            if isinstance(e, Mapping) and e.get("candidate_id")))
+                for cid in quoted:  # the parser values the sentence quotes are shown to the scientist
+                    record_exposure(bundle, "candidate", cid, AD.EXPOSURE_COMMAND)
+                result["doubts"] = [d.as_json() for d in doubts]
+                statement = f"{statement} {said}"
+        except Exception:  # noqa: BLE001 - a check never blocks a write
+            result.pop("doubts", None)
         return {"statement": statement, **result}
 
     return change(bundle)
