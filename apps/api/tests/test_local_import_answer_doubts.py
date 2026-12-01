@@ -537,7 +537,7 @@ def test_the_absorber_doubt_reads_plainly_and_its_key_names_both_sides(bdir):
     b = M.load(bdir); m = _miss(b, "sample.material.formula", "run-001")
     [d] = AD.absorber_not_in_formula(b, kind="missing_value", obj=m, value="IrO2")
     assert d.kind == "absorber_not_in_formula" and d.field_path == "sample.material.formula"
-    assert d.run_ids == ("run-001",) and d.value_key == "iro2|Ru K"
+    assert d.run_ids == ("run-001",) and d.value_key == "IrO2|Ru K"
     assert d.statement == ("01_01_ZZ1_acid_after500Cycling_filter10_100mV: the material 'IrO2' has no Ru in it, "
                            "but the absorber you gave for its group is Ru K")
     for word in ("doubt", "miss-", "g1", ".py", "answer_doubts", "xray"):
@@ -554,7 +554,7 @@ def test_a_formula_from_the_files_against_an_answered_absorber_targets_the_group
     name = next(c for c in b["candidates"] if c["target_field_path"] == "sample.material.name" and c["run_id"] == "run-001")
     name["value"] = "IrO2"                                  # the files' own name, which reads entirely as a formula
     [d] = AD.absorber_not_in_formula(b, kind="record_group", obj=g, element="Ru", edge="K")
-    assert d.target == {"kind": "record_group", "id": gid} and d.value == "Ru K" and d.value_key == "iro2|Ru K"
+    assert d.target == {"kind": "record_group", "id": gid} and d.value == "Ru K" and d.value_key == "IrO2|Ru K"
     assert d.field_path == "sample.material.name" and d.run_ids == ("run-001",)
     assert "the absorber you gave" in d.statement
     assert any(e.get("relative_path") for e in d.evidence)   # the file the name was read from, in the evidence
@@ -631,3 +631,69 @@ def test_odd_data_never_raises_in_the_absorber_check(bdir, monkeypatch):
     monkeypatch.setattr(X, "tables", boom)
     assert AD.formula_elements("IrO2") is None
     assert AD.absorber_not_in_formula(b, kind="missing_value", obj=m, value="IrO2") == []
+
+
+def _formula_in_dispute(b, *, decided=None):
+    """An invented formula candidate of run-001 the parser reads as IrO2, in a disagreement whose readings are IrO2
+    and RuO2; ``decided``: the reading the scientist confirmed on the disagreement (``None``: still open)."""
+    cand = {"candidate_id": "cand-9101", "run_id": "run-001", "target_field_path": "sample.material.formula",
+            "value": "IrO2", "observed_literals": ["IrO2"],
+            "evidence": [{"relative_path": "SYN_sample_sheet.txt", "locator": "line 3", "literal_value": "IrO2",
+                          "method": "deterministic_parser", "relation": "supports"}]}
+    conflict = {"conflict_id": "conf-9101", "candidate_id": "cand-9101", "run_ids": ["run-001"],
+                "readings": [{"reading_index": 0, "value": "IrO2"}, {"reading_index": 1, "value": "RuO2"}]}
+    b["candidates"].append(cand); b["conflicts"].append(conflict)
+    if decided is not None:
+        b["scientist_decisions"].append({"decision": "confirm", "value": decided,
+                                         "target": {"kind": "conflict", "id": "conf-9101"}})
+    return cand, conflict
+
+
+def _answer_absorber(b, gid, element="Ru", edge="K"):
+    b["scientist_decisions"].append({"decision": "set_absorber", "element": element, "edge": edge,
+                                     "target": {"kind": "record_group", "id": gid}})
+
+
+def test_a_disagreement_resolved_to_a_reading_with_the_absorber_is_no_doubt(bdir):
+    gid = _with_group(bdir); b = M.load(bdir); _formula_in_dispute(b, decided="RuO2"); _answer_absorber(b, gid)
+    assert AD.absorber_not_in_formula(b, kind="record_group", obj=_group(b, gid)) == []
+
+
+def test_a_disagreement_resolved_to_a_formula_without_the_absorber_is_one_doubt_on_the_disagreement(bdir):
+    gid = _with_group(bdir); b = M.load(bdir); _, conflict = _formula_in_dispute(b, decided="IrO2"); _answer_absorber(b, gid)
+    [d] = AD.absorber_not_in_formula(b, kind="record_group", obj=_group(b, gid))
+    assert d.target == {"kind": "conflict", "id": "conf-9101"} and d.value == "IrO2"
+    [d2] = AD.absorber_not_in_formula(b, kind="conflict", obj=conflict, value="IrO2")
+    assert d2.doubt_id == d.doubt_id                       # the same doubt, whichever side is read
+
+
+def test_an_open_disagreement_is_no_file_material(bdir):
+    gid = _with_group(bdir); b = M.load(bdir); _formula_in_dispute(b); _answer_absorber(b, gid)
+    # one reading holds Ru: the scientist has not chosen, so the files say nothing to set against the absorber
+    assert AD.absorber_not_in_formula(b, kind="record_group", obj=_group(b, gid)) == []
+    # the same candidate with no disagreement is file evidence, and it is checked
+    b["conflicts"] = [c for c in b["conflicts"] if c["conflict_id"] != "conf-9101"]
+    [d] = AD.absorber_not_in_formula(b, kind="record_group", obj=_group(b, gid))
+    assert d.target == {"kind": "record_group", "id": gid}
+
+
+def test_a_formula_key_keeps_its_case(bdir):
+    gid = _with_group(bdir); b = M.load(bdir); _answer_absorber(b, gid)
+    m = _miss(b, "sample.material.formula", "run-001")
+    [co] = AD.absorber_not_in_formula(b, kind="missing_value", obj=m, value="Co")
+    [c_o] = AD.absorber_not_in_formula(b, kind="missing_value", obj=m, value="CO")
+    assert co.value_key == "Co|Ru K" and c_o.value_key == "CO|Ru K" and co.doubt_id != c_o.doubt_id
+    assert AD.absorber_not_in_formula(b, kind="missing_value", obj=m, value=" Co ")[0].doubt_id == co.doubt_id
+
+
+def test_a_run_with_no_stem_or_label_is_named_by_its_file_never_its_id(bdir):
+    gid = _with_group(bdir); b = M.load(bdir); _answer_absorber(b, gid)
+    run = next(r for r in b["runs"] if r["run_id"] == "run-001")
+    run.pop("stem"); run.pop("label")
+    m = _miss(b, "sample.material.formula", "run-001")
+    [d] = AD.absorber_not_in_formula(b, kind="missing_value", obj=m, value="IrO2")
+    assert d.statement.startswith("01_01_ZZ1_acid_after500Cycling_filter10_100mV: the material 'IrO2'")
+    assert "run-001" not in d.statement
+    run["acquisition_source_id"], run["scans"] = None, []
+    [d] = AD.absorber_not_in_formula(b, kind="missing_value", obj=m, value="IrO2")
+    assert d.statement.startswith("one run of this group: the material 'IrO2'") and "run-" not in d.statement

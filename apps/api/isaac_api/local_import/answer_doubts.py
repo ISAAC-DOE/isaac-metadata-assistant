@@ -196,11 +196,14 @@ class Index:
             if c.get("candidate_id"):
                 self.candidates[c["candidate_id"]] = c
                 self.by_fact.setdefault((c.get("target_field_path"), c.get("run_id")), []).append(c)
-        #: candidate id -> the disagreements on it
+        #: candidate id -> the disagreements on it; conflict id -> the disagreement
         self.conflicts_of: dict[str, list[Mapping]] = {}
+        self.conflicts: dict[str, Mapping] = {}
         for cf in bundle.get("conflicts") or ():
             if cf.get("candidate_id"):
                 self.conflicts_of.setdefault(cf["candidate_id"], []).append(cf)
+            if cf.get("conflict_id"):
+                self.conflicts[str(cf["conflict_id"])] = cf
         #: the candidates a reading says the parser's own line does not support
         self.suspect = {str(t.get("id")) for i in bundle.get("ai_interpretations") or ()
                         if isinstance(i, Mapping) and i.get("strength") == B.CONTRADICTS_LOCATOR
@@ -511,6 +514,11 @@ def formula_elements(text: Any) -> frozenset[str] | None:
         return None
 
 
+def _formula_key(text: Any) -> str:
+    """A formula's normal form for a doubt's key: stripped, never casefolded (``Co`` is cobalt, ``CO`` is not)."""
+    return text.strip() if isinstance(text, str) else value_key(None, text)
+
+
 def _tabulated(element: Any) -> bool:
     from .readers import xray_tables as X
 
@@ -535,21 +543,34 @@ class _Answers:
 
 def _materials_of_run(bundle: Mapping, index: Index, answers_of: _Answers, run_id: str) -> list[dict]:
     """The materials ``run_id`` holds at :data:`MATERIAL_PATHS` that read as a formula: ``[{path, material, elements,
-    target (the answer's, or None for a file value), evidence}]``. An answer: a candidate's governing ``correct`` (a
-    rejected candidate is no material), a missing value's latest ``confirm``/``correct``. Else the value a parser
-    states (:func:`_file_reading`), and only when the files state one material for the fact. Fills never."""
+    target (the answer's, or None for a file value), evidence}]``. An answer: a candidate's governing ``correct``, or
+    any decision on its disagreement (a confirm there names the reading chosen; the answer targets the disagreement),
+    and a missing value's latest ``confirm``/``correct``; a rejected candidate is no material. Else the value a parser
+    states (:func:`_file_reading`), only when no undecided disagreement holds differing readings for it, and only when
+    the files state one material for the fact. Fills never."""
     out: list[dict] = []
     for path in MATERIAL_PATHS:
         answers: list[dict] = []
         read: list[dict] = []
         for cand in index.by_fact.get((path, run_id), ()):
             gov = B.candidate_decision(bundle, cand, answers_of.decision_of, answers_of.conflict_ids_of)
-            if gov is not None and gov.get("decision") == "reject":
+            kind = gov.get("decision") if gov is not None else None
+            if kind == "reject":
                 continue
-            if gov is not None and gov.get("decision") == "correct" and gov.get("value") is not None:
-                t = gov.get("target") or {}
-                answers.append({"material": gov["value"], "target": {"kind": t.get("kind"), "id": t.get("id")}})
-            elif (r := _file_reading(index, cand, path)) is not None:
+            t = (gov or {}).get("target") or {}
+            # a scientist's answer: a correction of the candidate, or any decision on its disagreement (a confirm there
+            # carries the reading chosen), read as the bundle reads it (``final_value``)
+            if kind == "correct" or (t.get("kind") == "conflict" and kind not in B.NEUTRAL_DECISIONS):
+                cf = index.conflicts.get(str(t.get("id")))
+                readings = cand.get("readings") or [r.get("value") for r in (cf or {}).get("readings") or ()
+                                                    if isinstance(r, Mapping)]
+                chosen = B.final_value(cand.get("value"), gov, readings)
+                if chosen is not None:
+                    answers.append({"material": chosen, "target": {"kind": t.get("kind"), "id": t.get("id")}})
+                continue
+            if _open_disagreement(index, answers_of, cand, path):
+                continue   # the files disagree on it and no one has chosen: no file material to set against an answer
+            if (r := _file_reading(index, cand, path)) is not None:
                 read.append(r[0])
         for m in answers_of.missing.get((path, run_id), ()):
             d = answers_of.decision_of.get(("missing_value", str(m["value_id"])))
@@ -561,6 +582,27 @@ def _materials_of_run(bundle: Mapping, index: Index, answers_of: _Answers, run_i
             if (elements := formula_elements(a["material"])) is not None:
                 out.append({"path": path, "elements": elements, **a})
     return out
+
+
+def _open_disagreement(index: Index, answers_of: _Answers, cand: Mapping, path: str) -> bool:
+    """Whether a disagreement on ``cand`` that no one has decided holds readings that differ (by normal form)."""
+    for cf in index.conflicts_of.get(cand.get("candidate_id") or "", ()):
+        if answers_of.decision_of.get(("conflict", str(cf.get("conflict_id")))) is not None:
+            continue
+        keys = {value_key(path, r.get("value")) for r in cf.get("readings") or ()
+                if isinstance(r, Mapping) and r.get("value") is not None}
+        if len(keys) > 1:
+            return True
+    return False
+
+
+def _run_words(bundle: Mapping, run: Mapping) -> str | None:
+    """How the sentence names a run: its stem, else its label, else the file it was acquired in (never an id)."""
+    if run.get("stem") or run.get("label"):
+        return run.get("stem") or run.get("label")
+    path_of = {x.get("source_id"): x.get("relative_path") for x in bundle.get("sources") or () if isinstance(x, Mapping)}
+    ids = [run.get("acquisition_source_id"), *(x.get("source_id") for x in run.get("scans") or () if isinstance(x, Mapping))]
+    return next((path_of[i] for i in ids if path_of.get(i)), None)
 
 
 def _groups_of_run(bundle: Mapping, run: Mapping) -> list[Mapping]:
@@ -593,7 +635,7 @@ def _absorber_of_group(bundle: Mapping, group: Mapping, answered: Mapping[str, M
     return got if _tabulated(got["element"]) and isinstance(got["edge"], str) else None
 
 
-def _formula_doubt(run: Mapping, material: Mapping, absorber: Mapping, group_id: str) -> Doubt | None:
+def _formula_doubt(bundle: Mapping, run: Mapping, material: Mapping, absorber: Mapping, group_id: str) -> Doubt | None:
     """The doubt one material and one absorber make, or ``None`` (the absorber is in the formula, or neither side is
     the scientist's answer)."""
     element, edge, answered = absorber["element"], absorber["edge"], absorber["answered"]
@@ -604,8 +646,8 @@ def _formula_doubt(run: Mapping, material: Mapping, absorber: Mapping, group_id:
         target, shown = material["target"], value
     else:
         target, shown = {"kind": "record_group", "id": group_id}, f"{element} {edge}"
-    stem = run.get("stem") or run.get("label")
-    statement = (f"{stem + ': ' if stem else ''}the material {value!r} has no {element} in it, but the absorber "
+    stem = _run_words(bundle, run)
+    statement = (f"{stem + ': ' if stem else 'one run of this group: '}the material {value!r} has no {element} in it, but the absorber "
                  f"{'you gave' if answered else 'the files suggest'} for its group is {element} {edge}")
     mat_ev = {"field_path": path, "run_id": run.get("run_id"), "material": value,
               "elements": sorted(material["elements"]),
@@ -613,7 +655,7 @@ def _formula_doubt(run: Mapping, material: Mapping, absorber: Mapping, group_id:
     if material.get("evidence"):
         mat_ev.update({k: material["evidence"].get(k) for k in ("candidate_id", "relative_path", "locator")})
     return make_doubt("absorber_not_in_formula", target=target, value=shown,
-                      value_key=f"{value_key(path, value)}|{element} {edge}", field_path=path,
+                      value_key=f"{_formula_key(value)}|{element} {edge}", field_path=path,
                       run_ids=(run["run_id"],), statement=statement,
                       evidence=[mat_ev, absorber["evidence"], {"source": EDGE_TABLE}])
 
@@ -674,7 +716,7 @@ def absorber_not_in_formula(bundle: Mapping, *, kind: str, obj: Mapping, value: 
             return []
         out: dict[str, Doubt] = {}
         for run, material, absorber, gid in pairs:
-            if (d := _formula_doubt(run, material, absorber, gid)) is not None:
+            if (d := _formula_doubt(bundle, run, material, absorber, gid)) is not None:
                 out.setdefault(d.doubt_id, d)
         return list(out.values())
     except (AttributeError, KeyError, OSError, TypeError, ValueError):
