@@ -13,7 +13,7 @@ import sys
 
 import pytest
 
-from tests_support_records import BY, pristine_bundle  # noqa: F401
+from tests_support_records import BY, REPO_ROOT, pristine_bundle  # noqa: F401
 from test_local_import_answer_doubts import _miss, _start, _temperature_pair, _with_group, bdir  # noqa: F401
 
 from isaac_api.local_import import answer_doubts as AD
@@ -381,6 +381,25 @@ def test_a_malformed_confirmation_is_refused_by_the_validator():
     assert B.doubt_confirmation_errors({**good, "value": [{**good["value"][0], "extra": 1}]})
     assert B.doubt_confirmation_errors({**good, "value": good["value"] * (B.MAX_DOUBTS_CONFIRMED + 1)})
     assert B.doubt_confirmation_errors({"decision_id": "d-2", "decision": "correct", "value": 3}) == []
+
+
+# --- the skill's rule, the contract note and DEC-109 (Task 8) --------------------------------------------------------
+
+SKILL = REPO_ROOT / ".claude" / "skills" / "isaac-historical-import"
+
+
+def test_the_skill_says_read_once_confirm_on_yes_never_argue():
+    ref = (SKILL / "reference" / "questions-and-decisions.md").read_text(encoding="utf-8")
+    sec = ref[ref.index("## Answers worth a check"):]
+    for words in ("once", "is that right?", "--confirm", "--by", "never argue", "never call it an error",
+                  "are these right?", "new value"):
+        assert words in sec, words
+    skill = (SKILL / "SKILL.md").read_text(encoding="utf-8")
+    assert len(skill.splitlines()) <= 250 and "worth a check" in skill
+    contract = (REPO_ROOT / "docs/local-import-bundle-contract.md").read_text(encoding="utf-8")
+    assert "What 1.29.0 added" in contract and "DEC-109" in contract
+    dec = (REPO_ROOT / "docs/superpowers/plans/ISAAC_PRODUCT_DECISIONS.md").read_text(encoding="utf-8")
+    assert "### DEC-109" in dec and "i agree w the warn and dont block" in dec and "Save it, flag it" in dec
 
 
 def test_a_bundle_with_nothing_worth_a_check_says_so_plainly(bdir):  # noqa: F811

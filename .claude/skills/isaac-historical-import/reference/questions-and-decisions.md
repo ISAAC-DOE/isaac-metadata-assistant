@@ -236,6 +236,39 @@ A potential goes into a record only beside its scale. Without the scale, the rec
 - ORCID only if they give one (`--orcid`). `--by` is the name from Step 1; never ask it twice.
 - QC status is asked when approving a curve (Step 6), not here.
 
+## Answers worth a check
+
+ISAAC checks every answer against this beamtime's own files and the X-ray table (bundle 1.29.0, DEC-109): a value
+the files state for the same fact that the question did not show; an absorber edge outside the energies the group
+was scanned over; a start or end time more than a day outside the beamtime's own file times; a formula that does not
+hold the absorbing element. An answer that fails one is **saved as given**, and the reply says "Recorded as you gave
+it. Worth a check: …" with `doubts` in the JSON (a dry run: "It would be recorded as you gave it."). A doubt holds
+nothing up: every record builds, validates and exports as before. Fills and processing-method answers are not checked.
+
+- **One answer:** read each doubt's `statement` once, in plain words, with the evidence it names (the file, the line,
+  the value the files read), then ask one question: "is that right?". Say the statement; never retype the evidence
+  or add your own.
+- **Several answers, or a bulk import** (`decide --answers`, a workbook, the question site, a template): the reply
+  holds ONE list, one line per answer the scientist gave, its runs named. Read the whole list once and ask one
+  question: "are these right?". Yes to all confirms all; the ones they name as wrong get new answers.
+- **On yes:** `<isaac> bundle doubts <bundle> --confirm <doubt_id> --by "<name>"`, with `--confirm` once per doubt
+  (several in one call; the ids are in the reply's `doubts`, or `<isaac> bundle doubts <bundle>` lists the open ones).
+  Run it only on the scientist's explicit yes, after the list was read to them; never on a silence or a yes to
+  something else. It changes no value, colour or fill, and that answer is not flagged again while its value stands.
+  Read back its `statement`.
+- **On a new value:** record the new answer the usual way (Recording, above). It is checked afresh; any doubt it
+  raises is read once, the same way.
+- **What to read aloud:** only the reply's `statement` and each doubt's own plain `statement`. The JSON of a reply,
+  of `bundle doubts` and of a confirm also carries `doubt_id`s, kinds, targets and evidence fields: they are for you,
+  to know what to confirm, and are never read out.
+- **"name no answer worth a check in this bundle now"** (code 6, listing the ids): addressed to you, not the
+  scientist. The answer changed since the list was read: run `bundle doubts` again, read that list to the scientist
+  again, and confirm from it.
+- **Not sure, or later:** leave it open. The review (Step 10) shows the open ones again.
+- Say it once and never argue twice: whatever the scientist says after the one question is the answer. The files
+  can be wrong too, so never call it an error or a mistake. Never say a doubt id, or any id or JSON field name: ids
+  are for the command only.
+
 ## Never
 
 Pick a side of a conflict, fill a required value with a plausible one, copy a beamtime fact onto a run for them,
