@@ -658,7 +658,7 @@ def page_data(bundle_dir: Path) -> dict:
             why = ("your files disagree about it" if m in (comp.get("disagreements") or ()) else
                    "from an approved curve" if from_curve else "nobody stated it")
             row = {"path": m["path"], "field": RV.field_words(m["path"]), "value": "—", "colour": B.COLOUR_RED,
-                   "label": "needs", "ask": _curve_ask(m["path"]) if from_curve else _ask(m["path"]),
+                   "label": "needs", "from_curve": from_curve, "ask": _curve_ask(m["path"]) if from_curve else _ask(m["path"]),
                    "source": {"text": why}, "section": section_of(m["path"])}
             if from_curve and curve_taken and m["path"] == "measurement.qc.status" and remarks:
                 row.update(ask=ONE_BY_ONE_ASK, one_by_one=True,
@@ -720,6 +720,8 @@ def page_data(bundle_dir: Path) -> dict:
                 continue
             row = first.setdefault("processing:none" if n.get("unprocessed") else n["path"],
                                    {"field": n["field"], "ask": n["ask"], "records": 0, "path": n["path"],
+                                    "why": (n.get("source") or {}).get("text"),
+                                    "from_curve": n.get("from_curve", False),
                                     **({"unprocessed": True} if n.get("unprocessed") else {})})
             row["records"] += 1
     questions_left: list[dict] = []
@@ -807,6 +809,9 @@ def page_data(bundle_dir: Path) -> dict:
     same = RS.same_keys(filled)
     for rec in records:
         rec["own_rows"] = RS.own_rows(rec, same)
+    shown_groupings = RD.grouping_exposures(bundle, asked_groups)
+    if shown_groupings:  # the readings a grouping decision prints are file values (as `bundle questions` records)
+        M.record_exposures(bundle_dir, [(shown_groupings, EXPOSURE_COMMAND)])
     decisions = RD.all_decisions(bundle, decision_questions, records, sorted(first.values(), key=lambda r: (-r["records"], r["field"])),
                                  asked_groups, checks, waiting=waiting_curves,
                                  remarked=[{**x, "picture": pictures.get(x["label"]) or {}} for x in one_by_one])
@@ -1400,6 +1405,9 @@ def _decisions_section(data: Mapping, ds: Sequence[Mapping]) -> list[str]:
         out.append('<p class="muted">Answer in the chat, in your own words or with the words an item gives. Claude '
                    "records each answer, builds the records again and writes this page again.</p>")
         out.append('<ol class="decisions">' + "".join(_decision_html(d) for d in ds) + "</ol>")
+    elif data.get("completeness_held"):
+        # review M3: never "nothing left" above records still held back
+        out.append("<p>Nothing to answer now; some records would still be held back when they are written (below).</p>")
     elif not data.get("questions_unread"):
         n = len((data.get("end_yes") or {}).get("curves") or ())
         out.append("<p>Nothing is left for you to answer." + (
@@ -1478,6 +1486,7 @@ def _value_cell(values: Sequence[Mapping], total: int) -> tuple[str, str]:
                         + (f' <span class="muted">(and {_plural(v["sources"] - 1, "other source")})</span>'
                            if v["sources"] > 1 else "") + "</li>")
     doubts = "".join(f'<span class="doubt open">{_e(t)}</span>' for v in values for t in v.get("doubts") or ())
+    doubts += "".join(f'<span class="doubt">{_e(t)}</span>' for v in values for t in v.get("confirmed") or ())
     more = (f'<span class="muted small">and {_plural(total - len(values), "more value")}, each in its record</span>'
             if total > len(values) else "")
     src = "".join(f'<div class="src1">{s}</div>' for s in dict.fromkeys(srcs))
@@ -1500,6 +1509,9 @@ def _filled_section(filled: Mapping, n_records: int) -> list[str]:
         rows = []
         for x in lines:
             cell, src = _value_cell(x["values"], x["total_values"])
+            if x.get("missing"):
+                cell += (f'<span class="muted small">not on {_plural(len(x["missing"]), "record")}: '
+                         f'{_e(", ".join(x["missing"]))}</span>')
             rows.append(f'<tr><th scope="row">{_e(x["field"])}</th><td class="v">{cell}</td><td class="s">{src}</td></tr>')
         out.append(f'<h3 class="sub">{title}</h3><table class="fill"><thead><tr><th scope="col">Field</th>'
                    f'<th scope="col">{col}</th><th scope="col">Where it came from</th></tr></thead><tbody>'
@@ -1669,10 +1681,16 @@ def render_page(data: Mapping) -> str:
     # the grouped lines are made from the records as they are now, so a note added to a row anywhere is on its line
     filled = RS.filled_fields(records)
     same = RS.same_keys(filled)
-    for rec in records:
-        rec.setdefault("own_rows", RS.own_rows(rec, same))
+    for rec in records:  # always from the rows as they are now (review M1: a note added after page_data)
+        rec["own_rows"] = RS.own_rows(rec, same)
     methods = data.get("methods") if data.get("methods") is not None else RS.methods_once(records)
     ds = list(data["decisions"] if data.get("decisions") is not None else _decisions_from_asks(data, records))
+    if not any(d.get("kind") == "doubts" for d in ds):
+        from . import review_decisions as RD
+
+        if (late := RD.doubt_decision(records)) is not None:  # review M1: notes added after page_data
+            ds.append(late)
+    unread = bool(data.get("questions_unread"))
     runs = int(data.get("runs") or 0)
     n_rec = len(records)
     yellow = sum(1 for k in ("same", "differ") for x in filled.get(k) or () for v in x["values"]
@@ -1680,12 +1698,15 @@ def render_page(data: Mapping) -> str:
     from_runs = f" from {_plural(runs, 'run')}" if runs else ""
     left = (f"{_plural(len(ds), 'thing')} {'is' if len(ds) == 1 else 'are'} left for you" if ds else
             "nothing is left for you to answer")
+    if unread:  # review I1: never "nothing left" when the questions could not be read
+        left = ((f"at least {left}" if ds else "what is left for you is not known yet")
+                + " (the questions could not be read just now, so there may be more)")
     parts = [f'<h1>Review: {_e(data.get("beamtime"))}</h1>',
              f'<p class="lede">{_plural(n_rec, "record")}{from_runs}: {left}. Everything else is filled, and each '
              "value says where it came from.</p>",
              '<ul class="status">'
              f'<li><span class="mark mark-red"><span class="dot" aria-hidden="true"></span>To answer</span> '
-             f'{_plural(len(ds), "item")}, listed first</li>'
+             f'{"at least " if unread else ""}{_plural(len(ds), "item")}, listed first</li>'
              f'<li><span class="mark mark-yellow"><span class="dot" aria-hidden="true"></span>To glance at</span> '
              f'{_plural(yellow, "value")}, taken in by your one “looks right”</li>'
              f'<li>{_plural(len(filled.get("same") or ()) + len(filled.get("differ") or ()), "field")} filled</li></ul>',
@@ -1729,7 +1750,7 @@ def write_page(bundle_dir: Path, out: Path | None = None) -> dict:
     target.parent.mkdir(parents=True, exist_ok=True)
     _atomic_write(target, render_page(data).encode("utf-8"))
     return {"page": str(target), "records": len(data["records"]), "totals": data["totals"],
-            "needs_you": len(data["decisions"]),
+            "needs_you": len(data["decisions"]), "questions_unread": bool(data.get("questions_unread")),
             "statement": (f"The review page is written: {target}. Open it for the scientist (on a Mac: open "
                           f"{json.dumps(str(target))}).")}
 

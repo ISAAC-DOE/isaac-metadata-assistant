@@ -1370,3 +1370,37 @@ def test_a_page_of_90_records_is_a_fraction_of_the_old_size():
     page = RP.render_page(_empty(records=[rec(i) for i in range(90)], decisions=[]))
     assert len(page.encode("utf-8")) < 800_000, len(page)
     assert page.count("SYN value 3") == 1 and page.count("added in quadrature") == 4  # each method said once
+
+
+def test_review_i1_unread_questions_never_open_the_page_with_nothing_left(clean, monkeypatch):
+    text = " ".join(RP.visible_text(RP.render_page(_empty(decisions=[], questions_unread=True))).split())
+    assert "nothing is left for you" not in text.lower() and "the questions could not be read" in text
+    bdir, _ = clean
+    R.build_records(bdir)
+
+    def broken(*a, **k):
+        raise RuntimeError("synthetic")
+
+    monkeypatch.setattr(Q, "consolidate", broken)
+    assert RP.write_page(bdir)["questions_unread"] is True
+
+
+def test_review_m1_a_note_added_after_page_data_still_reaches_the_decisions_and_the_record():
+    doubt = {"open": True, "text": "Worth a check: ZZ late note"}
+    recs = [_rec_with("ZZ_1", _value_row("sample.sample_form", "sample form", "film"))]
+    recs[0]["own_rows"] = []  # as page_data left it, before the note was added
+    recs[0]["rows"][0]["doubt"] = doubt
+    recs.append(_rec_with("ZZ_2", _value_row("sample.sample_form", "sample form", "powder")))
+    text = RP.visible_text(RP.render_page(_empty(records=recs, decisions=[])))
+    assert "1 answer of yours is worth a check" in text
+    assert text.count(doubt["text"]) == 3  # the decision, the grouped line, the record's own value
+    closed = {"open": False, "text": "Your answer, confirmed though ZZ"}
+    recs[1]["rows"][0]["doubt"] = closed
+    page = RP.render_page(_empty(records=recs, decisions=[]))
+    assert f'<span class="doubt">{closed["text"]}</span>' in page
+
+
+def test_review_m3_held_records_are_never_under_nothing_left():
+    out = {"held": 2, "held_records": 2, "held_groupings": 0, "conditions": {"the filter": 2}, "questions": 0}
+    text = RP.visible_text(RP.render_page(_empty(decisions=[], completeness_held=2, completeness=out)))
+    assert "Nothing is left for you to answer" not in text and "Nothing to answer now" in text

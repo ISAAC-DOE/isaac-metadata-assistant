@@ -144,6 +144,7 @@ def _context_evidence(questions: Sequence[Mapping]) -> list[dict]:
     quotes: list[dict] = []
     tables: list[dict] = []
     files: list[str] = []
+    dropped_tables = 0
     for q in questions:
         for it in q.get("context") or ():
             kind = it.get("kind")
@@ -165,10 +166,18 @@ def _context_evidence(questions: Sequence[Mapping]) -> list[dict]:
                     tables.append(_evidence(label, text=it.get("note"), table={
                         "columns": cols, "rows": [list(r) for r in it["rows"]][:MAX_ROWS],
                         "total": int(it.get("rows_total") or len(it["rows"]))}))
+                else:
+                    dropped_tables += 1
             elif kind == "example_files" and it.get("names"):
                 files += [str(n) for n in it["names"] if str(n) not in files]
-    out = [_evidence("From the logbook and files", quotes=quotes[:MAX_QUOTES])] if quotes else []
+    more = len(quotes) - MAX_QUOTES
+    out = [_evidence("From the logbook and files", quotes=quotes[:MAX_QUOTES],
+                     text=f"{_plural(more, 'more line')} from the files are about this; ask Claude to show them."
+                     if more > 0 else None)] if quotes else []
     out += tables
+    if dropped_tables:
+        out.append(_evidence("More from the files", text=f"{_plural(dropped_tables, 'more table')} of values "
+                             f"{'is' if dropped_tables == 1 else 'are'} about this; ask Claude to show them."))
     if files:
         out.append(_evidence("Files it is about", text=", ".join(files[:5])))
     return out
@@ -273,9 +282,18 @@ def field_decisions(needs_first: Sequence[Mapping], records: Sequence[Mapping]) 
                  if any(x.get("path") == path for x in rec.get("needs") or ())] if path else []
         known = known_values(records, path) if path else []
         ev = [e for e in (_known_evidence(known),) if e]
-        out.append(_decision("field", str(r.get("ask") or r.get("field")), about=(
-            f"The record needs it, and none of your files or answers says it ({_plural(n, 'record')}). "),
-            evidence=ev, say=[f"the {r.get('field')} is …" + (f" for all {n}" if n > 1 else "")], measurements=names))
+        title = str(r.get("ask") or r.get("field"))
+        if r.get("from_curve"):
+            # a value an approved curve gives: the answer is the curve's approval, never a value typed in
+            first = names[0] if names else "the measurement"
+            out.append(_decision("field", title, about=f"It comes from the processed curve, which waits for your look "
+                                 f"({_plural(n, 'record')}).", evidence=ev,
+                                 say=[f"approve the curve of {first}", f"reject the curve of {first}"], measurements=names))
+            continue
+        why = ("Your files disagree about it, and no answer settles it" if "disagree" in str(r.get("why") or "")
+               else "The record needs it, and none of your files or answers says it")
+        out.append(_decision("field", title, about=f"{why} ({_plural(n, 'record')}).", evidence=ev,
+                             say=[f"the {r.get('field')} is …" + (f" for all {n}" if n > 1 else "")], measurements=names))
     return out
 
 
@@ -286,9 +304,17 @@ _PLACE = re.compile(r"^(?P<file>.+?) @ (?P<line>line \d+)(?:.*?\((?P<scan>scan \
 _CHARS = re.compile(r"\s*\[chars [^\]]*\]")
 
 
+_SOURCE_ID = re.compile(r"\bsrc-\d+\b")
+
+
 def _place(said: str, label: str = "") -> str:
     """``"<file>, line N, scan M"`` from a witness (the file left out when it is the measurement's own); another
-    place (a file-name token) with its file's own name and in words."""
+    place (a file-name token) with its file's own name and in words. Never a source id, a backtick or ``line:N``."""
+    said = re.sub(r"\bline:(\d+)", r"line \1", str(said).replace("`", ""))
+    if _SOURCE_ID.match(said):
+        said = _SOURCE_ID.sub("", said, count=1).lstrip(" @")
+        return _place(said, label) if " @ " in said else said
+    said = _SOURCE_ID.sub("a file", said)
     m = _PLACE.match(said)
     if not m:
         file, _, where = said.partition(" @ ")
@@ -303,6 +329,27 @@ def _conflicts(bundle: Mapping, g: Mapping) -> list[dict]:
         return list(B.group_condition_conflicts(bundle, g))
     except Exception:  # noqa: BLE001 - the decision then says why it is asked, without the readings
         return []
+
+
+def grouping_exposures(bundle: Mapping, groups: Sequence[Mapping]) -> list[tuple[str, str]]:
+    """``[(kind, id)]``: what the grouping decisions print from the files (each conflict whose readings they show, each
+    candidate of a group basis read two ways), to record as the page's exposures."""
+    by_id = {g["group_id"]: g for g in bundle.get("record_groups") or ()}
+    out: list[tuple[str, str]] = []
+    for item in groups:
+        g = by_id.get(item.get("group_id"))
+        if g is None:
+            continue
+        basis = g.get("basis") if isinstance(g.get("basis"), Mapping) else {}
+        for c in _conflicts(bundle, g):
+            if c.get("conflict_id"):
+                out.append(("conflict", str(c["conflict_id"])))
+                continue
+            for section in basis.values():
+                part = section.get(c.get("condition")) if isinstance(section, Mapping) else None
+                if isinstance(part, Mapping):
+                    out += [("candidate", str(cid)) for cid in part.get("candidate_ids") or ()]
+    return list(dict.fromkeys(out))
 
 
 def grouping_decisions(bundle: Mapping, groups: Sequence[Mapping], checks: Mapping) -> list[dict]:
@@ -349,7 +396,7 @@ def grouping_decisions(bundle: Mapping, groups: Sequence[Mapping], checks: Mappi
         say = [f"{first}: one record, its {cond} is {v}" for v in list(dict.fromkeys(readings_of_first))[:2]]
         say.append(f"leave {first} out")
         note = ("A measurement is never split into two records by scan. To leave some of its scans out of the curve, "
-                "say which, for example “leave out scans 10, 11 and 12 of " + first + "”."
+                "say which, for example “leave out scans … of " + first + "”."
                 + (" Say it for each measurement." if n > 1 else ""))
         out.append(_decision("grouping", title, about="Each reading below is a file's own words, with where it was read.",
                              evidence=evidence, say=say, say_note=note, measurements=labels))
@@ -383,7 +430,7 @@ def curve_decisions(waiting: Sequence[Mapping], remarked: Sequence[Mapping]) -> 
                   "status in your words, or a no.",
             evidence=[_evidence("The logbook remarks", quotes=[{"quote": x, "where": r["label"], "note": None}
                                                                for r in remarked for x in r.get("remarks") or ()][:12])],
-            say=[f"approve the curve of {first}, its QC status is valid", f"reject the curve of {first}"],
+            say=[f"approve the curve of {first}, its QC status is …", f"reject the curve of {first}"],
             measurements=[r["label"] for r in remarked],
             pictures=[{"label": r["label"], **r["picture"]} for r in remarked[:6] if r.get("picture")]))
     return out

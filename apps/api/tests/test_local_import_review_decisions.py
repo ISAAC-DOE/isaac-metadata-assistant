@@ -146,3 +146,54 @@ def test_page_data_carries_the_decisions_with_plain_words_and_records_what_they_
         assert d["title"] and (d["say"] or d["kind"] == "question")
     # every blocking question is in a decision (merged or alone), and none twice
     assert len(ds) <= len(data["questions_left"]) + len(data["needs_first"]) + len(data["groups_asked"]) + 2
+
+
+# --- the independent review's findings (1 Dec 2026) -----------------------------------------------------------------
+
+
+def test_review_i2_the_readings_a_grouping_prints_are_exposures(grouped):
+    from isaac_api.local_import import review_page as RP
+
+    b = M.load(grouped)
+    key = next(r["run_key"] for r in b["runs"] if r["run_id"] == CLEAN_RUN)
+    g = next(x for x in b["record_groups"] if key in x["member_run_keys"] and x["status"] in B.LIVE_GROUP_STATUSES)
+    conf = [c["conflict_id"] for c in B.group_condition_conflicts(b, g) if c.get("conflict_id")]
+    assert conf and set(("conflict", c) for c in conf) <= set(RD.grouping_exposures(b, [{"group_id": g["group_id"]}]))
+    RP.page_data(grouped)
+    pending = (grouped / M.PENDING_EXPOSURES_FILE).read_text()
+    assert all(c in pending for c in conf)
+
+
+def test_review_i4_a_curve_field_and_a_disagreement_are_worded_for_what_they_are():
+    recs = [_rec("ZZ01", ), _rec("ZZ02")]
+    recs[0]["needs"] = [{"path": "measurement.series"}]
+    [curve, disagree] = RD.field_decisions([
+        {"field": "processed curve", "ask": "Is the processed curve right? Approve it, or say what to change.",
+         "records": 1, "path": "measurement.series", "why": "from an approved curve", "from_curve": True},
+        {"field": "electrolyte", "ask": "What electrolyte was used?", "records": 2, "path": "context.electrolyte",
+         "why": "your files disagree about it", "from_curve": False}], recs)
+    assert "none of your files" not in curve["about"] and any("approve the curve of ZZ01" in s for s in curve["say"])
+    assert not any("processed curve is" in s for s in curve["say"])
+    assert "disagree" in disagree["about"] and "none of your files" not in disagree["about"]
+
+
+def test_review_i5_no_example_states_a_qc_status_or_made_up_scan_numbers(grouped):
+    [d] = RD.curve_decisions([], [{"label": "ZZ01", "remarks": ["the potentiostat jumped"]}])
+    assert not any("valid" in s for s in d["say"])
+    b = M.load(grouped)
+    key = next(r["run_key"] for r in b["runs"] if r["run_id"] == CLEAN_RUN)
+    g = next(x for x in b["record_groups"] if key in x["member_run_keys"] and x["status"] in B.LIVE_GROUP_STATUSES)
+    [gd] = RD.grouping_decisions(b, [{"label": "ZZ", "group_id": g["group_id"], "why": []}], {"items": []})
+    assert "10, 11 and 12" not in gd["say_note"] and "scans …" in gd["say_note"]
+
+
+def test_review_i6_quotes_a_merged_decision_cannot_show_are_counted():
+    ctx = [{"kind": "quote", "path": "ZZ_log.txt", "locator": f"line {i}", "quote": f"ZZ line {i}"} for i in range(5)]
+    [d] = RD.question_decisions(_bundle("ZZ01_a"), [_q(1, "What form was ZZ in?", context=ctx, runs=["ZZ01_a"])], [])
+    [ev] = [e for e in d["evidence"] if e["quotes"]]
+    assert len(ev["quotes"]) == 3 and "2 more lines" in (ev["text"] or "")
+
+
+def test_review_m8_where_it_was_read_shows_no_source_id_backtick_or_colon_locator():
+    assert RD._place("src-0001 @ line:3") == "line 3"
+    assert "`" not in RD._place("ZZ_log.txt @ header:`Filter`") and "src-" not in RD._place("src-0012 @ line 4")

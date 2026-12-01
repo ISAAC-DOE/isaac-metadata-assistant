@@ -37,7 +37,8 @@ def test_a_value_on_many_records_is_one_line_with_its_count_and_source():
     out = RS.filled_fields(_many())
     [fac] = [x for x in out["same"] if x["path"] == FAC]
     assert fac["values"] == [{"value": "SSRL", "records": 5, "colour": B.COLOUR_GREEN, "label": "answer",
-                              "source": {"text": "your answer on 1 Dec 2026"}, "sources": 1, "doubts": []}]
+                              "source": {"text": "your answer on 1 Dec 2026"}, "sources": 1, "doubts": [],
+                              "confirmed": []}]
     [koh] = [x for x in out["differ"] if x["path"] == KOH]
     assert [(v["value"], v["records"]) for v in koh["values"]] == [("KOH", 4), ("NaOH", 1)]
     assert koh["values"][0]["source"]["where"] == "ZZ_log.txt, line 1093"
@@ -103,10 +104,28 @@ def test_page_data_carries_the_grouped_values_and_each_records_own_rows(pristine
         assert len(rec["own_rows"]) + sum((r["path"], str(r["value"])) in shared for r in rec["rows"]) == len(rec["rows"])
 
 
-def test_a_field_some_records_carry_with_one_value_is_said_once_with_its_count():
+def test_a_field_a_third_of_the_records_lack_stays_in_each_records_own_values():
     recs = [_rec("ZZ1", _row(FORM, "sample form", "film")), _rec("ZZ2", _row(FORM, "sample form", "film")),
             _rec("ZZ3", _row(FAC, "facility", "SSRL"))]
     out = RS.filled_fields(recs)
-    [form] = [x for x in out["same"] if x["path"] == FORM]
+    [form] = [x for x in out["differ"] if x["path"] == FORM]
     assert form["values"][0]["records"] == 2
-    assert RS.own_rows(recs[0], RS.same_keys(out)) == []
+    assert [r["value"] for r in RS.own_rows(recs[0], RS.same_keys(out))] == ["film"]
+
+
+def test_review_i3_a_value_only_some_records_carry_stays_in_their_own_values():
+    recs = [_rec("ZZ1", _row(FORM, "sample form", "UNIQUE")), _rec("ZZ2", _row(FAC, "facility", "SSRL")),
+            _rec("ZZ3", _row(FAC, "facility", "SSRL"))]
+    out = RS.filled_fields(recs)
+    assert [x["path"] for x in out["same"]] == [] and RS.own_rows(recs[0], RS.same_keys(out))[0]["value"] == "UNIQUE"
+    # most records carry it and only a few do not: said once, naming the records without it
+    many = [_rec(f"ZZ{i}", _row(FORM, "sample form", "film")) for i in range(8)] + [_rec("ZZ8", _row(FAC, "facility", "SSRL"))]
+    out = RS.filled_fields(many)
+    [form] = [x for x in out["same"] if x["path"] == FORM]
+    assert form["missing"] == ["ZZ8"] and RS.own_rows(many[0], RS.same_keys(out)) == []
+
+
+def test_review_m2_a_confirmed_note_is_kept_apart_from_an_open_one():
+    recs = [_rec("ZZ1", _row(FORM, "sample form", "film", doubt={"open": False, "text": "Your answer, confirmed though ZZ"}))]
+    [line] = RS.filled_fields(recs)["same"]
+    assert line["values"][0]["doubts"] == [] and line["values"][0]["confirmed"] == ["Your answer, confirmed though ZZ"]

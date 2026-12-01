@@ -20,6 +20,9 @@ from typing import Any, Mapping, Sequence
 
 #: a field line shows at most this many values; the rest are counted
 MAX_VALUES = 8
+#: a field with one value is said once when every record carries it, or when at most this many (and at most a quarter
+#: of the records) do not: the line then names the records without it, and the others need not repeat it
+MAX_MISSING = 5
 SECTION_ORDER = ("Sample", "Conditions", "Measurement", "Processing", "Attribution", "Other")
 _NUMBER = re.compile(r"\d+(?:\.\d+)?")
 
@@ -29,8 +32,9 @@ def _source_key(src: Mapping) -> tuple:
 
 
 def filled_fields(records: Sequence[Mapping]) -> dict:
-    """``{"same": [Line], "differ": [Line], "optional": [{"field", "records"}]}``. ``same``: one value on every record
-    that carries the field (its count says how many do). A Line: ``{"field", "section", "path", "values": [{"value", "records", "colour", "label", "source",
+    """``{"same": [Line], "differ": [Line], "optional": [{"field", "records"}]}``. ``same``: one value, on every record
+    or on all but a few (:data:`MAX_MISSING`, at most a quarter), whose labels the line's ``missing`` names; a value
+    only some records carry stays in those records' own values (review I3). A Line: ``{"field", "section", "path", "values": [{"value", "records", "colour", "label", "source",
     "sources", "doubts"}], "total_values"}``, values most records first, at most :data:`MAX_VALUES`."""
     by_path: dict[str, dict] = {}
     for rec in records:
@@ -38,25 +42,36 @@ def filled_fields(records: Sequence[Mapping]) -> dict:
             line = by_path.setdefault(row["path"], {"field": row["field"], "section": row.get("section") or "Other",
                                                     "path": row["path"], "entries": {}, "records": set()})
             line["records"].add(id(rec))
+            line.setdefault("labels", set()).add(id(rec))
             key = (str(row["value"]), row.get("label"))
             e = line["entries"].setdefault(key, {"value": row["value"], "records": 0, "colour": row.get("colour"),
-                                                 "label": row.get("label"), "sources": Counter(), "src": {}, "doubts": []})
+                                                 "label": row.get("label"), "sources": Counter(), "src": {}, "doubts": [],
+                                                 "confirmed": []})
             e["records"] += 1
             sk = _source_key(row.get("source") or {})
             e["sources"][sk] += 1
             e["src"].setdefault(sk, dict(row.get("source") or {}))
             d = row.get("doubt")
-            if isinstance(d, Mapping) and d.get("text") and d["text"] not in e["doubts"]:
-                e["doubts"].append(str(d["text"]))
+            if isinstance(d, Mapping) and d.get("text"):
+                # an open note and one the scientist confirmed are kept apart (review M2)
+                kept = e["doubts"] if d.get("open") else e["confirmed"]
+                if d["text"] not in kept:
+                    kept.append(str(d["text"]))
     same, differ = [], []
+    n = len(records)
     for line in by_path.values():
         entries = sorted(line["entries"].values(), key=lambda e: (-e["records"], str(e["value"])))
         values = [{"value": e["value"], "records": e["records"], "colour": e["colour"], "label": e["label"],
                    "source": e["src"][e["sources"].most_common(1)[0][0]], "sources": len(e["sources"]),
-                   "doubts": e["doubts"]} for e in entries]
+                   "doubts": e["doubts"], "confirmed": e["confirmed"]} for e in entries]
         out = {"field": line["field"], "section": line["section"], "path": line["path"],
-               "values": values[:MAX_VALUES], "total_values": len(values)}
-        (same if len(values) == 1 else differ).append(out)
+               "values": values[:MAX_VALUES], "total_values": len(values), "missing": []}
+        lacking = n - len(line["records"])
+        if len(values) == 1 and (lacking == 0 or (lacking <= MAX_MISSING and lacking * 4 <= n)):
+            out["missing"] = [str((r.get("title") or {}).get("label")) for r in records if id(r) not in line["records"]]
+            same.append(out)
+        else:
+            differ.append(out)
     order = {s: i for i, s in enumerate(SECTION_ORDER)}
 
     def key(x: Mapping) -> tuple:
