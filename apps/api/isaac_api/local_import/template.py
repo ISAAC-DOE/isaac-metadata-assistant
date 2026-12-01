@@ -54,6 +54,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
+from . import answer_doubts as AD
 from . import bundle as B
 
 FORMAT_ID = "isaac.metadata_template"
@@ -2726,7 +2727,9 @@ def plan_and_record(bundle: dict, cells: Mapping, *, by: str, orcid: str | None,
     report: dict[str, list] = {"decisions": [], "clashes": [], "already": [], "tied": [], "stale": [], "refused": [],
                                "over_recorded": [],  # c15b H2: rulings the row asked for, recorded over the value now
                                "nowhere": list(cells["nowhere"]), "left_alone": [], "campaign_not_filled": [],
-                               "contradictions": []}
+                               "contradictions": [],
+                               # answers worth a check: each call's doubts, with the cell that gave them
+                               "doubts_raw": []}
     runs_by_id = {r["run_id"]: r for r in bundle["runs"]}
     contradicted: set[tuple[str, str]] = set()
     outcome_of: dict[tuple[str, str], str] = {}  # r3c MED-2: (cell, run) recorded with a header mention as a note
@@ -3204,6 +3207,8 @@ def plan_and_record(bundle: dict, cells: Mapping, *, by: str, orcid: str | None,
             continue
         recorded += res["recorded"]
         unchanged += res["unchanged"]
+        if res.get("doubts"):
+            report["doubts_raw"].append({"where": cell["cell"], "doubts": res["doubts"]})
     report["decisions"] = [d for d in report["decisions"] if d["target"]["id"] not in refused_targets]
     report["tied"] = [t for t in report["tied"] if t["target"]["id"] not in refused_targets]
     # a per-run slot whose answer was not recorded (refused, a clash) is never left behind as an empty question
@@ -3535,6 +3540,15 @@ def import_template(bundle_dir: Path, xlsx: Path, *, by: str, orcid: str | None 
             for row, w in zip(requests, would):
                 if w.get("answered_since"):
                     row["answered_since"] = w["answered_since"]
+    # answers worth a check: ONE list for the whole template, each line naming its cell
+    doubts = AD.bulk_summary(report.pop("doubts_raw"), applied=apply)
+    statement = ("PREVIEW: nothing was written. Add --apply to record these decisions." if not apply else
+                 "Recorded as scientist decisions (identity: self_reported_local_user, unverified)."
+                 if report["recorded_target_ids"] else
+                 "Nothing new recorded: no scientist decision" + (
+                     "; the vocabulary request(s) above were kept." if any(r.get("new") for r in requests) else "."))
+    if doubts is not None:
+        statement = f"{statement} {doubts['statement']}"
     return _as_text_dates({  # an invalid cell is shown as read, and a date cell reads as a datetime
         "applied": apply,
         "template": xlsx.name,
@@ -3584,11 +3598,8 @@ def import_template(bundle_dir: Path, xlsx: Path, *, by: str, orcid: str | None 
         # a beamtime-wide answer recorded here that a group's own, differing answer keeps from its record
         "not_reached": report["not_reached"],
         # c15b L2: an --apply that records no decision says so, never "Recorded as scientist decisions"
-        "statement": ("PREVIEW: nothing was written. Add --apply to record these decisions." if not apply else
-                      "Recorded as scientist decisions (identity: self_reported_local_user, unverified)."
-                      if report["recorded_target_ids"] else
-                      "Nothing new recorded: no scientist decision" + (
-                          "; the vocabulary request(s) above were kept." if any(r.get("new") for r in requests) else ".")),
+        "statement": statement,
+        **({"doubts": doubts} if doubts is not None else {}),
     })
 
 
@@ -3805,6 +3816,7 @@ def render_report(rep: Mapping, *, full: bool = False) -> str:
             "portal warns about each):")
         for x in rep["deprecated_terms"]:
             add(f"  {x['header']} {x['value']!r} in {len(x['cells'])} cell(s) ({_refs_shown(x['cells'])}): {x['note']}")
+    lines += AD.bulk_lines(rep.get("doubts"), applied=rep["applied"])
     if rep.get("replaces_or_contradicts_a_file_reading"):
         add("")
         add("Replaces or contradicts a file reading (one line each; read each back before --apply):")
@@ -3961,7 +3973,7 @@ def render_report(rep: Mapping, *, full: bool = False) -> str:
            if rep.get("not_reached") else "")
         + "."
     )
-    add(rep["statement"])
+    add(AD.without_summary(rep["statement"], rep.get("doubts")))
     if not full:
         add("(--full lists every decision and cell; --json prints the whole report.)")
     return "\n".join(lines)

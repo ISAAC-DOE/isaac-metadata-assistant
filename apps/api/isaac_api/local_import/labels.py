@@ -2080,7 +2080,6 @@ def decide(bundle: dict, asked: Mapping, *, decision: str, value: Any, only: Any
     and the other is not, or their file names share no word that can name a sample (r9). A later bulk answer that gives an electrode the id such a
     group holds is recorded and names it (``shares_id_with``). One decision per run's slot, through
     :func:`mutations.record_decision`."""
-    from . import answer_doubts as AD
     from . import mutations as M
     from . import questions as Q
 
@@ -2278,33 +2277,19 @@ def decide(bundle: dict, asked: Mapping, *, decision: str, value: Any, only: Any
         said += (" The scientist stated this group is the same physical sample as "
                  + ", ".join(sorted({j["with_file"] for j in joined})) + " (--same-sample)."
                  + (f" They confirmed it although {differ_text} ({NAMES_DIFFER_OK})." if differ else ""))
-    # answers worth a check (answer_doubts): the files as they read before this answer, read once; a check that fails
-    # says nothing and never stops the answer being saved
-    try:
-        index = AD.Index(bundle)
-        _ = index.filters  # read now, before the write: the files as the question showed them
-    except Exception:  # noqa: BLE001 - a check never blocks a write
-        index = None
-    slot_of = {m["value_id"]: m for m in slots.values()}
-    written: list[tuple[Mapping, Any]] = []
+    # answers worth a check (answer_doubts): each write says the doubts of the answers it recorded
+    # (mutations.record_decision); a check that fails says nothing and never stops the save
+    doubts: dict[str, dict] = {}
     try:
         for key, ids in targets.items():
             r = M.record_decision(bundle, target_ids=ids, decision=decision, value=value_of[key], by=by, orcid=orcid,
                                   note=_stamped(stamp, said, note))
             recorded += len(r.get("recorded") or ())
             unchanged += len(r.get("unchanged") or ())
-            written += [(slot_of[tid], value_of[key]) for tid in r.get("recorded") or () if tid in slot_of]
+            for d in r.get("doubts") or ():
+                doubts.setdefault(d["doubt_id"], d)
     finally:
         M.drop_unrecorded_slots(bundle, added)
-    doubts: dict[str, dict] = {}
-    if index is not None:
-        try:
-            for slot, v in written:
-                for d in AD.contradicts_files(bundle, kind="missing_value", obj=slot, decision=decision, value=v,
-                                              index=index):
-                    doubts.setdefault(d.doubt_id, d.as_json())
-        except Exception:  # noqa: BLE001 - a check never blocks a write: the answer stands, nothing is said
-            doubts = {}
     contradicts = list(dict.fromkeys(d["statement"] for d in doubts.values() if d["kind"] == "contradicts_files"))
     groups = [i["group_id"] for i, _ in write if i["group_id"]]
     n_runs = sum(len(runs) for i, runs in write if i["group_id"])

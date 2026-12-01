@@ -2500,6 +2500,7 @@ def _earlier_answer_note(args) -> str | None:
 
 
 def cmd_bundle_decide(args) -> int:
+    from . import answer_doubts as AD
     from . import answer_memory as AM
     from . import mutations as M
 
@@ -2551,11 +2552,16 @@ def cmd_bundle_decide(args) -> int:
 
         done = M.one_write(Path(args.bundle_dir), [(lambda a=a: guarded(a)) for a in answers])
         refused = [d for d in done if "refused" in d]
+        statement = (f"{len(done) - len(refused)} of {len(done)} answer(s) recorded with one write of the bundle"
+                     + (f"; {len(refused)} refused (each says why; nothing was recorded for them)" if refused else "")
+                     + ".")
+        # answers worth a check: ONE list for every answer of the file, each line naming its answer
+        doubts = AD.bulk_summary([{"where": f"answer {i + 1}", "doubts": (d.get("result") or {}).get("doubts") or []}
+                                  for i, d in enumerate(done)])
+        if doubts is not None:
+            statement = f"{statement} {doubts['statement']}"
         return {"answers": len(done), "recorded": len(done) - len(refused), "refused": len(refused),
-                "results": done,
-                "statement": (f"{len(done) - len(refused)} of {len(done)} answer(s) recorded with one write of the bundle"
-                              + (f"; {len(refused)} refused (each says why; nothing was recorded for them)"
-                                 if refused else "") + ".")}
+                "results": done, **({"doubts": doubts} if doubts is not None else {}), "statement": statement}
 
     def decide():
         note = _earlier_answer_note(args)

@@ -630,8 +630,9 @@ def _absorber_of_group(bundle: Mapping, group: Mapping, answered: Mapping[str, M
 
     d = answered.get(group["group_id"])
     if d is not None:
-        got = {"element": d.get("element"), "edge": d.get("edge"), "answered": True,
-               "evidence": {"group_id": group["group_id"], "absorber": f"{d.get('element')} {d.get('edge')}",
+        el, ed = absorber_form(d.get("element"), d.get("edge"))   # an answer in any case is the same absorber
+        got = {"element": el, "edge": ed, "answered": True,
+               "evidence": {"group_id": group["group_id"], "absorber": f"{el} {ed}",
                             "from": "the scientist's answer"}}
     else:
         sug = S.absorber_for_group(bundle, group)
@@ -731,3 +732,169 @@ def absorber_not_in_formula(bundle: Mapping, *, kind: str, obj: Mapping, value: 
         return list(out.values())
     except (AttributeError, KeyError, OSError, TypeError, ValueError):
         return []
+
+
+# --- the write paths ---------------------------------------------------------------------------------------------------
+
+#: how a write's reply says its doubts: the answer is recorded as given, then one line per doubt
+WRITE_LEAD = "Recorded as you gave it. "
+#: the same, said by a dry run or a preview, which records nothing
+DRY_RUN_LEAD = "It would be recorded as you gave it. "
+LINE_PREFIX = "Worth a check: "
+#: how many doubts one reply names; the rest are counted
+DOUBTS_SAID = 5
+#: the exposure a doubt records for each parser value its sentence quotes
+EXPOSURE_COMMAND = "answer check"
+#: the targets no check reads (a processing result, the experiment's own decisions, a merge, a run, a source)
+_UNCHECKED_KINDS = ("processing_result", "experiment", "merge_candidate", "run", "source")
+_VALUE_KINDS = ("candidate", "conflict", "missing_value")
+
+
+def absorber_form(element: Any, edge: Any) -> tuple[str | None, str | None]:
+    """An absorber answer in the X-ray table's own form, whatever case it was typed in: ``("pt", "l3")`` gives
+    ``("Pt", "L3")``. ``None`` for a half that is no text."""
+    el = element.strip() if isinstance(element, str) else ""
+    ed = edge.strip() if isinstance(edge, str) else ""
+    return (el[:1].upper() + el[1:].lower() if el else None), (ed.upper() if ed else None)
+
+
+def doubts_for(bundle: Mapping, *, kind: str, obj: Mapping, decision: str, value: Any, element: str | None = None,
+               edge: str | None = None, index: Index | None = None) -> list[Doubt]:
+    """Every doubt one answer raises, deduplicated by id: ``decision`` with ``value`` (or, for ``set_absorber`` on a
+    record group, ``element`` ``edge``) on ``obj``, a target of ``kind``. A value answer (``confirm`` or ``correct``
+    on a candidate, disagreement or missing value) meets checks 1, 3 and 4; an absorber answer checks 2 and 4. A
+    ``confirm`` of a candidate is an answer only when it carries a value of its own, other than the one the parser
+    states (a guess the scientist confirmed): it is then checked as a correction. A confirm on a disagreement picks a
+    file reading: only check 4 reads it. The other kinds of target are never checked."""
+    if kind in _UNCHECKED_KINDS:
+        return []
+    index = index or Index(bundle)
+    found: list[Doubt] = []
+    if kind == "record_group":
+        if decision != "set_absorber":
+            return []
+        el, ed = absorber_form(element, edge)
+        if el is None or ed is None:
+            return []
+        found += edge_not_scanned(bundle, group=obj, element=el, edge=ed, index=index)
+        found += absorber_not_in_formula(bundle, kind="record_group", obj=obj, element=el, edge=ed, index=index)
+    elif kind in _VALUE_KINDS:
+        if value is None or decision not in _ANSWER_DECISIONS:
+            return []
+        effective = decision
+        if kind == "candidate" and decision == "confirm":
+            if obj.get("value") is not None and same_answer(obj.get("target_field_path"), value, obj.get("value")):
+                return []   # the value the parser states, confirmed: no answer of the scientist's own
+            effective = "correct"
+        found += contradicts_files(bundle, kind=kind, obj=obj, decision=effective, value=value, index=index)
+        if not (kind == "conflict" and effective == "confirm"):
+            found += outside_beamtime_times(bundle, kind=kind, obj=obj, value=value, index=index)
+        found += absorber_not_in_formula(bundle, kind=kind, obj=obj, value=value, index=index)
+    out: dict[str, Doubt] = {}
+    for d in found:
+        out.setdefault(d.doubt_id, d)
+    return list(out.values())
+
+
+def confirmations(bundle: Mapping) -> dict[tuple[str, str, str, str], Mapping]:
+    """The doubts a scientist has confirmed ("checked: still right"), by ``(kind, target kind, target id, value
+    key)``. Nothing confirms one yet: the confirm decision comes with ``bundle doubts``."""
+    return {}
+
+
+def write_doubts(bundle: Mapping, recorded: Sequence[tuple[str, str, Mapping]], *, decision: str, value: Any,
+                 element: str | None, edge: str | None) -> list[Doubt]:
+    """The doubts the answers just recorded raise (``recorded``: ``(target id, kind, target)``), read from the bundle
+    as it now is with one :class:`Index`, with no doubt the scientist has already confirmed for that value on that
+    target, each once. A decision no check reads builds nothing. A check that fails says nothing: any error gives
+    ``[]``, and the answer stands."""
+    if decision not in (*_ANSWER_DECISIONS, "set_absorber") or not recorded:
+        return []
+    try:
+        index = Index(bundle)
+        confirmed = confirmations(bundle)
+        out: dict[str, Doubt] = {}
+        for _tid, kind, obj in recorded:
+            for d in doubts_for(bundle, kind=kind, obj=obj, decision=decision, value=value, element=element, edge=edge,
+                                index=index):
+                if (d.kind, d.target.get("kind"), d.target.get("id"), d.value_key) not in confirmed:
+                    out.setdefault(d.doubt_id, d)
+        return list(out.values())
+    except Exception:  # noqa: BLE001 - a check never blocks a write: the answer stands, nothing is said
+        return []
+
+
+def _statement_of(d: Doubt | Mapping) -> str:
+    return str(d.get("statement") if isinstance(d, Mapping) else d.statement)
+
+
+def doubt_sentence(doubts: Sequence[Doubt | Mapping]) -> str:
+    """What a write's reply says of its doubts: :data:`WRITE_LEAD`, then one line per sentence (a sentence several
+    doubts share, as one answer for a group's runs gives, is said once), at most :data:`DOUBTS_SAID`, the rest
+    counted. ``""`` for none."""
+    said = list(dict.fromkeys(_statement_of(d) for d in doubts))
+    if not said:
+        return ""
+    text = WRITE_LEAD + " ".join(f"{LINE_PREFIX}{s}." for s in said[:DOUBTS_SAID])
+    if len(said) > DOUBTS_SAID:
+        text += f" (and {len(said) - DOUBTS_SAID} more worth a check)"
+    return text
+
+
+def without_sentence(statement: Any, doubts: Sequence[Doubt | Mapping]) -> Any:
+    """``statement`` without the doubt sentence a write appended to it (as written, or as a dry run says it): a bulk
+    path says every doubt once, in its own list (:func:`bulk_summary`), never again in each answer's line."""
+    said = doubt_sentence(doubts) if doubts else ""
+    if not isinstance(statement, str) or not said:
+        return statement
+    for form in (said, DRY_RUN_LEAD + said[len(WRITE_LEAD):]):
+        statement = statement.replace(" " + form, "").replace(form, "")
+    return statement
+
+
+def bulk_summary(entries: Sequence[Mapping], *, applied: bool = True) -> dict | None:
+    """ONE list of the doubts several answers raised (a workbook, the question site, a template, ``--answers``):
+    ``entries`` are ``[{"where": the cell or answer, or None, "doubts": [doubt json]}]``. ``{"answers": the distinct
+    targets with a doubt, "total": the doubts, "items": each doubt with its "where", "statement"}``, or ``None`` when
+    no answer raised one. The statement names each sentence once (one answer for a group's runs gives one sentence for
+    several doubts), at most five, and asks for them to be read to the scientist once."""
+    items: list[dict] = []
+    seen: set[tuple[Any, str]] = set()
+    for entry in entries:
+        where = entry.get("where")
+        for d in entry.get("doubts") or ():
+            if (where, d.get("doubt_id")) in seen:
+                continue
+            seen.add((where, d.get("doubt_id")))
+            items.append({**d, "where": where})
+    if not items:
+        return None
+    answers = len({(str((d.get("target") or {}).get("kind")), str((d.get("target") or {}).get("id"))) for d in items})
+    parts = list(dict.fromkeys(f"{d['where'] + ': ' if d.get('where') else ''}{d.get('statement')}" for d in items))
+    one = answers == 1
+    statement = (f"{answers} answer{'' if one else 's'} {'is' if one else 'are'} worth a check (each "
+                 f"{'recorded' if applied else 'would be recorded'} as given): " + "; ".join(parts[:5])
+                 + (f"; and {len(parts) - 5} more" if len(parts) > 5 else "")
+                 + ". Read them to the scientist once and ask whether they are right.")
+    return {"answers": answers, "total": len(items), "items": items, "statement": statement}
+
+
+def without_summary(statement: Any, summary: Mapping | None) -> Any:
+    """A bulk report's statement without its :func:`bulk_summary` sentence, for a text report that prints the list
+    itself (:func:`bulk_lines`): the doubts are printed once."""
+    if not isinstance(statement, str) or not summary:
+        return statement
+    return statement.replace(" " + summary["statement"], "").replace(summary["statement"], "")
+
+
+def bulk_lines(summary: Mapping | None, *, applied: bool = True) -> list[str]:
+    """The plain-text list a bulk path's report prints: a ``Worth a check:`` heading and one line per sentence."""
+    if not summary:
+        return []
+    n = summary["answers"]
+    out = ["", f"Worth a check: {n} answer{'' if n == 1 else 's'}, each {'recorded' if applied else 'would be recorded'} "
+               "as given (read them to the scientist once and ask whether they are right):"]
+    for line in dict.fromkeys(f"  {d['where'] + ': ' if d.get('where') else ''}{d.get('statement')}"
+                              for d in summary.get("items") or ()):
+        out.append(line)
+    return out

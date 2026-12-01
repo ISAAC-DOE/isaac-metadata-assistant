@@ -348,6 +348,16 @@ def test_a_typed_filter_the_files_contradict_is_named(bdir):
     assert "files read 10" in out["statement"] and _slot(b, L.FILTER_PATH, E1[0]) == "filter20"
 
 
+def test_a_label_answer_reports_the_filter_doubt_from_the_write(bdir):
+    b = M.load(bdir)
+    out = L.decide(b, _lq(b, "filter"), decision="correct", value="filter20", only=f"group:{_gid(b, E1[0])}",
+                   note=None, **BY)
+    assert out["doubts"] and {d["kind"] for d in out["doubts"]} == {"contradicts_files"}
+    assert all(d["target"]["kind"] == "missing_value" for d in out["doubts"])
+    assert len(out["contradicts_files"]) == 1 and "files read 10" in out["contradicts_files"][0]
+    assert not any("contradicts the files" in (d.get("note") or "") for d in b["scientist_decisions"])
+
+
 def test_a_group_scope_shows_only_that_groups_row():
     q = {"question_id": "Q-0000000001", "label": "filter", "kind": L.KIND, "target_field_path": L.FILTER_PATH,
          "applies_to": {"groups": 2}, "targets": [{"kind": "run", "id": "r1"}, {"kind": "run", "id": "r2"}],

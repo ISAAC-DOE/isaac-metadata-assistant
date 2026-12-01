@@ -41,6 +41,7 @@ import tempfile
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
+from . import answer_doubts as AD
 from . import bundle as B
 from . import question_site as S
 from . import template as T
@@ -261,8 +262,10 @@ def _outcome(plan: Mapping, bundle_dir: Path, *, by: str, note: str, dry_run: bo
     except (M.MutationRefused, R.RecordsRefused) as exc:
         return {"outcome": "refused", "reason": str(exc), "code": getattr(exc, "code", None)}
     n = S._recorded(result)
+    doubts = list(result.get("doubts") or ()) if n else []
+    # the answer's doubts are said once, in the import's own list (answer_doubts.bulk_summary), not in its line
     return {"outcome": ("would_record" if dry_run else "recorded") if n else "already_recorded", "targets": n,
-            "statement": result.get("statement")}
+            "statement": AD.without_sentence(result.get("statement"), doubts), **({"doubts": doubts} if doubts else {})}
 
 
 def _judge(plan: Mapping, ctx: _Ctx, tmp: Path, *, by: str, note: str) -> dict:
@@ -419,6 +422,7 @@ def import_answers(bundle_dir: Path, answers: Path, *, site_data: Path, apply: b
             (lambda p=p, row=row: _outcome(p, bundle_dir, by=row["recorded_by"], note=p["_note"], dry_run=False))
             for row, p in todo])
         for (_row, p), outcome in zip(todo, got):
+            p.pop("doubts", None)   # the preview's doubts give way to what the write itself said
             p.update(outcome)
     for row in work:
         plans = row.pop("_plans")
@@ -427,7 +431,9 @@ def import_answers(bundle_dir: Path, answers: Path, *, site_data: Path, apply: b
                  "would_keep_vocabulary_request", "already_recorded")
         row["outcome"] = next(o for o in order if o in got)
         row["decisions"] = [{"command": p["command"], "outcome": p["outcome"],
-                             **{k: p[k] for k in ("statement", "reason", "targets", "request_id") if p.get(k) is not None}}
+                             **{k: p[k] for k in ("statement", "reason", "targets", "request_id") if p.get(k) is not None},
+                             **({"doubts": p["doubts"]} if p.get("doubts") and p["outcome"] in ("recorded", "would_record")
+                                else {})}
                             for p in plans]
         row["reason"] = next((p.get("reason") for p in plans if p.get("reason")), None)
     rows.sort(key=lambda r: r["entry"])
@@ -459,6 +465,12 @@ def import_answers(bundle_dir: Path, answers: Path, *, site_data: Path, apply: b
     else:
         statement = (f"Preview, nothing written: {outcomes.get('would_record', 0)} answer(s) would be recorded of "
                      f"{len(rows)} (the rest: {rest}). {len(notes)} note(s) to read. Add --apply to record (a copy first).")
+    # answers worth a check: ONE list for the whole import, each line naming its card (F5)
+    doubts = AD.bulk_summary([{"where": r.get("title") or f"answer {r['entry']}",
+                               "doubts": [x for d in r.get("decisions") or () for x in d.get("doubts") or ()]}
+                              for r in rows], applied=apply)
+    if doubts is not None:
+        statement = f"{statement} {doubts['statement']}"
     version_now = M.bundle_version(bundle_dir)
     return {
         "format": FORMAT_ID, "format_version": FORMAT_VERSION, "applied": apply, "answers_file": Path(answers).name,
@@ -468,6 +480,7 @@ def import_answers(bundle_dir: Path, answers: Path, *, site_data: Path, apply: b
                                            "changed_the_bundle": done if apply else 0, "would_change_the_bundle": planned,
                                            "notes": len(notes), "log_entries": len(given.get("log") or ())},
         "answers": rows, "notes": notes, **({"answer_memory": learned} if learned is not None else {}),
+        **({"doubts": doubts} if doubts is not None else {}),
     }
 
 
@@ -492,7 +505,9 @@ def _answer_said(r: Mapping) -> str:
 
 def render_report(rep: Mapping) -> str:
     out = [f"Question site answers: {rep['answers_file']} -> bundle {rep.get('title') or rep['bundle_id']} "
-           f"({'APPLIED' if rep['applied'] else 'preview: nothing written'})", rep["statement"]]
+           f"({'APPLIED' if rep['applied'] else 'preview: nothing written'})",
+           AD.without_summary(rep["statement"], rep.get("doubts"))]
+    out += AD.bulk_lines(rep.get("doubts"), applied=rep["applied"])
     for key, heading in _HEADINGS:
         mine = [r for r in rep["answers"] if r["outcome"] == key]
         if not mine:
