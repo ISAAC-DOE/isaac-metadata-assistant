@@ -842,7 +842,7 @@ def attach_doubts(bundle: Mapping, records: Sequence[dict]) -> dict:
     """Task 7 (DEC-109): put each answer worth a check beside its value. A doubt reaches every record of the live
     groups it is about (``answer_doubts.groups_of``); there it is the ``doubt`` (``{"open", "text"}``) of the row of
     its field, and, with no such row (an absorber's, a filter label's) or when an open note already holds that row, one
-    of the record's ``doubts``. Open: "Worth a check: …"; one the scientist said stands: "Your answer, confirmed though
+    of the record's ``doubts``. Open: "Worth a check: …"; one the scientist said stands: "You said this one stands:
     …". One answer for several runs of a record is one line naming them. Changes no colour, label or count. Returns
     ``{"open": open answers, "confirmed": confirmed answers, "lines": the open ones, one per answer, "quoted": the
     parser values the sentences quote}``; a check that fails leaves the page without notes."""
@@ -850,30 +850,41 @@ def attach_doubts(bundle: Mapping, records: Sequence[dict]) -> dict:
     from .records import FIELD_REMAP
 
     out: dict = {"open": 0, "confirmed": 0, "lines": [], "quoted": []}
+    # the whole block in one try (fix round 1, I-1): whatever part fails, the page shows the records without notes,
+    # and no record is left with half of them (the notes are put on copies first, then onto the records)
     try:
         now = AD.current_doubts(bundle)
+        confirmed = [d for d, _ in now["confirmed"]]
+        by_gid = {rec["group_id"]: rec for rec in records}
+        placed: list[tuple[dict, dict | None, dict]] = []   # (record, row or None, note)
+        taken: set[int] = set()
+        for is_open, ds in ((True, now["open"]), (False, confirmed)):
+            prefix = AD.OPEN_PREFIX if is_open else AD.CONFIRMED_PREFIX
+            per: dict[tuple, list] = {}
+            for d in ds:
+                for gid in AD.groups_of(bundle, d):
+                    if gid in by_gid:
+                        path = FIELD_REMAP.get(d.field_path, d.field_path) if d.field_path else None
+                        per.setdefault((gid, path), []).append(d)
+            for (gid, path), group in per.items():
+                rec = by_gid[gid]
+                note = {"open": is_open, "text": ". ".join(prefix + line for line in AD.said_lines(group))}
+                row = next((r for r in rec["rows"] if r["path"] == path), None) if path else None
+                if row is not None and row.get("doubt") is None and id(row) not in taken:
+                    taken.add(id(row))
+                    placed.append((rec, row, note))
+                else:
+                    placed.append((rec, None, note))
+        result = {"open": AD._answers(now["open"]), "confirmed": AD._answers(confirmed),
+                  "lines": AD.said_lines(now["open"]), "quoted": AD.quoted_candidates([*now["open"], *confirmed])}
     except Exception:  # noqa: BLE001 - the page still shows the records
         return out
-    confirmed = [d for d, _ in now["confirmed"]]
-    by_gid = {rec["group_id"]: rec for rec in records}
-    for is_open, ds in ((True, now["open"]), (False, confirmed)):
-        prefix = AD.OPEN_PREFIX if is_open else AD.CONFIRMED_PREFIX
-        per: dict[tuple, list] = {}
-        for d in ds:
-            for gid in AD.groups_of(bundle, d):
-                if gid in by_gid:
-                    path = FIELD_REMAP.get(d.field_path, d.field_path) if d.field_path else None
-                    per.setdefault((gid, path), []).append(d)
-        for (gid, path), group in per.items():
-            rec = by_gid[gid]
-            note = {"open": is_open, "text": ". ".join(prefix + line for line in AD.said_lines(group))}
-            row = next((r for r in rec["rows"] if r["path"] == path), None) if path else None
-            if row is not None and row.get("doubt") is None:
-                row["doubt"] = note
-            else:
-                rec.setdefault("doubts", []).append(note)
-    out.update(open=AD._answers(now["open"]), confirmed=AD._answers(confirmed), lines=AD.said_lines(now["open"]),
-               quoted=AD.quoted_candidates([*now["open"], *confirmed]))
+    for rec, row, note in placed:
+        if row is not None:
+            row["doubt"] = note
+        else:
+            rec.setdefault("doubts", []).append(note)
+    out.update(result)
     return out
 
 

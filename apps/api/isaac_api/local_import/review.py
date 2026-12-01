@@ -677,8 +677,11 @@ def review(bundle_dir: Path, *, fields: Sequence[str] | str | None = None, limit
     from . import answer_doubts as AD
 
     doubts = AD.review_block(bundle)
-    if doubts:
-        exposed += [("candidate", cid) for cid in AD.quoted_candidates([*doubts["open"], *doubts["confirmed"]])]
+    try:
+        if doubts:
+            exposed += [("candidate", cid) for cid in AD.quoted_candidates([*doubts["open"], *doubts["confirmed"]])]
+    except Exception:  # noqa: BLE001 - fix round 1, I-1: the review goes on without them
+        doubts = None
     if exposed:
         M.record_exposures(bundle_dir, [(exposed, EXPOSURE_COMMAND)])  # beside bundle.json, which a read never writes
     kinds = {k: sum(v["values"] for f in out["fields"] for v in f["values"] if v["kind"] == k) for _, _, k in SECTIONS}
@@ -988,6 +991,22 @@ def _witness_line(w: Mapping) -> str:
     return (f"\"{w['quote']}\"" + (f" ({where})" if where else "")) if w.get("quote") else where
 
 
+def _doubt_lines(doubts: Mapping) -> list[str]:
+    """The review's block of answers worth a check: the open ones (one line per answer, its runs named), then the ones
+    the scientist said stand."""
+    from . import answer_doubts as AD
+
+    out = [""]
+    n = doubts.get("answers") or len(doubts.get("lines") or ())
+    said = AD.open_sentence(n)
+    out.append(f"{said[:1].upper()}{said[1:]} (each is saved as you gave it and holds nothing back):"
+               if doubts.get("open") else "No answer of yours is worth a check now; the ones you said stand:")
+    out += [f"  {AD.OPEN_PREFIX}{line}." for line in doubts.get("lines") or AD.said_lines(doubts.get("open") or ())]
+    out += [f"  {AD.CONFIRMED_PREFIX}{line}." for line in
+            doubts.get("confirmed_lines") or AD.said_lines(doubts.get("confirmed") or ())]
+    return out
+
+
 def render(result: Mapping) -> str:
     """The plain listing: colleague wording, no ids."""
     lines: list[str] = []
@@ -1090,17 +1109,10 @@ def render(result: Mapping) -> str:
                          + (f". Curve: {s['plot']}" if s.get("plot") else "") + ".")
     doubts = result.get("doubts") or {}
     if doubts.get("open") or doubts.get("confirmed"):
-        from . import answer_doubts as AD
-
-        lines.append("")
-        n = doubts.get("answers") or len(doubts.get("lines") or ())
-        said = AD.open_sentence(n)
-        lines.append(f"{said[:1].upper()}{said[1:]} (each is saved as you gave it and holds nothing back):"
-                     if doubts.get("open") else "No answer of yours is worth a check now; the ones you said stand:")
-        for line in doubts.get("lines") or AD.said_lines(doubts.get("open") or ()):
-            lines.append(f"  {AD.OPEN_PREFIX}{line}.")
-        for line in doubts.get("confirmed_lines") or AD.said_lines(doubts.get("confirmed") or ()):
-            lines.append(f"  {AD.CONFIRMED_PREFIX}{line}.")
+        try:   # fix round 1, I-1: a block that cannot be said is left out; the listing is still printed
+            lines += _doubt_lines(doubts)
+        except Exception:  # noqa: BLE001
+            pass
     checks = result.get("data_checks") or []
     if checks:
         lines.append("")
@@ -1366,7 +1378,12 @@ def final_check(records_dir: Path, bundle_dir: Path | None = None) -> dict:
                   + PORTAL_COPY_NOTE) if n else
                  f"None of the {len(files)} record(s) carries a guess or a deduction you have not confirmed.")
     if open_doubts:
-        statement += " " + doubts_said(open_doubts)
+        try:   # fix round 1, I-1: a sentence that cannot be made is left out; the check goes on
+            said = doubts_said(open_doubts)
+        except Exception:  # noqa: BLE001 - never a reason to refuse the final check
+            said, open_doubts = "", []
+        if said:
+            statement += " " + said
     return {"items": items, "values": n, "guesses": kinds["guess"], "knowledge": kinds["knowledge"],
             "deductions": kinds["deduction"],
             "curves": kinds["curve"], "groupings": kinds["grouping"],
@@ -1380,10 +1397,6 @@ def final_check(records_dir: Path, bundle_dir: Path | None = None) -> dict:
             "statement": statement}
 
 
-#: the final check names at most this many answers worth a check, then counts the rest
-DOUBTS_NAMED = 5
-
-
 def _open_doubts(bundle_dir: Path) -> list[dict]:
     """The open answers worth a check of the bundle as it is now (doubt json), or ``[]``: a bundle that cannot be read,
     or a check that fails, says nothing here (the final check never stops on a doubt). The parser values their
@@ -1395,6 +1408,7 @@ def _open_doubts(bundle_dir: Path) -> list[dict]:
         with M.locked(bundle_dir):
             bundle = _load(bundle_dir)
         doubts = AD.current_doubts(bundle)["open"]
+        shown = [d.as_json() for d in doubts]
     except Exception:  # noqa: BLE001 - never a reason to refuse the final check
         return []
     try:
@@ -1402,7 +1416,7 @@ def _open_doubts(bundle_dir: Path) -> list[dict]:
             M.record_exposures(bundle_dir, [([("candidate", c) for c in quoted], FINAL_CHECK_COMMAND)])
     except Exception:  # noqa: BLE001 - the exposure is the record of a look, never a reason to hold the check
         pass
-    return [d.as_json() for d in doubts]
+    return shown
 
 
 #: the exposure command of the parser values the final check's answers worth a check quote
@@ -1410,16 +1424,15 @@ FINAL_CHECK_COMMAND = "bundle upload"
 
 
 def doubts_said(open_doubts: Sequence[Mapping]) -> str:
-    """F4: "2 of your answers are still worth a check: <line>; <line>." Each answer named (one line per answer, its runs
-    named: ``answer_doubts.said_lines``), at most :data:`DOUBTS_NAMED`, the rest counted. No id."""
+    """F4: "2 of your answers are still worth a check (<line>; <line>)." EVERY answer named, with no cap (ruling of fix
+    round 1: one answer for many runs is already one line, so each line is an answer the scientist should hear before
+    sending; the replies and the listing keep their cap). No id."""
     from . import answer_doubts as AD
 
     lines = AD.said_lines(open_doubts)
     if not lines:
         return ""
-    rest = len(lines) - DOUBTS_NAMED
-    return (f"{AD.open_sentence(AD._answers(open_doubts))}: " + "; ".join(lines[:DOUBTS_NAMED])
-            + (f"; and {rest} more" if rest > 0 else "") + ".")
+    return f"{AD.open_sentence(AD._answers(open_doubts))} ({'; '.join(lines)})."
 
 
 def values_sentence(n: int, kinds: Mapping[str, int]) -> str:
@@ -1455,14 +1468,18 @@ def final_check_question(check: Mapping) -> str:
             + f"). Send {'it' if one else 'them'} as {'it is' if one else 'they are'}, or check "
             f"{'it' if one else 'them'} first?"
             # Task 7 (DEC-109): the answers still worth a check, counted (the statement names each)
-            + (f" {open_sentence(check['open_doubts'])}." if check.get("open_doubts") else ""))
+            + (f" {said}." if check.get("open_doubts") and (said := open_sentence(check["open_doubts"])) else ""))
 
 
 def open_sentence(open_doubts: Sequence[Mapping]) -> str:
-    """The count sentence of the open answers worth a check (``answer_doubts.open_sentence``), by answer."""
+    """The count sentence of the open answers worth a check (``answer_doubts.open_sentence``), by answer; ``""`` when
+    it cannot be made (the question is still asked)."""
     from . import answer_doubts as AD
 
-    return AD.open_sentence(AD._answers(open_doubts))
+    try:
+        return AD.open_sentence(AD._answers(open_doubts))
+    except Exception:  # noqa: BLE001 - never a reason to stop the final check's question
+        return ""
 
 
 def render_final_check(check: Mapping, *, records_dir: str, bundle: str | None = None) -> str:

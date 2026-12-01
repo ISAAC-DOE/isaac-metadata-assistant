@@ -23,8 +23,8 @@ bottleneck, so this must never stall a session or a bulk import, and must not na
   words with its evidence (file and line, or the number it was compared with).
 - Claude reads each doubt out **once**, asks "is that right?", and on yes records a **confirmation**; on a
   new value it records the new answer, which is checked afresh.
-- The end review shows, per value: an open doubt ("worth a check: …"), or a confirmed one ("your answer,
-  confirmed though <evidence>"). The final "send these?" check names open doubts but does not stop.
+- The end review shows, per value: an open doubt ("worth a check: …"), or a confirmed one ("you said this one
+  stands: <statement>"; worded so in Task 7's fix round, it was "your answer, confirmed though <evidence>"). The final "send these?" check names open doubts but does not stop.
 - Every write path is covered: answers in the chat (`decide`, `decide --answers`), workbook import,
   question-site import, template import, label questions.
 
@@ -91,7 +91,7 @@ Further checks can be added later behind the same shape.
   it must work by `doubt_id` so Claude never retypes evidence.
 - **Correcting**: an ordinary new answer; the old doubts no longer apply to the current value.
 - **Review**: `review.py` and `review_page.py` (`field_source`, `review_page.py:97`) show "worth a check:
-  <statement>" for an open doubt and "your answer, confirmed though <statement>" for a confirmed one,
+  <statement>" for an open doubt and "you said this one stands: <statement>" for a confirmed one,
   computed from the bundle beside the value (not through the draft's evidence entries; see "Settled", 8). `final_check` (`review.py:1226`)
   lists open doubts in its question; it never refuses.
 - **Format**: see "Settled", 9.

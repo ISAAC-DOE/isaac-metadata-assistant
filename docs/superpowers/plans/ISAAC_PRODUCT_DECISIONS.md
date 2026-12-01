@@ -1182,7 +1182,7 @@ the end) and `DEC-100` (the final check). Spec `docs/superpowers/specs/2026-12-0
   2. Doubts are worked out from the current bundle, never stored as a snapshot; the reply, the listing, the review,
      its page and the final check compute them again, so a later correction or a re-import clears them correctly.
      The review and its page show the open ones (the page as one "Left for you" item and beside each value) and the
-     confirmed ones ("Your answer, confirmed though …"); the final check names each open one. None of them refuses.
+     confirmed ones ("You said this one stands: …"); the final check names every open one. None of them refuses.
   3. A confirmation is tied to kind, target and value, not the evidence: a moved locator keeps it, a changed value
      ends it; the `doubt_id` is a stable hash of the same three.
   4. Only deterministic file evidence counts for the files check: parser values whose own line supports them — never

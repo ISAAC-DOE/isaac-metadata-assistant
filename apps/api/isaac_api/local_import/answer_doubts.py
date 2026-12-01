@@ -1122,7 +1122,7 @@ def listing(bundle_dir: Path) -> dict:
 
 #: how a review, the review page and the final check begin an open doubt's line, and one the scientist said stands
 OPEN_PREFIX = LINE_PREFIX
-CONFIRMED_PREFIX = "Your answer, confirmed though "
+CONFIRMED_PREFIX = "You said this one stands: "
 
 
 def groups_of(bundle: Mapping, doubt: Doubt | Mapping) -> list[str]:
@@ -1157,18 +1157,18 @@ def review_block(bundle: Mapping) -> dict | None:
     answers (:func:`_answers`), "lines": the open ones, one line per answer, "confirmed_lines", "statement"}``, or
     ``None`` when no answer is worth a check and none was confirmed. Outside the listing and its digest: it binds
     nothing, holds nothing and refuses nothing; a check that fails gives ``None``."""
-    try:
+    try:   # the whole block: whatever part of it fails, the review goes on without it
         now = current_doubts(bundle)
+        if not now["open"] and not now["confirmed"]:
+            return None
+        confirmed = [d for d, _ in now["confirmed"]]
+        return {"open": [d.as_json() for d in now["open"]],
+                "confirmed": [confirmed_json(d, e) for d, e in now["confirmed"]],
+                "answers": _answers(now["open"]), "lines": said_lines(now["open"]),
+                "confirmed_lines": said_lines(confirmed),
+                "statement": listing_statement(now["open"], now["confirmed"])}
     except Exception:  # noqa: BLE001 - the review never stops on a check
         return None
-    if not now["open"] and not now["confirmed"]:
-        return None
-    confirmed = [d for d, _ in now["confirmed"]]
-    return {"open": [d.as_json() for d in now["open"]],
-            "confirmed": [confirmed_json(d, e) for d, e in now["confirmed"]],
-            "answers": _answers(now["open"]), "lines": said_lines(now["open"]),
-            "confirmed_lines": said_lines(confirmed),
-            "statement": listing_statement(now["open"], now["confirmed"])}
 
 
 def _brief(d: Doubt) -> dict:

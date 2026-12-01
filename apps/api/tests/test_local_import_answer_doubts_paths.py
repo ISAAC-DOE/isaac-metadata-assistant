@@ -502,7 +502,7 @@ def test_one_answer_for_many_runs_is_one_item_naming_the_runs(bdir):  # noqa: F8
     [item] = [x for x in page["decisions"] if x["kind"] == "doubts"]
     assert item["title"] == "2 answers of yours are worth a check" and len(item["notes"]) == 2
     assert AD.OPEN_PREFIX + runs_line in item["notes"]
-    assert RV.doubts_said(formula_only) == f"1 of your answers is still worth a check: {runs_line}."
+    assert RV.doubts_said(formula_only) == f"1 of your answers is still worth a check ({runs_line})."
 
 
 def test_an_absorber_doubt_with_no_row_is_the_records_own_note():
@@ -538,10 +538,77 @@ def test_doubts_never_reach_the_records_or_their_sidecars(ungrouped, tmp_path): 
     assert second["exported"] and not second["refused"], second["refused"]
     words = [*(d["statement"] for d in block["open"]), *(d["doubt_id"] for d in block["open"]),
              AD.OPEN_PREFIX.strip(), AD.CONFIRMED_PREFIX.strip(), "worth a check", "doubt", B.CONFIRM_DOUBTS_DECISION]
-    files = [p for d in (tmp_path / "records", tmp_path / "records2", bdir / R.DRAFTS_DIR) for p in d.rglob("*")
-             if p.is_file()]
+    folders = (tmp_path / "records", tmp_path / "records2", bdir / R.DRAFTS_DIR)
+    for folder in folders:   # Minor 6: each folder scanned holds files, so the scan below is not over nothing
+        assert any(p.is_file() for p in folder.rglob("*")), folder.name
+    assert all(any(folder.glob("*.evidence.json")) for folder in folders[:2])
+    files = [p for d in folders for p in d.rglob("*") if p.is_file()]
     assert sum(p.name.endswith(".evidence.json") for p in files) == 2 and any(p.suffix == ".json" for p in files)
     for p in files:
         text = p.read_text(encoding="utf-8", errors="replace")
         for w in words:
             assert w not in text, (p.name, w)
+
+
+# --- fix round 1: a check that fails anywhere never breaks the review, the page or the upload (I-1); every open answer
+# is named in the final check (I-2) -----------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("broken", ["said_lines", "groups_of", "_answers", "quoted_candidates"])
+def test_a_failing_doubt_step_never_breaks_the_page(pristine_bundle, tmp_path, monkeypatch, broken):  # noqa: F811
+    bdir, gid, _ = _clean_with_a_formula_doubt(pristine_bundle, tmp_path)
+
+    def boom(*a, **k):
+        raise RuntimeError("synthetic failure inside the doubts")
+
+    monkeypatch.setattr(AD, broken, boom)
+    data = RP.page_data(bdir)
+    assert data["doubts"] == {"open": 0, "confirmed": 0, "lines": []}
+    rec = next(r for r in data["records"] if r["group_id"] == gid)
+    assert not any(r.get("doubt") for r in rec["rows"]) and not rec.get("doubts")   # no half-placed notes
+    assert not any(d["kind"] == "doubts" for d in data["decisions"])
+    assert "<h2" in RP.render_page(data)
+
+
+@pytest.mark.parametrize("broken", ["said_lines", "_answers", "confirmed_json", "current_doubts"])
+def test_a_failing_doubt_step_never_breaks_the_review(pristine_bundle, tmp_path, monkeypatch, broken):  # noqa: F811
+    bdir, _, _ = _clean_with_a_formula_doubt(pristine_bundle, tmp_path)
+    AD.confirm(bdir, [d["doubt_id"] for d in AD.review_block(M.load(bdir))["open"]][:1], by=BY["by"])
+
+    def boom(*a, **k):
+        raise RuntimeError("synthetic failure inside the doubts")
+
+    monkeypatch.setattr(AD, broken, boom)
+    out = RV.review(bdir)
+    assert "doubts" not in out and out["records"] and "Next:" in RV.render(out)
+    # a block that cannot be said is left out of the text, the listing still printed
+    assert "Next:" in RV.render({**out, "doubts": {"open": [{"x": 1}], "lines": []}})
+
+
+@pytest.mark.parametrize("broken", ["said_lines", "_answers", "current_doubts", "open_sentence"])
+def test_a_failing_doubt_step_never_stops_the_upload(bdir, tmp_path, capsys, monkeypatch, broken):  # noqa: F811
+    _doubted(bdir); records = tmp_path / "records"; records.mkdir()
+
+    def boom(*a, **k):
+        raise RuntimeError("synthetic failure inside the doubts")
+
+    monkeypatch.setattr(AD, broken, boom)
+    capsys.readouterr()
+    assert cli.main(["bundle", "upload", str(records), "--dry-run", "--bundle", str(bdir)]) == 0
+    assert "still worth a check" not in json.loads(capsys.readouterr().out)["final_check"]["statement"]
+    check = RV.final_check(records, bdir)
+    assert "open_doubts" not in check or check["open_doubts"] == []
+    assert RV.final_check_question({**check, "values": 1, "guesses": 1, "deductions": 0, "open_doubts": [{}]})
+
+
+def test_the_final_check_names_every_open_answer_with_no_cap(bdir):  # noqa: F811
+    doubts = [{"kind": "contradicts_files", "target": {"kind": "candidate", "id": f"c{i}"},
+               "statement": f"SYN answer {i} reads otherwise"} for i in range(8)]
+    said = RV.doubts_said(doubts)
+    assert said.startswith("8 of your answers are still worth a check (") and "more" not in said
+    assert all(f"SYN answer {i} reads otherwise" in said for i in range(8))
+    assert ": SYN" not in said and said.count(":") == 0   # no double colon after the count
+
+
+def test_a_confirmed_answer_reads_plainly_as_the_scientists_own_word():
+    assert AD.CONFIRMED_PREFIX == "You said this one stands: "
