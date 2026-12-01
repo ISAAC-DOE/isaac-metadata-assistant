@@ -527,9 +527,10 @@ def test_an_absorber_doubt_with_no_row_is_the_records_own_note():
 from test_local_import_fill_first import _add_group, _reject_local_starts  # noqa: E402
 from test_local_import_fill_readings import _answer_the_required, imported, src, ungrouped  # noqa: E402,F401
 from test_local_import_guesses import _answer_scale, _portal  # noqa: E402
+from tests_support_records import fake_upstream_env  # noqa: E402,F401  (no portal validator in CI: the pinned clone's stand-in)
 
 
-def test_doubts_never_reach_the_records_or_their_sidecars(ungrouped, tmp_path):  # noqa: F811
+def test_doubts_never_reach_the_records_or_their_sidecars(ungrouped, tmp_path, fake_upstream_env):  # noqa: F811
     """Settled 8: an answer worth a check, open or confirmed, is local review information: no word of it reaches a
     draft, an exported record, its evidence file or the export index."""
     bdir = ungrouped  # noqa: F811
