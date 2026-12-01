@@ -16,17 +16,20 @@ Read this at Step 8. The section "Reading summary.md" is for Step 2.
 
 **Then the review page.** `<isaac> bundle review <bundle> --html` writes ONE file (default `<bundle>/review/index.html`;
 `--out <path>` elsewhere) and prints where: open it for the scientist (`open <path>` on macOS). It works opened from
-disk, sends nothing, and prints. It shows the counts per colour, a short "How to read this page" legend, what needs them
-first (one line per ask with its count, long lists of measurements behind "show the N"; a warned curve said once; the
-completeness hold only for what the asks do not settle; standards and alignment groups in a collapsed "Not records"
-note, never asked), the guesses to glance at, what the measured data shows (the shared ladder and gain assumption once),
-then every record, collapsed, with a one-line summary (sample, conditions, how many measurements, the count per colour)
-and, on a click, every field under plain headings (Sample, Conditions, Measurement, Attribution, Processing), what needs
-you first: a colour marker with its words ("From your files", "Your answer", "My guess", "Worked out", "Carried over",
-"Needs you", "Not stated — optional"), the value, where it came from (the derivation behind "why"); and the processed
-curve drawn small, with the scans kept and left out (its full plot is in the bundle's processing folder). The clean
-curves and the groupings I chose are not asks: a box at the end says the one "looks right" approves them; then "What
-happens next".
+disk, sends nothing, and prints. It opens with **"Left for you"**: a short numbered list of the decisions still open
+(each blocking question, a required value nobody stated, a grouping still asked, a curve with a warning or a logbook
+remark, records with no curve yet, an answer worth a check). Each item says what is asked in plain words, the evidence
+to answer it (the quoted logbook or file line with its file and line, the values per measurement, what the other
+records already say, an earlier beamtime's answer) and **"To answer, say for example"**: a few words the scientist can
+say to you. Questions asking the same field are ONE item over all their measurements: record each question it
+covers (`bundle questions` lists them). Then "Taken in by your one “looks right”" (the clean curves, the groupings I
+chose, the yellow values, each in one line); "What the records say" (one line per field across all the records: the
+same on every record, then different between records, each value with its record count, colour label and source);
+"The N records", one collapsed line each, opening to only what is that record's own (its values not on every record,
+what it still needs, its curve drawn small with the scans kept and left out, its measured numbers); "More, for a look"
+(the measured-data checks, standards and alignment scans that are not records, how each measured number is made, said
+once); then "What happens next". When the scientist answers an item in the chat, record it, build the records again
+and write the page again.
 Red is only what the record needs and nobody knows; grey is optional and not stated, nothing needed. Changes are made by
 telling you in the chat: record the answer, build the records again, and write the page again.
 **No record built:** `review --html` still writes the page (it shows what waits) and, like `review --json`, exits 1

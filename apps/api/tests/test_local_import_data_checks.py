@@ -456,8 +456,8 @@ def test_the_checks_render_on_the_page_and_never_as_needing_you():
     assert "What the measured data shows" in text
     assert "The spectrum barely changes across these potentials; is that expected?" in text
     assert DC.CROSS_BEAMTIME_SKIPPED in text
-    first = text.split("What needs you first", 1)[1].split("What the measured data shows", 1)[0]
-    assert "barely changes" not in first and "Nothing. Every record has what it needs." in first
+    first = text.split("Left for you", 1)[1].split("What the measured data shows", 1)[0]
+    assert "barely changes" not in first and "Nothing is left for you to answer." in first
 
 
 def test_rates_at_another_stated_gain_are_scaled_before_the_ladder_compares_them():
