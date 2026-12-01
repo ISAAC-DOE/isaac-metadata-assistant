@@ -787,9 +787,17 @@ def page_data(bundle_dir: Path) -> dict:
                   if rec["curve_remarks"]]
     from . import review_decisions as RD
 
+    from . import review_summary as RS
+
+    # 1 Dec 2026 (the concise page): each field once across the records, a record's own values, the methods once
+    filled = RS.filled_fields(records)
+    same = RS.same_keys(filled)
+    for rec in records:
+        rec["own_rows"] = RS.own_rows(rec, same)
     decisions = RD.all_decisions(bundle, decision_questions, records, sorted(first.values(), key=lambda r: (-r["records"], r["field"])),
                                  asked_groups, checks)
-    return {"beamtime": str(folder), "built": built, "decisions": decisions,
+    return {"beamtime": str(folder), "built": built, "decisions": decisions, "filled": filled,
+            "methods": RS.methods_once(records),
             "runs": len(bundle.get("runs") or ()), "stale": bool(stale), "records": records, "totals": totals,
             "needs_first": sorted(first.values(), key=lambda r: (-r["records"], r["field"])),
             "questions_left": questions_left, "questions_unread": questions_unread,
