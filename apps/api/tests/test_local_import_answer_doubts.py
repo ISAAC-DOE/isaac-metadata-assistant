@@ -412,3 +412,61 @@ def test_odd_data_never_raises_in_the_time_check(bdir):
     assert AD.outside_beamtime_times(b, kind="candidate", obj={}, value="2001-01-01T00:00:00Z") == []
     assert AD.outside_beamtime_times(b, kind="other", obj={}, value="2001-01-01T00:00:00Z") == []
     assert AD.outside_beamtime_times({}, kind="conflict", obj={"candidate_id": "x"}, value="0001-01-01T00:00:00Z") == []
+
+
+def _converted_bundle(tmp_path):
+    """A local-clock (BL4-3 kind) scan with the scientist's zone answered: the candidate now holds a converted UTC value."""
+    from test_local_import_xdc_start_time import _import, _zone, stamp, PATH
+
+    out = _import(tmp_path, {"SYN_cat_500mV_101_A.001": stamp("2099-07-14T10:00:00")})
+    _zone(out, "Pacific/Kiritimati")
+    b = M.load(out)
+    [c] = [c for c in b["candidates"] if B.is_local_clock_start(c)]
+    assert c["value"] == "2099-07-13T20:00:00Z"
+    return b, c, PATH
+
+
+def test_a_time_converted_with_the_scientists_zone_is_no_file_time(tmp_path, monkeypatch):
+    b, c, path = _converted_bundle(tmp_path)
+    assert AD.file_time_span(b) is None
+    m = {"value_id": "mv-x", "run_id": c["run_id"], "target_field_path": path}
+    assert AD.outside_beamtime_times(b, kind="missing_value", obj=m, value="2001-01-01T00:00:00Z") == []
+    # check 1: the converted value is not file evidence a beamtime-context answer could contradict
+    m["beamtime_context_candidate_ids"] = [c["candidate_id"]]
+    assert AD.contradicts_files(b, kind="missing_value", obj=m, decision="correct", value="2001-01-01T00:00:00Z") == []
+    # the bundle is a real test: were the converted value counted, both checks would speak
+    monkeypatch.setattr(B, "is_local_clock_start", lambda cand: False)
+    monkeypatch.setattr(AD, "_converted_with_a_zone", lambda cand: False)
+    assert AD.file_time_span(b) is not None
+    assert AD.outside_beamtime_times(b, kind="missing_value", obj=m, value="2001-01-01T00:00:00Z")
+    assert AD.contradicts_files(b, kind="missing_value", obj=m, decision="correct", value="2001-01-01T00:00:00Z")
+
+
+def test_file_time_span_never_raises_on_odd_candidates(bdir):
+    b = M.load(bdir)
+    b["candidates"] = [None, 7, {"candidate_id": "c1", "target_field_path": "x_utc", "value": "2100-01-01T00:00:00Z",
+                                 "evidence": "oops"}, {"candidate_id": "c2", "target_field_path": "y_utc",
+                                                       "value": "2100-01-01T00:00:00Z", "evidence": [None, 3]}]
+    assert AD.file_time_span(b) is None
+    assert AD.file_time_span({"candidates": 5}) is None
+
+
+def test_an_unzoned_file_time_is_not_counted(bdir):
+    b = M.load(bdir)
+    for c in b["candidates"]:
+        if str(c["target_field_path"]).endswith("_utc") and c["value"] is not None:
+            c["value"] = "2100-01-01T00:10:00"
+    assert AD.file_time_span(b) is None
+    d4 = _start(b, "run-001", local=True)
+    assert AD.outside_beamtime_times(b, kind="candidate", obj=d4, value="2001-01-01T00:00:00Z") == []
+
+
+def test_a_doubt_on_a_conflict_or_a_missing_value_names_that_target(bdir):
+    b = M.load(bdir); d4 = _start(b, "run-001", local=True)
+    conflict = {"conflict_id": "conf-x", "candidate_id": d4["candidate_id"], "run_ids": ["run-001"]}
+    [d] = AD.outside_beamtime_times(b, kind="conflict", obj=conflict, value="2001-01-01T00:00:00Z")
+    assert d.target == {"kind": "conflict", "id": "conf-x"} and d.run_ids == ("run-001",)
+    m = _miss(b, "timestamps.acquired_end_utc", "run-001")
+    [d] = AD.outside_beamtime_times(b, kind="missing_value", obj=m, value="2001-01-01T00:00:00Z")
+    assert d.target == {"kind": "missing_value", "id": m["value_id"]} and d.run_ids == ("run-001",)
+    assert d.field_path == "timestamps.acquired_end_utc"

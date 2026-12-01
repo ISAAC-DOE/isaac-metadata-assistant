@@ -208,6 +208,13 @@ class Index:
 # --- check 1: contradicts_files ----------------------------------------------------------------------------------------
 
 
+def _converted_with_a_zone(cand: Mapping) -> bool:
+    """Whether a line of ``cand`` was converted from a local clock time with a zone the scientist gave."""
+    return any(isinstance(n, Mapping) and n.get("step") == B.LOCAL_CLOCK_CONVERT_STEP
+               for e in cand.get("evidence") or () if isinstance(e, Mapping)
+               for n in e.get("normalization") or ())
+
+
 def _file_reading(index: Index, cand: Mapping, path: str | None) -> tuple[dict, list[Any]] | None:
     """The value ``cand`` plainly states as file evidence at ``path``, with the parser line that supports it, and the
     forms the files write it in (the value, then its observed literals: an answer matching any of them matches the
@@ -217,6 +224,8 @@ def _file_reading(index: Index, cand: Mapping, path: str | None) -> tuple[dict, 
     cid, reading = cand.get("candidate_id"), cand.get("value")
     if reading is None or cid in index.suspect or (_utc_path(path) and _instant(reading) is None):
         return None
+    if B.is_local_clock_start(cand) or _converted_with_a_zone(cand):
+        return None   # a local clock time the scientist's zone answer converted is no file time: the file has no zone
     lines = [e for e in cand.get("evidence") or () if e.get("method") == _FILE_METHOD
              and e.get("relation") == _FILE_RELATION and e.get("relative_path")]
     if not lines:
@@ -407,17 +416,20 @@ def file_time_span(bundle: Mapping, index: Index | None = None) -> tuple[tuple[d
     """The earliest and the latest time this beamtime's files state, each with the evidence that holds it
     (``{"candidate_id", "relative_path", "locator", "reading"}``); ``None`` when the files state no zoned time. Only
     deterministic parser values count (:func:`_file_reading`), never a decision, fill or Claude reading."""
-    index = index or Index(bundle)
-    found: list[tuple[datetime, dict]] = []
-    for cand in index.candidates.values():
-        path = cand.get("target_field_path")
-        if not _utc_path(path) or (read := _file_reading(index, cand, path)) is None:
-            continue
-        if (t := _instant(read[0]["reading"])) is not None:
-            found.append((t, read[0]))
-    if not found:
+    try:
+        index = index or Index(bundle)
+        found: list[tuple[datetime, dict]] = []
+        for cand in index.candidates.values():
+            path = cand.get("target_field_path")
+            if not _utc_path(path) or (read := _file_reading(index, cand, path)) is None:
+                continue
+            if (t := _instant(read[0]["reading"])) is not None:
+                found.append((t, read[0]))
+        if not found:
+            return None
+        return min(found, key=lambda x: x[0]), max(found, key=lambda x: x[0])
+    except (AttributeError, KeyError, OSError, OverflowError, TypeError, ValueError):
         return None
-    return min(found, key=lambda x: x[0]), max(found, key=lambda x: x[0])
 
 
 def outside_beamtime_times(bundle: Mapping, *, kind: str, obj: Mapping, value: Any,
