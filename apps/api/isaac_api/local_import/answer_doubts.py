@@ -23,10 +23,10 @@ CHECK 1, ``contradicts_files``
 ==============================
 
 The answer matches none of the deterministic file readings ISAAC holds for the same fact elsewhere: the other parser
-candidates of the same field and run (a correction of a candidate is never compared with the candidate it replaces),
-the beamtime-level candidates a missing value carries (``beamtime_context_candidate_ids``), and, for a filter label,
-the filter the run's record group reads (:func:`labels.filter_evidence_by_run`). Only a parser value whose own line
-supports it counts: never a Claude reading, anchored knowledge, a fill, or a parser value a reading says its locator
+candidates of the same field and run (a correction of a candidate is never compared with the candidate it replaces,
+nor with another reading that states the value it showed), the beamtime-level candidates a missing value carries
+(``beamtime_context_candidate_ids``), and, for a filter label, the filter the run's record group reads
+(:func:`labels.filter_evidence_by_run`). Only a parser value whose own line supports it counts: never a Claude reading, anchored knowledge, a fill, or a parser value a reading says its locator
 does not support (``contradicts_locator``).
 
 CHECK 2, ``edge_not_scanned``
@@ -426,6 +426,12 @@ def contradicts_files(bundle: Mapping, *, kind: str, obj: Mapping, decision: str
     else:
         others = [c for c in index.by_fact.get((path, obj.get("run_id")), ()) if c.get("candidate_id") != own_id]
     read = [r for c in others if (r := _file_reading(index, c, path)) is not None]
+    if kind == "candidate" and (shown := obj.get("value")) is not None:
+        # a reading that states the value the question showed (one instant written in the epoch line and in the
+        # converted clock time, say) is that value again: a correction of it is not set against it (Settled 1)
+        shown_key = value_key(path, shown)
+        read = [r for r in read if not (same_answer(path, r[0]["reading"], shown)
+                                        or value_key(path, r[0]["reading"]) == shown_key)]
     if not read or any(same_answer(path, value, f) for _, forms in read for f in forms):
         return []
     evidence = [e for e, _ in read]

@@ -897,3 +897,20 @@ def test_a_fixed_energy_scan_gives_no_range_and_raises_nothing(bdir):
     assert AD.scanned_range_of(entry) is None
     b["experiment"].setdefault("element_evidence", []).append(entry)
     assert AD.edge_not_scanned(b, group=g, element="Pt", edge="L3") == []
+
+
+def test_a_reading_equal_to_the_value_the_question_showed_is_not_set_against_its_correction(bdir):
+    # final review M-7 (Settled 1): the clock-time start, converted, shows the same instant the epoch line states;
+    # correcting it is a correction of the value the question showed, so the epoch line is not quoted back
+    b = M.load(bdir); d4, e2 = _start(b, "run-001", local=True), _start(b, "run-001", local=False)
+    assert AD.same_answer("timestamps.acquired_start_utc", e2["value"], "2099-12-31T16:10:00-08:00")
+    d4["value"] = "2099-12-31T16:10:00-08:00"          # the value the question showed, one instant with the epoch's
+    assert AD.contradicts_files(b, kind="candidate", obj=d4, decision="correct", value="2100-03-05T00:00:00Z") == []
+    # a file reading the question did not show still speaks, and only it is quoted
+    other = {"candidate_id": "cand-9301", "run_id": "run-001", "target_field_path": "timestamps.acquired_start_utc",
+             "value": "2100-01-01T05:00:00Z", "observed_literals": [],
+             "evidence": [{"relative_path": "SYN_log_001.txt", "locator": "line 7", "literal_value": None,
+                           "method": "deterministic_parser", "relation": "supports"}]}
+    b["candidates"].append(other)
+    [d] = AD.contradicts_files(b, kind="candidate", obj=d4, decision="correct", value="2100-03-05T00:00:00Z")
+    assert [e["candidate_id"] for e in d.evidence] == ["cand-9301"] and d.statement.startswith("SYN_log_001.txt")
