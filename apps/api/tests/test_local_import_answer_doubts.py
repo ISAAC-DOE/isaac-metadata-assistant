@@ -891,7 +891,9 @@ def test_a_fixed_energy_scan_gives_no_range_and_raises_nothing(bdir):
     gid = _with_group(bdir, grid_eV=(11200.0, 11200.0)); b = M.load(bdir); g = _group(b, gid)
     assert AD.scanned_ranges(b, g) == [] and AD.edge_not_scanned(b, group=g, element="Pt", edge="L3") == []
     key = next(r["run_key"] for r in b["runs"] if r["run_id"] == "run-001")
-    entry = _scanned_edge_entry(b, key, window=(11000.0, 11000.0), rng=(11000.0, 11000.0))
+    entry = _scanned_edge_entry(b, key)   # the importer's own wording, its range then narrowed to one energy
+    assert "from 11000 to 11500 eV" in entry["literal"]
+    entry["literal"] = entry["literal"].replace("from 11000 to 11500 eV", "from 11000 to 11000 eV")
     assert AD.scanned_range_of(entry) is None
     b["experiment"].setdefault("element_evidence", []).append(entry)
     assert AD.edge_not_scanned(b, group=g, element="Pt", edge="L3") == []
