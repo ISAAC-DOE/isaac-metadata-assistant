@@ -20,6 +20,7 @@ from isaac_api.local_import import bundle as B
 from isaac_api.local_import import cli
 from isaac_api.local_import import labels as L
 from isaac_api.local_import import mutations as M
+from isaac_api.local_import import suggestions as S
 
 
 @pytest.fixture()
@@ -251,3 +252,60 @@ def test_a_check_that_fails_never_stops_the_label_answer_being_saved(bdir, monke
     assert len(slots) == len(item["run_ids"])
     assert sum(1 for d in b["scientist_decisions"] if d["target"]["id"] in slots and d["value"] == "filter20") \
         == len(item["run_ids"])
+
+
+# --- check 2: edge_not_scanned ------------------------------------------------------------------------------------------
+
+
+def _with_group(bdir, grid_eV=(11100.0, 11400.0)):
+    """Record group g1 over run-001 and run-002, with a processing result whose merge step reports ``grid_eV``
+    (``None``: a result with no merge step, so no range is known)."""
+    b = M.load(bdir)
+    keys = [r["run_key"] for r in b["runs"] if r["run_id"] in ("run-001", "run-002")]
+    b["record_groups"].append({"group_id": "g1", "member_run_keys": keys, "status": "proposed"})
+    steps = [] if grid_eV is None else [
+        {"step": "merge", "params": {}, "flags": [],
+         "outcome": {"n_scans": 2, "grid_eV": list(grid_eV), "grid_from_source_id": b["sources"][0]["source_id"],
+                     "truncated_scans": []}}]
+    b["processing_results"].append({"result_id": "p1", "group_id": "g1", "steps": steps})
+    # written straight to bundle.json: a bare group and result are not schema-valid, and this check reads only the bundle
+    (bdir / B.BUNDLE_FILE).write_bytes(B.encode(b))
+    return "g1"
+
+
+def _group(b, gid):
+    return next(x for x in b["record_groups"] if x["group_id"] == gid)
+
+
+def test_an_absorber_edge_outside_the_scanned_grid_is_a_doubt(bdir):
+    gid = _with_group(bdir); b = M.load(bdir); g = _group(b, gid)
+    [d] = AD.edge_not_scanned(b, group=g, element="Pt", edge="L3")
+    assert d.kind == "edge_not_scanned" and d.target == {"kind": "record_group", "id": "g1"} and d.value == "Pt L3"
+    assert {"compared_with": 11564.0, "source": AD.EDGE_TABLE} in [dict(e) for e in d.evidence]
+    assert any(e.get("range_eV") == [11100.0, 11400.0] for e in d.evidence)
+    assert "11564 eV" in d.statement and "11100 to 11400 eV" in d.statement
+    assert AD.edge_not_scanned(b, group=g, element="Ir", edge="L3") == []
+    assert AD.edge_not_scanned(b, group=g, element="Pt", edge="M5") == []          # not in the table: not checked
+
+
+def test_no_known_range_means_no_check(bdir):
+    gid = _with_group(bdir, grid_eV=None); b = M.load(bdir); g = _group(b, gid)
+    assert AD.edge_not_scanned(b, group=g, element="Pt", edge="L3") == []
+
+
+def test_the_scanned_edge_evidence_the_import_keeps_gives_a_range(bdir):
+    gid = _with_group(bdir, grid_eV=None); b = M.load(bdir); g = _group(b, gid)
+    key = next(r["run_key"] for r in b["runs"] if r["run_id"] == "run-001")
+    entry = {"element": "Ir", "edge": "L3", "source_path": "SYN_scan_001.xdi", "run_key": key, "role": S.SCANNED_EDGE_ROLE,
+             "locator": "'Requested Energy' column, data rows 10..40",
+             "literal": "finest steps (0.25 eV) from 11200 to 11240 eV, inside a scan from 11000 to 11500 eV"}
+    assert AD.scanned_range_of(entry) == (11000.0, 11500.0)
+    b["experiment"].setdefault("element_evidence", []).append(entry)
+    assert AD.edge_not_scanned(b, group=g, element="Ir", edge="L3") == []
+    [d] = AD.edge_not_scanned(b, group=g, element="Pt", edge="L3")
+    assert any(e.get("relative_path") == "SYN_scan_001.xdi" for e in d.evidence)
+
+
+def test_unreadable_range_data_never_raises():
+    assert AD.scanned_range_of({"literal": None}) is None and AD.scanned_range_of({}) is None
+    assert AD.edge_not_scanned({}, group={"group_id": "g1"}, element="Pt", edge="L3") == []

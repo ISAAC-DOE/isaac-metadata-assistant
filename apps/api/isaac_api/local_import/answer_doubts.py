@@ -28,6 +28,14 @@ the beamtime-level candidates a missing value carries (``beamtime_context_candid
 the filter the run's record group reads (:func:`labels.filter_evidence_by_run`). Only a parser value whose own line
 supports it counts: never a Claude reading, anchored knowledge, a fill, or a parser value a reading says its locator
 does not support (``contradicts_locator``).
+
+CHECK 2, ``edge_not_scanned``
+=============================
+
+An absorber answer (element and edge) whose edge energy (``readers/xray_tables.py``) lies outside the energy range
+this record group was scanned over. The range comes only from evidence the bundle already holds: the energy grid of a
+processing result's merge step, and the scanned-edge evidence the import records for the group's runs. Where no range
+is known the check does not run, and an edge the table does not hold is not checked.
 """
 
 from __future__ import annotations
@@ -297,3 +305,83 @@ def contradicts_files(bundle: Mapping, *, kind: str, obj: Mapping, decision: str
                  f"you said {RV.value_words(path, value)}")
     return [make_doubt("contradicts_files", target=target, value=value, value_key=key, field_path=path,
                        run_ids=run_ids, statement=statement, evidence=evidence)]
+
+
+# --- check 2: edge_not_scanned -----------------------------------------------------------------------------------------
+
+EDGE_TABLE = "readers/xray_tables.py"
+_SCAN_NUMBER = r"[-+]?\d+(?:\.\d+)?(?:e[-+]?\d+)?"
+_SCANNED_RANGE = re.compile(rf"inside a scan from ({_SCAN_NUMBER}) to ({_SCAN_NUMBER}) eV", re.IGNORECASE)
+
+
+def scanned_range_of(entry: Mapping) -> tuple[float, float] | None:
+    """The scan range (eV) a scanned-edge evidence entry's ``literal`` states ("... inside a scan from A to B eV"), or
+    ``None`` when it states none."""
+    literal = entry.get("literal") if isinstance(entry, Mapping) else None
+    m = _SCANNED_RANGE.search(literal) if isinstance(literal, str) else None
+    if m is None:
+        return None
+    try:
+        lo, hi = float(m.group(1)), float(m.group(2))
+    except ValueError:
+        return None
+    return (lo, hi) if lo <= hi else None
+
+
+def scanned_ranges(bundle: Mapping, group: Mapping, index: Index | None = None) -> list[dict]:
+    """The energy ranges ``group`` was scanned over, from evidence the bundle holds: ``[{"range_eV": [lo, hi],
+    "relative_path", "locator"}]``. A processing result of the group (one that applies) with a merge step energy grid,
+    and each scanned-edge entry of the group's runs."""
+    out: list[dict] = []
+    gid, keys = group.get("group_id"), set(group.get("member_run_keys") or ())
+    path_of = {s.get("source_id"): s.get("relative_path") for s in bundle.get("sources") or () if isinstance(s, Mapping)}
+    for res in bundle.get("processing_results") or ():
+        if not isinstance(res, Mapping) or res.get("group_id") != gid or B.processing_not_applicable(res):
+            continue
+        for step in res.get("steps") or ():
+            outcome = step.get("outcome") if isinstance(step, Mapping) and step.get("step") == "merge" else None
+            grid = outcome.get("grid_eV") if isinstance(outcome, Mapping) else None
+            if (isinstance(grid, (list, tuple)) and len(grid) == 2
+                    and all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in grid) and grid[0] <= grid[1]):
+                out.append({"range_eV": [float(grid[0]), float(grid[1])],
+                            "relative_path": path_of.get(outcome.get("grid_from_source_id")),
+                            "locator": "merge step energy grid"})
+    from . import suggestions as _suggest
+
+    experiment = bundle.get("experiment")
+    for ev in (experiment.get("element_evidence") if isinstance(experiment, Mapping) else None) or ():
+        if (isinstance(ev, Mapping) and ev.get("role") == _suggest.SCANNED_EDGE_ROLE and ev.get("run_key") in keys
+                and (rng := scanned_range_of(ev)) is not None):
+            out.append({"range_eV": [rng[0], rng[1]], "relative_path": ev.get("source_path"), "locator": ev.get("locator")})
+    return out
+
+
+def edge_not_scanned(bundle: Mapping, *, group: Mapping, element: str, edge: str,
+                     index: Index | None = None) -> list[Doubt]:
+    """Check 2: the absorber ``element`` ``edge`` answered for ``group`` lies outside the span of the ranges the group was
+    scanned over (the union: fewer false alarms). No known range, or an edge the X-ray table does not hold: no doubt.
+    Never raises on missing or unreadable data."""
+    try:
+        from .readers import xray_tables as X
+
+        energy = X.edge_energy(element, edge)
+        gid = group.get("group_id")
+        if energy is None or not gid:
+            return []
+        ranges = scanned_ranges(bundle, group, index)
+        if not ranges:
+            return []
+        lo, hi = min(r["range_eV"][0] for r in ranges), max(r["range_eV"][1] for r in ranges)
+        if lo <= energy <= hi:
+            return []
+        keys = set(group.get("member_run_keys") or ())
+        run_ids = [r["run_id"] for r in bundle.get("runs") or () if r.get("run_key") in keys and r.get("run_id")]
+        where = next((r["relative_path"] for r in ranges if r.get("relative_path")), None)
+        statement = (f"the {element} {edge} edge is at {energy:g} eV ({EDGE_TABLE}), but {where or 'the scan'} was "
+                     f"scanned from {lo:g} to {hi:g} eV")
+        evidence = [{"compared_with": energy, "source": EDGE_TABLE}, *ranges]
+        value = f"{element} {edge}"
+        return [make_doubt("edge_not_scanned", target={"kind": "record_group", "id": gid}, value=value, value_key=value,
+                           field_path=None, run_ids=run_ids, statement=statement, evidence=evidence)]
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return []
