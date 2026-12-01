@@ -308,6 +308,7 @@ def test_the_cli_lists_and_confirms_several_ids(bdir, capsys):  # noqa: F811
     assert cli.main(["bundle", "doubts", str(bdir), "--by", BY["by"]]) == cli.EXIT_USAGE
     listed = AD.listing(bdir)
     assert listed["open"] == [] and {d["confirmed_by"] for d in listed["confirmed"]} == {BY["by"]}
+    assert listed["statement"] == "Nothing is worth a check now. 1 answer checked earlier: the scientist said it stands."
     assert all(d["decision_id"] and d["confirmed_utc"] for d in listed["confirmed"])
 
 
@@ -380,3 +381,8 @@ def test_a_malformed_confirmation_is_refused_by_the_validator():
     assert B.doubt_confirmation_errors({**good, "value": [{**good["value"][0], "extra": 1}]})
     assert B.doubt_confirmation_errors({**good, "value": good["value"] * (B.MAX_DOUBTS_CONFIRMED + 1)})
     assert B.doubt_confirmation_errors({"decision_id": "d-2", "decision": "correct", "value": 3}) == []
+
+
+def test_a_bundle_with_nothing_worth_a_check_says_so_plainly(bdir):  # noqa: F811
+    listed = AD.listing(bdir)
+    assert listed == {"open": [], "confirmed": [], "statement": "Nothing is worth a check now."}

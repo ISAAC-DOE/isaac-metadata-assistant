@@ -1059,14 +1059,17 @@ def confirmed_json(doubt: Doubt, entry: Mapping) -> dict:
             "confirmed_utc": entry.get("decided_utc"), "decision_id": entry.get("decision_id")}
 
 
+#: what the list says when no answer is worth a check (whichever check could have raised one)
+NOTHING_OPEN = "Nothing is worth a check now."
+
+
 def listing_statement(open_doubts: Sequence[Doubt], confirmed: Sequence[tuple[Doubt, Mapping]]) -> str:
     """The plain sentence of the list: the open answers, one line each (:func:`said_lines`), at most five, and how
     many the scientist already said stand. No id."""
     k = _answers([d for d, _ in confirmed])
-    earlier = (f" {k} more {'was' if k == 1 else 'were'} checked by the scientist, who said {_stands(k)}."
-               if k else "")
+    earlier = (f" {k} answer{'' if k == 1 else 's'} checked earlier: the scientist said {_stands(k)}." if k else "")
     if not open_doubts:
-        return "Nothing is worth a check: no answer stands that this beamtime's files say otherwise about." + earlier
+        return NOTHING_OPEN + earlier
     n, lines = _answers(open_doubts), said_lines(open_doubts)
     return (f"{n} answer{'' if n == 1 else 's'} {'is' if n == 1 else 'are'} worth a check (each recorded as given): "
             + "; ".join(lines[:DOUBTS_SAID]) + (f"; and {len(lines) - DOUBTS_SAID} more" if len(lines) > DOUBTS_SAID else "")
