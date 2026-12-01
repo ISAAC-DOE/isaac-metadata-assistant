@@ -523,15 +523,21 @@ MATERIAL_PATHS = ("sample.material.formula", "sample.material.name")
 #: a whole formula: element symbols, each with an optional count (``Ir0.5Ru0.5O2``); no brackets, charges or words
 _FORMULA = re.compile(r"(?:[A-Z][a-z]?(?:\d+(?:\.\d+)?)?)+")
 _SYMBOL = re.compile(r"[A-Z][a-z]?")
+#: what a formula holds that an acronym of one-letter symbols does not: a count, or a two-letter symbol
+_COUNT_OR_TWO_LETTERS = re.compile(r"\d|[A-Z][a-z]")
 _ANSWER_DECISIONS = ("confirm", "correct")
 
 
 def formula_elements(text: Any) -> frozenset[str] | None:
     """The element symbols ``text`` names when the whole of it reads as a formula, each symbol one the X-ray table
     (``readers/xray_tables.py``) holds; ``None`` otherwise (``"iridium oxide on carbon"``, ``"Ir(OH)3"``, ``"Xx2"``).
-    Case matters: ``Co`` is cobalt, ``CO`` carbon and oxygen."""
+    Case matters: ``Co`` is cobalt, ``CO2`` carbon and oxygen. Text made only of one-letter symbols with no count is
+    no formula: it is how acronyms are written (``BSCF``, ``PBSCF``, ``CP`` for carbon paper), and reading one as a
+    formula is a false alarm on a standard material name; the price is that ``CO``, ``BN`` or ``C`` is not read."""
     try:
         if not isinstance(text, str) or _FORMULA.fullmatch(text.strip()) is None:
+            return None
+        if not _COUNT_OR_TWO_LETTERS.search(text.strip()):
             return None
         from .readers import xray_tables as X
 

@@ -483,17 +483,38 @@ def test_a_doubt_on_a_conflict_or_a_missing_value_names_that_target(bdir):
 
 
 def test_only_a_whole_formula_is_read_as_one():
-    assert AD.formula_elements("IrO2") == {"Ir", "O"} and AD.formula_elements("O") == {"O"}
+    assert AD.formula_elements("IrO2") == {"Ir", "O"} and AD.formula_elements("O2") == {"O"}
     assert AD.formula_elements("Ir0.5Ru0.5O2") == {"Ir", "Ru", "O"}
     for text in ("iridium oxide on carbon", "Ir(OH)3", "Xx2", "", None, 12):
         assert AD.formula_elements(text) is None
 
 
 def test_element_symbols_are_read_by_case_and_a_name_that_is_not_purely_a_formula_is_not_one():
-    assert AD.formula_elements("CoO") == {"Co", "O"} and AD.formula_elements("CO") == {"C", "O"}
+    assert AD.formula_elements("CoO") == {"Co", "O"} and AD.formula_elements("CO2") == {"C", "O"}
     assert AD.formula_elements(" IrO2 ") == {"Ir", "O"} and AD.formula_elements("iro2") is None
     for text in ("TiO2 / IrO2 (0.5 nm)", "IrO2 on C", "ZZ1", "ZZ1 synthetic", "IrO2-x", True):
         assert AD.formula_elements(text) is None
+
+
+def test_an_acronym_of_one_letter_symbols_is_no_formula():
+    # final review I-1: BSCF, PBSCF (perovskite names) and CP (carbon paper) read as B,S,C,F etc. would tell a
+    # scientist with a Co K absorber that "BSCF has no Co in it". Text made only of one-letter symbols with no count
+    # is never read as a formula (a miss on CO, BN or C is the price)
+    for text in ("BSCF", "PBSCF", "CP", "CO", "BN", "C", "O", " BSCF "):
+        assert AD.formula_elements(text) is None, text
+    for text, elements in (("IrO2", {"Ir", "O"}), ("Ir0.5Ru0.5O2", {"Ir", "Ru", "O"}), ("CoO", {"Co", "O"}),
+                           ("Co3O4", {"Co", "O"}), ("CO2", {"C", "O"}), ("Co", {"Co"})):
+        assert AD.formula_elements(text) == elements, text
+
+
+def test_an_acronym_material_never_raises_an_absorber_doubt(bdir):
+    gid = _with_group(bdir); b = M.load(bdir); _answer_absorber(b, gid, element="Co", edge="K")
+    m = _miss(b, "sample.material.formula", "run-001")
+    n = next(c for c in b["candidates"] if c["target_field_path"] == "sample.material.name" and c["run_id"] == "run-001")
+    for value in ("BSCF", "PBSCF", "CP"):
+        assert AD.absorber_not_in_formula(b, kind="missing_value", obj=m, value=value) == []
+        assert AD.absorber_not_in_formula(b, kind="candidate", obj=n, value=value) == []
+    assert AD.absorber_not_in_formula(b, kind="missing_value", obj=m, value="IrO2")   # the control still speaks
 
 
 def test_a_formula_without_the_answered_absorber_is_a_doubt_whichever_comes_second(bdir):
@@ -680,10 +701,10 @@ def test_an_open_disagreement_is_no_file_material(bdir):
 def test_a_formula_key_keeps_its_case(bdir):
     gid = _with_group(bdir); b = M.load(bdir); _answer_absorber(b, gid)
     m = _miss(b, "sample.material.formula", "run-001")
-    [co] = AD.absorber_not_in_formula(b, kind="missing_value", obj=m, value="Co")
-    [c_o] = AD.absorber_not_in_formula(b, kind="missing_value", obj=m, value="CO")
-    assert co.value_key == "Co|Ru K" and c_o.value_key == "CO|Ru K" and co.doubt_id != c_o.doubt_id
-    assert AD.absorber_not_in_formula(b, kind="missing_value", obj=m, value=" Co ")[0].doubt_id == co.doubt_id
+    [co] = AD.absorber_not_in_formula(b, kind="missing_value", obj=m, value="Co2")
+    [c_o] = AD.absorber_not_in_formula(b, kind="missing_value", obj=m, value="CO2")
+    assert co.value_key == "Co2|Ru K" and c_o.value_key == "CO2|Ru K" and co.doubt_id != c_o.doubt_id
+    assert AD.absorber_not_in_formula(b, kind="missing_value", obj=m, value=" Co2 ")[0].doubt_id == co.doubt_id
 
 
 def test_a_run_with_no_stem_or_label_is_named_by_its_file_never_its_id(bdir):
