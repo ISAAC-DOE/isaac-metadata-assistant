@@ -402,6 +402,14 @@ def test_the_skill_says_read_once_confirm_on_yes_never_argue():
     assert "### DEC-109" in dec and "i agree w the warn and dont block" in dec and "Save it, flag it" in dec
 
 
+def test_the_skill_confirms_a_long_list_in_chunks_one_yes_can_record():
+    # final review M-6: confirm refuses more than MAX_DOUBTS_CONFIRMED new ids at once (code 5); the skill says to
+    # send them in chunks of at most that many, all on the one yes
+    ref = (SKILL / "reference" / "questions-and-decisions.md").read_text(encoding="utf-8")
+    sec = ref[ref.index("## Answers worth a check"):]
+    assert f"at most {B.MAX_DOUBTS_CONFIRMED} ids" in sec and "code 5" in sec and "chunks" in sec
+
+
 def test_a_bundle_with_nothing_worth_a_check_says_so_plainly(bdir):  # noqa: F811
     listed = AD.listing(bdir)
     assert listed == {"open": [], "confirmed": [], "statement": "Nothing is worth a check now."}

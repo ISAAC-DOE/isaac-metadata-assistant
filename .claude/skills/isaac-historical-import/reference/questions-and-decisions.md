@@ -256,6 +256,8 @@ nothing up: every record builds, validates and exports as before. Fills and proc
   (several in one call). The ids: after one answer, each `doubts[].doubt_id`; after a bulk import or several answers,
   each `doubts.items[].doubt_id` (there `doubts` is the one list, `{answers, total, items, statement}`); or
   `<isaac> bundle doubts <bundle>` lists the open ones (`open[].doubt_id`).
+  One call records at most 500 new ones and refuses more (code 5, nothing recorded): for a longer list, send the
+  ids in chunks of at most 500 ids per call, all on the same yes.
   Run it only on the scientist's explicit yes, after the list was read to them; never on a silence or a yes to
   something else. It changes no value, colour or fill, and that answer is not flagged again while its value stands.
   Read back its `statement`.
