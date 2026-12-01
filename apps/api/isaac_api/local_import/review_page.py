@@ -710,7 +710,7 @@ def page_data(bundle_dir: Path) -> dict:
             if n.get("end_yes") or n.get("curve_warned") or n.get("one_by_one"):
                 continue
             row = first.setdefault("processing:none" if n.get("unprocessed") else n["path"],
-                                   {"field": n["field"], "ask": n["ask"], "records": 0,
+                                   {"field": n["field"], "ask": n["ask"], "records": 0, "path": n["path"],
                                     **({"unprocessed": True} if n.get("unprocessed") else {})})
             row["records"] += 1
     questions_left: list[dict] = []
@@ -718,6 +718,7 @@ def page_data(bundle_dir: Path) -> dict:
     completeness: dict = {"held": 0}
     informational: set[str] = set()
     payload: Mapping = {}
+    decision_questions: list[dict] = []
     try:
         reports: dict = {}
         payload = Q.consolidate(bundle, compositions_out=reports)
@@ -726,6 +727,10 @@ def page_data(bundle_dir: Path) -> dict:
         from .records import FIELD_REMAP
 
         questions_left = open_asks(bundle, blocking, asks)
+        # 1 Dec 2026 (the concise page): each blocking question with the evidence the chat questions carry
+        decision_questions, batches = _decision_questions(bundle, bundle_dir, payload, blocking, asks)
+        if any(t for t, _ in batches):
+            M.record_exposures(bundle_dir, [(list(dict.fromkeys(t)), c) for t, c in batches if t])
         for q in blocking:
             for path in (q.get("target_field_path"), q.get("field")):
                 if path:
@@ -750,7 +755,8 @@ def page_data(bundle_dir: Path) -> dict:
                 not_records.append({"label": labels.get(g["group_id"], "a group"),
                                     "why": _not_record_why(g, never.get(g["group_id"]))})
                 continue
-            asked_groups.append({"label": labels.get(g["group_id"], "a group"), "why": _group_why(bundle, g)})
+            asked_groups.append({"label": labels.get(g["group_id"], "a group"), "why": _group_why(bundle, g),
+                                 "group_id": g["group_id"]})
     waiting_curves = [{"label": rec["title"]["label"], "why": rec["curve_waits"]} for rec in records if rec["curve_waits"]]
     guesses: dict[tuple, dict] = {}
     for rec in records:
@@ -779,7 +785,12 @@ def page_data(bundle_dir: Path) -> dict:
                           if rec.get("curve_by_rule") and not rec["curve_remarks"] and rec["curve"]["warnings"]]}
     one_by_one = [{"label": rec["title"]["label"], "remarks": rec["curve_remarks"]} for rec in records
                   if rec["curve_remarks"]]
-    return {"beamtime": str(folder), "built": built, "stale": bool(stale), "records": records, "totals": totals,
+    from . import review_decisions as RD
+
+    decisions = RD.all_decisions(bundle, decision_questions, records, sorted(first.values(), key=lambda r: (-r["records"], r["field"])),
+                                 asked_groups, checks)
+    return {"beamtime": str(folder), "built": built, "decisions": decisions,
+            "runs": len(bundle.get("runs") or ()), "stale": bool(stale), "records": records, "totals": totals,
             "needs_first": sorted(first.values(), key=lambda r: (-r["records"], r["field"])),
             "questions_left": questions_left, "questions_unread": questions_unread,
             "completeness_held": completeness["held"], "completeness": completeness,
@@ -793,6 +804,36 @@ def page_data(bundle_dir: Path) -> dict:
             "counter_deduction": _counter_said(bundle),
             # slice 5f (final review): the scientist's answers an ex situ record leaves out, said
             "answers_not_in_records": [x["statement"] for x in R.ex_situ_dropped_answers(bundle, composed)]}
+
+
+def _decision_questions(bundle: Mapping, bundle_dir: Path, payload: Mapping, blocking: Sequence[Mapping],
+                        asks: Sequence[str]) -> tuple[list[dict], list[tuple[list, str]]]:
+    """The blocking questions as the decisions read them: with the earlier-answer hint (``answer_memory``), the plain
+    ask, options and suggestion (``plain_asks``) and the evidence (``question_context``, in full), each with the page's
+    one-line ask; and the exposures of what they print, each batch under its own command (as ``bundle questions``)."""
+    from . import answer_memory as AM
+    from . import plain_asks as PA
+    from . import question_context as QC
+    from .cli import _question_exposures
+
+    qs = AM.annotate(list(blocking), bundle)
+    earlier = AM.exposures(qs)
+    try:
+        qs = PA.annotate(qs, bundle, bundle_dir, payload)
+    except Exception:  # noqa: BLE001 - the decision then has the page's ask and no options
+        pass
+    shown: list = []
+    try:
+        qs, shown = QC.annotate(qs, bundle, bundle_dir, full=True)
+    except Exception:  # noqa: BLE001 - the decision then has no quoted evidence
+        pass
+    # the ask in one line: a long list of names it carries is the decision's measurements, shown on request
+    qs = [{**q, "ask": short_ask(ask)[0]} for q, ask in zip(qs, asks)]
+    try:
+        hinted = list(_question_exposures(qs, bundle))
+    except Exception:  # noqa: BLE001
+        hinted = []
+    return qs, [(hinted, EXPOSURE_COMMAND), (list(earlier), AM.EXPOSURE_COMMAND), (list(shown), QC.EXPOSURE_COMMAND)]
 
 
 def _condition_conflicts(bundle: Mapping, g: Mapping) -> list:
