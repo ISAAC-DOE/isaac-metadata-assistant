@@ -284,6 +284,7 @@ def test_an_absorber_edge_outside_the_scanned_grid_is_a_doubt(bdir):
     assert {"compared_with": 11564.0, "source": AD.EDGE_TABLE} in [dict(e) for e in d.evidence]
     assert any(e.get("range_eV") == [11100.0, 11400.0] for e in d.evidence)
     assert "11564 eV" in d.statement and "11100 to 11400 eV" in d.statement
+    assert ".py" not in d.statement and "tabulated Pt L3 edge" in d.statement  # the table is named in evidence only
     assert AD.edge_not_scanned(b, group=g, element="Ir", edge="L3") == []
     assert AD.edge_not_scanned(b, group=g, element="Pt", edge="M5") == []          # not in the table: not checked
 

@@ -377,7 +377,7 @@ def edge_not_scanned(bundle: Mapping, *, group: Mapping, element: str, edge: str
         keys = set(group.get("member_run_keys") or ())
         run_ids = [r["run_id"] for r in bundle.get("runs") or () if r.get("run_key") in keys and r.get("run_id")]
         where = next((r["relative_path"] for r in ranges if r.get("relative_path")), None)
-        statement = (f"the {element} {edge} edge is at {energy:g} eV ({EDGE_TABLE}), but {where or 'the scan'} was "
+        statement = (f"the tabulated {element} {edge} edge is at {energy:g} eV, but {where or 'the scan'} was "
                      f"scanned from {lo:g} to {hi:g} eV")
         evidence = [{"compared_with": energy, "source": EDGE_TABLE}, *ranges]
         value = f"{element} {edge}"
