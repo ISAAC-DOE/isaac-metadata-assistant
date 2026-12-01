@@ -612,3 +612,30 @@ def test_the_final_check_names_every_open_answer_with_no_cap(bdir):  # noqa: F81
 
 def test_a_confirmed_answer_reads_plainly_as_the_scientists_own_word():
     assert AD.CONFIRMED_PREFIX == "You said this one stands: "
+
+
+def test_a_label_answers_contradiction_is_said_once_on_each_bulk_path(bdir, tmp_path, capsys):  # noqa: F811
+    # final review I-3: a label answer's own sentence ("Recorded as you gave it. It contradicts the files: ...") is
+    # stripped from its row like any other doubt sentence: the bulk path's one list says it, the row never again
+    from isaac_api.local_import import labels as L
+
+    assert cli.main(["bundle", "group", str(bdir)]) == 0
+    q = next(q for q in L.label_questions(M.load(bdir)) if q["label"] == "filter" and q["proposals"])
+    plan = {"call": "question", "question_id": q["question_id"], "decision": "correct", "value": "filter20",
+            "note": "SYN"}
+    rows = [W._outcome(dict(plan), bdir, by=BY["by"], orcid=None, dry_run=True),
+            QSI._outcome(dict(plan), bdir, by=BY["by"], note="SYN", dry_run=True)]
+    for row in rows:
+        assert row["doubts"] and {d["kind"] for d in row["doubts"]} == {"contradicts_files"}
+        assert "contradicts the files" not in row["statement"] and "as you gave it" not in row["statement"]
+        assert not any(d["statement"] in row["statement"] for d in row["doubts"])
+    (tmp_path / "answers.json").write_text(json.dumps([{"question": q["question_id"], "value": "filter20"}]))
+    capsys.readouterr()
+    assert cli.main(["bundle", "decide", str(bdir), "--answers", str(tmp_path / "answers.json"),
+                     "--decision", "correct", "--by", BY["by"]]) == 0
+    out = json.loads(capsys.readouterr().out)
+    [done] = out["results"]
+    assert done["result"]["doubts"] and "contradicts the files" not in done["result"]["statement"]
+    said = " ".join([out["statement"], done["result"]["statement"]])
+    first = done["result"]["doubts"][0]["statement"]
+    assert said.count(first) == 1 and out["statement"].count("worth a check") == 1

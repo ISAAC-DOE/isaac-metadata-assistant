@@ -982,14 +982,33 @@ def doubt_sentence(doubts: Sequence[Doubt | Mapping]) -> str:
     return text
 
 
+#: how a label answer (``labels.decide``) leads the files' contradictions it says, after :data:`WRITE_LEAD`
+LABEL_CONTRADICTS = "It contradicts the files: "
+#: how many contradictions a label answer's sentence names
+LABEL_SAID = 3
+
+
+def label_sentence(doubts: Sequence[Doubt | Mapping]) -> str:
+    """What a label answer's reply says of its doubts: :data:`WRITE_LEAD`, then "It contradicts the files: " and the
+    first :data:`LABEL_SAID` distinct sentences of its ``contradicts_files`` doubts. ``""`` for none."""
+    contradicts = list(dict.fromkeys(str(_field(d, "statement")) for d in doubts
+                                     if _field(d, "kind") == "contradicts_files"))
+    if not contradicts:
+        return ""
+    return WRITE_LEAD + LABEL_CONTRADICTS + "; ".join(contradicts[:LABEL_SAID]) + "."
+
+
 def without_sentence(statement: Any, doubts: Sequence[Doubt | Mapping]) -> Any:
-    """``statement`` without the doubt sentence a write appended to it (as written, or as a dry run says it): a bulk
-    path says every doubt once, in its own list (:func:`bulk_summary`), never again in each answer's line."""
-    said = doubt_sentence(doubts) if doubts else ""
-    if not isinstance(statement, str) or not said:
+    """``statement`` without the doubt sentence a write appended to it (as written, or as a dry run says it), whether
+    a decide's (:func:`doubt_sentence`) or a label answer's (:func:`label_sentence`): a bulk path says every doubt
+    once, in its own list (:func:`bulk_summary`), never again in each answer's line."""
+    if not isinstance(statement, str) or not doubts:
         return statement
-    for form in (said, DRY_RUN_LEAD + said[len(WRITE_LEAD):]):
-        statement = statement.replace(" " + form, "").replace(form, "")
+    for said in (doubt_sentence(doubts), label_sentence(doubts)):
+        if not said:
+            continue
+        for form in (said, DRY_RUN_LEAD + said[len(WRITE_LEAD):]):
+            statement = statement.replace(" " + form, "").replace(form, "")
     return statement
 
 

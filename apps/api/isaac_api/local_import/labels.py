@@ -2311,10 +2311,11 @@ def decide(bundle: dict, asked: Mapping, *, decision: str, value: Any, only: Any
                       + ": they are one physical sample in the records. If they are not, give one of them another id "
                       "with --only group:<id>.")
     if contradicts:
-        # led by answer_doubts.WRITE_LEAD, which a dry run says as "It would be recorded as you gave it."
+        # led by answer_doubts.WRITE_LEAD, which a dry run says as "It would be recorded as you gave it."; built by
+        # answer_doubts.label_sentence, so a bulk path strips it from the row (answer_doubts.without_sentence)
         from . import answer_doubts as AD
 
-        statement += " " + AD.WRITE_LEAD + "It contradicts the files: " + "; ".join(contradicts[:3]) + "."
+        statement += " " + AD.label_sentence(list(doubts.values()))
     if kept:
         statement += " " + _kept_sentence(qid, kept)
     # MED 4 (r8): a bulk answer says which groups it could not reach (an --only answer names its own groups)
