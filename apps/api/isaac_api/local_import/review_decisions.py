@@ -258,6 +258,11 @@ def question_decisions(bundle: Mapping, questions: Sequence[Mapping], records: S
         about = (f"{detail + ' ' if detail else ''}"
                  + (f"Asked for each of them; one answer can cover them all, or answer each." if len(asks) == 1 else
                     f"Asked {len(asks)} ways; one answer can cover them all, or answer each: " + " · ".join(asks)))
+        if len(details) > 1:
+            # each question's own words (a value it would confirm, what its files write): never hidden behind one yes
+            evidence.insert(0, _evidence("What each one asks", table={
+                "columns": ["Asked", "What the files say"],
+                "rows": [[str(q.get("ask")), str(q.get("plain_detail") or "")] for q in qs], "total": len(qs)}))
         say = [*(f"all of them: {e}" for e in examples[:2]), "one each, in your own words"]
         out.append(_decision("question", title, about=about, evidence=evidence, say=say, say_note=_options_note(q0),
                              measurements=measurements))

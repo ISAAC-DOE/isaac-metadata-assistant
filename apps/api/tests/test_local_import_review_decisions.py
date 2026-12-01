@@ -197,3 +197,11 @@ def test_review_i6_quotes_a_merged_decision_cannot_show_are_counted():
 def test_review_m8_where_it_was_read_shows_no_source_id_backtick_or_colon_locator():
     assert RD._place("src-0001 @ line:3") == "line 3"
     assert "`" not in RD._place("ZZ_log.txt @ header:`Filter`") and "src-" not in RD._place("src-0012 @ line 4")
+
+
+def test_review_declined_a_merged_decision_shows_what_each_question_would_confirm():
+    qs = [{**_q(i, f"Is ZZ{i} the material?", runs=["ZZ01_a"], kind="confirm_value"),
+           "plain_detail": f"Your files write 'ZZ{i}'.", "answer": {"kind": "yes_no", "options": []}} for i in range(3)]
+    [d] = RD.question_decisions(_bundle("ZZ01_a"), qs, [])
+    [table] = [e["table"] for e in d["evidence"] if e["label"] == "What each one asks"]
+    assert [r[1] for r in table["rows"]] == ["Your files write 'ZZ0'.", "Your files write 'ZZ1'.", "Your files write 'ZZ2'."]
