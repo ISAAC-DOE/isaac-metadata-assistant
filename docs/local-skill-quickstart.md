@@ -16,12 +16,14 @@ ISAAC portal expects, plus a plain list of what is still missing. **It never upl
 2. Open **Terminal**, go to that folder, and run:
 
    ```
-   scripts/setup_isaac_local.sh --install-skill
+   scripts/setup_isaac_local.sh
    ```
 
-   It sets up a private Python environment inside that folder, installs the ISAAC tools, the
-   spectrum-processing add-on and the offline portal checker, and copies the Claude Code skill to
-   `~/.claude/skills`. It needs no administrator password and changes nothing else on your Mac.
+   It sets up a private Python environment inside that folder and installs the ISAAC tools, the
+   spectrum-processing add-on and the offline portal checker. It needs no administrator password and
+   changes nothing else on your Mac. In the Claude desktop app you can skip this step: Claude offers to
+   run it for you. Add `--install-skill` only to use the skill from outside the ISAAC folder: it puts a
+   second copy of the skill in `~/.claude/skills`.
    If it says no Python 3.11 is found, it tells you the one thing to install, then you run it again.
 3. Check it works, on made-up data (takes about a minute):
 
@@ -56,7 +58,9 @@ Run `scripts/setup_isaac_local.sh --check` any time to see what is installed. It
 
 ## Run it
 
-1. In Terminal, go to a folder **above** your beamtime folder and start Claude Code: `claude`
+1. In the Claude desktop app: **Code** tab, **New session**, pick the ISAAC folder (see
+   `docs/START-HERE-scientist.md`). If ISAAC is not set up yet, Claude offers to run the setup for you.
+   Or, in Terminal, start Claude Code in the ISAAC folder: `claude` (with `--install-skill`, any folder works).
 2. Type `/isaac-historical-import` and tell it the folder.
 3. Answer what it asks. It works in this order, and tells you where you are ("3 of 12 groups
    confirmed"):

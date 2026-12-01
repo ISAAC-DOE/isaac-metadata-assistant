@@ -21,6 +21,9 @@
 #                                           when it would replace a file git does not track, such as
 #                                           your data in examples/), then re-copy the skill
 #   --offline                               skip the GitHub check (no network at all)
+#   --where                                 change nothing; print only the ISAAC folder: this one, or, in a git
+#                                           worktree (e.g. a Claude Code desktop session's copy), its main checkout
+#                                           (refused, exit 2, for a worktree with no main ISAAC folder)
 #   -h, --help
 #
 # ISAAC_FETCH_TIMEOUT=<seconds> (a whole number; default 15) bounds the GitHub check.
@@ -36,7 +39,8 @@
 #   4. optionally, the skill, COPIED (not linked) into the skills folder, with a small
 #      checkout-path.txt so the skill can find this installation. Every run that changes anything also
 #      writes .claude/skills/isaac-historical-import/checkout-path.txt (this folder's path; gitignored),
-#      which the skill reads when Claude Code is started in this folder.
+#      which the skill reads when Claude Code is started in this folder. A git worktree of this folder
+#      (the Claude Code desktop app runs each session in one) needs no such file: the skill asks --where.
 #
 # What it downloads: packages from the Python package index (steps 1-3), and, if uv has to make a
 # Python, a Python build;
@@ -49,7 +53,7 @@ set -uo pipefail
 CHECKOUT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 VENV="$CHECKOUT/.venv"
 SKILL_NAME="isaac-historical-import"
-WITH_PROCESSING=1; WITH_PORTAL=1; WITH_CLI=1; INSTALL_SKILL=0; CHECK_ONLY=0; UPDATE=0; OFFLINE=0; REFRESH_SKILL=0
+WITH_PROCESSING=1; WITH_PORTAL=1; WITH_CLI=1; INSTALL_SKILL=0; CHECK_ONLY=0; UPDATE=0; OFFLINE=0; REFRESH_SKILL=0; WHERE=0
 DEFAULT_SKILL_DIR="$HOME/.claude/skills"
 SKILL_DIR="$DEFAULT_SKILL_DIR"
 MAIN_BRANCH="main"
@@ -71,7 +75,8 @@ while [[ $# -gt 0 ]]; do
     --check) CHECK_ONLY=1 ;;
     --update) UPDATE=1 ;;
     --offline) OFFLINE=1 ;;
-    -h|--help) sed -n '2,46p' "${BASH_SOURCE[0]}"; exit 0 ;;
+    --where) WHERE=1 ;;
+    -h|--help) sed -n '2,50p' "${BASH_SOURCE[0]}"; exit 0 ;;
     *) echo "unknown option: $1 (try --help)" >&2; exit 2 ;;
   esac
   shift
@@ -80,6 +85,10 @@ done
 # --check never changes anything, so it is never combined with an option that does
 if [[ $CHECK_ONLY -eq 1 && ( $UPDATE -eq 1 || $REFRESH_SKILL -eq 1 || $INSTALL_SKILL -eq 1 ) ]]; then
   echo "error: --check changes nothing, so it cannot be combined with --update, --refresh-skill or --install-skill. Run them separately." >&2
+  exit 2
+fi
+if [[ $WHERE -eq 1 && ( $CHECK_ONLY -eq 1 || $UPDATE -eq 1 || $REFRESH_SKILL -eq 1 || $INSTALL_SKILL -eq 1 ) ]]; then
+  echo "error: --where only prints the ISAAC folder, so it cannot be combined with --check, --update, --refresh-skill or --install-skill. Run it alone." >&2
   exit 2
 fi
 if [[ $UPDATE -eq 1 && $REFRESH_SKILL -eq 1 ]]; then
@@ -109,12 +118,48 @@ fi
 # working folder of the same repository), the main checkout's .venv is used, with THIS folder's code put
 # first on its path (PYTHONPATH), so what is checked is this folder's code. Set once more after step 1.
 PYBIN="$VENV/bin/python"; PYPATH=""; VENV_NOTE=""
-main_checkout() {   # the main checkout of a git worktree, else nothing
-  local common
-  common="$(git -C "$CHECKOUT" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || return 0
-  [[ "$(basename "$common")" == ".git" ]] || return 0
-  common="$(dirname "$common")"
-  [[ "$(cd "$common" 2>/dev/null && pwd -P)" != "$(cd "$CHECKOUT" && pwd -P)" ]] && printf '%s' "$common"
+# Is $1 the top folder of a LINKED git worktree (a second working folder: its git dir differs from the repository's
+# common one)? Not when $1 sits untracked inside some other repository, nor for a clone with a separate git dir.
+is_linked_worktree() {
+  local top gitdir common
+  top="$(git -C "$1" rev-parse --show-toplevel 2>/dev/null)" || return 1
+  [[ "$(cd "$top" 2>/dev/null && pwd -P)" == "$(cd "$1" 2>/dev/null && pwd -P)" ]] || return 1
+  gitdir="$(git -C "$1" rev-parse --path-format=absolute --git-dir 2>/dev/null)" || return 1
+  common="$(git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || return 1
+  [[ "$(cd "$gitdir" 2>/dev/null && pwd -P)" != "$(cd "$common" 2>/dev/null && pwd -P)" ]]
+}
+# $1's main checkout (resolved) when $1 is a linked worktree whose repository has one (git lists it first; a bare
+# repository has none) holding scripts/setup_isaac_local.sh; else nothing
+main_checkout_of() {
+  local main
+  is_linked_worktree "$1" || return 0
+  main="$(git -C "$1" worktree list --porcelain 2>/dev/null | awk 'NR == 1 { sub(/^worktree /, ""); p = $0 } NR == 2 { if ($0 != "bare") print p; exit }')"
+  [[ -n "$main" && -f "$main/scripts/setup_isaac_local.sh" ]] || return 0
+  main="$(cd "$main" 2>/dev/null && pwd -P)" || return 0
+  [[ "$main" != "$(cd "$1" && pwd -P)" ]] && printf '%s' "$main"
+  return 0
+}
+main_checkout() { main_checkout_of "$CHECKOUT"; }
+# --where: the ISAAC folder the skill works from. In a worktree (the Claude Code desktop app runs each session in a
+# temporary one, which has no .venv and no checkout-path.txt) that is the main checkout, which holds the durable setup.
+# Read-only, no network; a plain setup run in a worktree still sets up the worktree itself, never the main checkout.
+if [[ $WHERE -eq 1 ]]; then
+  where="$(main_checkout)"
+  if [[ -z "$where" ]] && is_linked_worktree "$CHECKOUT"; then
+    echo "error: $(cd "$CHECKOUT" && pwd -P) is a git worktree (a second working folder, perhaps a temporary one) whose repository has no main ISAAC folder with scripts/setup_isaac_local.sh, so it is not a place to set ISAAC up. Use a normal clone of the ISAAC repository." >&2
+    exit 2
+  fi
+  printf '%s\n' "${where:-$(cd "$CHECKOUT" && pwd -P)}"
+  exit 0
+fi
+# Is $1 (a skill folder) the skill's own copy inside a git worktree of THIS folder? It is part of that worktree's
+# checkout, so it is never copied over (that would change files git tracks there); this folder's copy is followed.
+worktree_own_copy() {
+  local skills parent root main
+  skills="$(dirname "$1")"; parent="$(dirname "$skills")"; root="$(dirname "$parent")"
+  [[ "$(basename "$1")" == "$SKILL_NAME" && "$(basename "$skills")" == "skills" && "$(basename "$parent")" == ".claude" ]] || return 1
+  main="$(main_checkout_of "$root")"
+  [[ -n "$main" && "$main" == "$(cd "$CHECKOUT" && pwd -P)" ]]
 }
 pick_python() {
   PYBIN="$VENV/bin/python"; PYPATH=""; VENV_NOTE=""
@@ -154,9 +199,13 @@ write_own_checkout_path() {
     || echo "warning: could not write $OWN_SKILL/checkout-path.txt; the skill will ask where this folder is." >&2
 }
 own_checkout_path_state() {
+  local main; main="$(main_checkout)"
   if [[ ! -f "$OWN_SKILL/SKILL.md" ]]; then echo "$SKIP skill path file  this checkout has no skill folder"
   elif [[ "$(head -n 1 "$OWN_SKILL/checkout-path.txt" 2>/dev/null)" == "$CHECKOUT" ]]; then
     echo "$OK skill path file     $OWN_SKILL/checkout-path.txt points here"
+  elif [[ -n "$main" && ! -e "$OWN_SKILL/checkout-path.txt" ]]; then
+    # a worktree (e.g. a Claude Code desktop session's temporary copy): the skill finds the main folder with --where
+    echo "$OK skill path file     none needed: this folder is a git worktree of $main (for example a Claude Code desktop session's temporary copy), so the skill works from that main ISAAC folder, $main"
   else
     echo "$BAD skill path file     $OWN_SKILL/checkout-path.txt is missing or points elsewhere, so the skill will ask where this folder is. Write it (changes nothing else): scripts/setup_isaac_local.sh --refresh-skill --skill-dir \"$CHECKOUT/.claude/skills\""
   fi
@@ -181,6 +230,16 @@ skill_state() {
   fi
   if [[ "$(cd "$dest" && pwd -P)" == "$(cd "$src" && pwd -P)" ]]; then
     echo "$OK skill at $dest is this checkout's own copy (always current)"; return
+  fi
+  if worktree_own_copy "$dest"; then
+    # a worktree's copy has no checkout-path.txt and needs none; only its content can differ
+    if diff -rq -x checkout-path.txt -x .DS_Store "$src" "$dest" >/dev/null 2>&1; then
+      echo "$OK skill at $dest is a git worktree's own copy (for example a Claude Code desktop session's), the same as this checkout's"
+    else
+      # its own tag, not [stale]: nothing is copied (and no refresh could make it current); the main copy is followed
+      echo "[use main copy] skill at $dest is a git worktree's own copy (for example a Claude Code desktop session's) and differs from this checkout's. Nothing to copy: read $src/SKILL.md and follow it (its reference/ files are beside it)"
+    fi
+    return
   fi
   [[ -f "$dest/checkout-path.txt" ]] && recorded="$(head -n 1 "$dest/checkout-path.txt")"
   if ! diff -rq -x checkout-path.txt -x .DS_Store "$src" "$dest" >/dev/null 2>&1; then
@@ -460,6 +519,12 @@ if [[ $INSTALL_SKILL -eq 1 && $CHECK_ONLY -eq 0 ]]; then
     echo "== 4/4 Claude Code skill"
     echo "$DEST is this checkout's own copy of the skill; it is always current, nothing to copy."
     echo "Skill written to: $DEST/SKILL.md"
+  elif worktree_own_copy "$DEST"; then
+    # a git worktree's own copy (e.g. a Claude Code desktop session's) is part of its checkout: never copied over
+    echo "== 4/4 Claude Code skill"
+    echo "$DEST is a git worktree's own copy of the skill, part of that folder's checkout, so nothing was copied over it. Follow this checkout's copy instead."
+    echo "Skill written to: $SRC/SKILL.md"
+    SKILL_STATE="$OK skill                follow this checkout's copy, $SRC/SKILL.md (the worktree's copy at $DEST is left as git has it)"
   else
     echo "== 4/4 Claude Code skill"
     # Atomic: build the new copy in a temp folder, move the old copy aside, move the new one in, and put
@@ -533,8 +598,15 @@ echo "$UPDATE_STATE"
 echo
 echo "Next steps:"
 echo "  1. Check everything works end to end on made-up data:  scripts/isaac_selftest.sh"
-echo "  2. In this folder ($CHECKOUT) start Claude Code:  claude"
-echo "  3. Type  /isaac-historical-import  and tell it where your beamtime folder is (it uses this folder's own copy of the skill)"
+MAIN_HERE="$(main_checkout)"
+if [[ -n "$MAIN_HERE" ]]; then
+  # a worktree (e.g. a Claude Code desktop session's temporary copy): the skill works from the main folder
+  echo "  2. This folder is a git worktree of $MAIN_HERE. To import a beamtime, open that main folder: in the Claude desktop app, pick it in a new Code session; in Terminal, start  claude  there"
+  echo "  3. Type  /isaac-historical-import  and tell it where your beamtime folder is"
+else
+  echo "  2. In this folder ($CHECKOUT) start Claude Code:  claude"
+  echo "  3. Type  /isaac-historical-import  and tell it where your beamtime folder is (it uses this folder's own copy of the skill)"
+fi
 echo "Your data stays on this computer unless you let Claude read it; the skill asks you first."
 [[ $PROBLEMS -eq 0 ]] || { echo; echo "Some required parts are missing (see [missing] above)."; exit 1; }
 exit 0
