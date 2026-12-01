@@ -197,19 +197,27 @@ def _resolved(q: Mapping) -> dict | None:
             return (f"{them}{f' ({named})' if named else ''} held at a potential in electrolyte "
                     f"{'were' if n != 1 else 'was'} {word}" + (f", because {because}" if because else ""))
         what, checked = said(q.get("measurements")), said(None)  # the file names are the files' own words
+        reviewed = bool(r.get("checked_in_review")) and not r.get("not_in_a_record_yet") and r.get("colour") == "green"
+        if reviewed:  # the end review confirmed every one of them: say they checked it
+            ask_of, detail = P.checked_ask, P.CHECKED_DETAIL
+        else:
+            ask_of = P.resolved_ask
+            detail = P.NOT_IN_A_RECORD_DETAIL if r.get("not_in_a_record_yet") else P.RESOLVED_DETAIL
         labels = {"operando": "operando", "in_situ": "in situ", "per_run": "it differs from one measurement to another"}
         options = [{"value": v, "label": labels.get(v, v)} for v in q.get("allowed_values") or labels]
-        suggested = {"value": r.get("value"), "label": word, "basis": "worked out by common sense", "reason": because}
+        suggested = {"value": r.get("value"), "label": word,
+                     "basis": "checked in the review" if reviewed else "worked out by common sense", "reason": because}
     elif q.get("kind") == "logbook_quality_remark":
         what = checked = "the records this logbook remark is about are kept, since it does not say to discard them"
         options = [{"value": "confirm", "label": "keep them"}, {"value": "reject", "label": "leave them out"}]
         suggested = {"value": "confirm", "label": "keep them", "basis": "worked out by common sense",
                      "reason": "the remark does not say to discard them"}
+        ask_of, detail = P.resolved_ask, P.RESOLVED_DETAIL
     else:
         return None
-    return {"ask": P.resolved_ask(what), "_checked_ask": P.resolved_ask(checked),
+    return {"ask": ask_of(what), "_checked_ask": ask_of(checked),
             "answer": {"kind": "choice", "options": options}, "suggested": suggested,
-            "about": "", "plain_detail": P.RESOLVED_DETAIL}
+            "about": "", "plain_detail": detail}
 
 
 def _dose_card_of(view: S._View, q: Mapping) -> dict | None:

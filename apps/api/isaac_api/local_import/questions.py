@@ -1912,7 +1912,7 @@ def _environment_convention_question(bundle: Mapping, *, include_answered: bool 
     if answered is None:
         # 1.27.0 (DEC-106): runs the operando rule filled are no longer asked: listed with the reason
         rule_of = {m.get("value_id"): (m.get("fill") or {}).get("rule_id") for m in bundle.get("missing_values") or ()
-                   if m.get("value_state") in B.FILL_STATES}
+                   if m.get("value_state") in B.FILL_STATES or B.is_reviewed_fill(m)}  # reviewed in the end review too
         # review minor: every run the operando rule filled, the series runs no convention target covers included
         resolved = [{"value_id": m["value_id"], "run_id": m["run_id"]} for m in bundle.get("missing_values") or ()
                     if m.get("target_field_path") == B.ENVIRONMENT_PATH and m.get("run_id")
@@ -2038,7 +2038,11 @@ def _environment_convention_resolved(bundle: Mapping, ctx: Mapping, resolved: Se
     stems = [str((runs.get(t["run_id"]) or {}).get("stem") or t["run_id"]) for t in resolved]
     named = _measurements_named(stems, [(runs.get(t["run_id"]) or {}).get("legacy_number") for t in resolved])
     value_of = {m.get("value_id"): B.fill_value(m) for m in bundle.get("missing_values") or ()}
+    checked_of = {m.get("value_id"): B.is_reviewed_fill(m) for m in bundle.get("missing_values") or ()}
     values = sorted({str(value_of.get(t["value_id"])) for t in resolved})
+    # the end review (1.21.0) confirmed some or all of these fills: said so (they are no longer "yellow: check it")
+    n_checked = sum(1 for t in resolved if checked_of.get(t["value_id"]))
+    all_checked = n_checked == len(resolved)
     from .common_sense import convention_here
 
     words = beamtime_environment_words(bundle, ctx)
@@ -2049,18 +2053,40 @@ def _environment_convention_resolved(bundle: Mapping, ctx: Mapping, resolved: Se
     qid = ENV_CONVENTION_QUESTION_ID
     choices = "|".join(B.ENVIRONMENT_CONVENTIONS)
     n = len(resolved)
+    # the review (and the final check) list only what a BUILT record carries: a record group the scientist confirmed or
+    # the clean-group rule took (``bundle.group_builds_record``) holds its member runs by run_key. A filled run in no
+    # such group is not shown there: say so, by name, instead of sending the scientist to look for it.
+    # a CONTEXT run is a member of its group too (grouping adds it to member_run_keys and context_run_keys), but
+    # compose_group fills nothing on it, so the review never lists it: it is not "in a record" for this purpose
+    in_record_keys = {k for g in bundle.get("record_groups") or () if B.group_builds_record(g)
+                      for k in g.get("member_run_keys") or () if k not in set(g.get("context_run_keys") or ())}
+    key_of = {rid: r.get("run_key") for rid, r in runs.items()}
+    open_ = [t for t in resolved if not checked_of.get(t["value_id"])]
+    listed = [t for t in open_ if key_of.get(t["run_id"]) in in_record_keys]
+    unlisted = [t for t in open_ if key_of.get(t["run_id"]) not in in_record_keys]
+    unlisted_names = _measurements_named([str((runs.get(t["run_id"]) or {}).get("stem") or t["run_id"]) for t in unlisted],
+                                         [(runs.get(t["run_id"]) or {}).get("legacy_number") for t in unlisted])
+    status, shown_in = _environment_status(n, n_checked, len(listed), unlisted_names, len(unlisted))
+    colour = B.COLOUR_GREEN if all_checked else B.COLOUR_YELLOW
+    if all_checked:
+        why = ("Not asked: I filled it by common sense and you checked it in the review. Answer to change it for the "
+               "whole beamtime.")
+    else:
+        why = ("Not asked: I filled it by common sense" + (". You checked some of it in the review" if n_checked else " (yellow)")
+               + f". {shown_in}; answer to change it for the whole beamtime.")
     return {
         "question_id": qid, "partition": None, "tier": TIER_OPTIONAL, "blocking": False, "informational": True,
-        "why": ("Not asked: I filled it by common sense (yellow). It is listed in the review and the final check; answer "
-                "to change it for the whole beamtime."),
+        "why": why,
         "kind": ENV_CONVENTION_KIND, "scope": "experiment", "target_field_path": None, "field": B.ENVIRONMENT_PATH,
         "rule_id": B.FILL_OPERANDO_RULE_ID,
         "resolved_by": {"rule_id": B.FILL_OPERANDO_RULE_ID, "value": values[0] if len(values) == 1 else values,
-                        "colour": B.COLOUR_YELLOW, "because": because, "measurements": n},
+                        "colour": colour, "because": because, "measurements": n,
+                        "checked_in_review": n_checked, "not_in_a_record_yet": len(unlisted)},
         "not_asked_because": (f"I filled {', '.join(values)} for {n} measurement{'s' if n != 1 else ''} held at a "
-                              f"potential in electrolyte ({named}): {because}"),
+                              f"potential in electrolyte ({named}): {because}"
+                              + (" (you checked it in the review)" if all_checked else "")),
         "text": (f"I filled the environment of {n} measurement{'s' if n != 1 else ''} held at a potential in electrolyte "
-                 f"({named}) as {', '.join(values)}: {because}. It is yellow: check it in the review. To give this "
+                 f"({named}) as {', '.join(values)}: {because}. {status} To give this "
                  "beamtime's own word instead, answer operando, in_situ, or per_run (each measurement asked on its own)."),
         "applies_to": {"runs": n, "targets": 1}, "measurements": named,
         "targets": [{"kind": "experiment", "id": "experiment"}],
@@ -2073,6 +2099,39 @@ def _environment_convention_resolved(bundle: Mapping, ctx: Mapping, resolved: Se
         "answer_command": (f"isaac bundle decide <bundle_dir> --question {qid} --decision "
                            f'{B.ENVIRONMENT_CONVENTION_DECISION} --value {choices} --by "<your name>"'),
     }
+
+
+def _environment_status(n: int, n_checked: int, n_listed: int, unlisted_names: str, n_unlisted: int) -> tuple[str, str]:
+    """What the environment-convention text says about the review, true for every mix of the ``n`` filled runs:
+    ``n_checked`` confirmed in the end review, ``n_listed`` still yellow in a built record (the review lists them) and
+    ``n_unlisted`` still yellow in no built record (it does not; ``unlisted_names`` names them). Returns
+    ``(status sentence(s), the line for why)``. Pure."""
+    if n_checked == n:
+        return "You checked it in the review.", ""
+    first = f"You checked {n_checked} of them in the review. " if n_checked else ""
+    one = n_unlisted == 1
+    rest = ""
+    if n_listed:
+        rest = ("It is yellow: check it in the review." if not n_checked and not n_unlisted else
+                f"{n_listed} of them {'is' if n_listed == 1 else 'are'} yellow: check {'it' if n_listed == 1 else 'them'} "
+                "in the review.")
+    if n_unlisted:
+        if not n_checked and not n_listed:  # nothing is in a record yet, nothing checked: no names to repeat
+            rest = (f"{'It is' if n == 1 else 'They are'} yellow, but {'it is' if n == 1 else 'they are'} in no record "
+                    f"yet, so the review does not show {'it' if n == 1 else 'them'}.")
+        else:
+            others = f"The other one ({unlisted_names})" if one else f"The other {n_unlisted} ({unlisted_names})"
+            rest = (rest + " " if rest else "") + (f"{others} {'is' if one else 'are'} yellow"
+                                                   f"{' too' if n_listed else ''}, but {'it is' if one else 'they are'} in "
+                                                   f"no record yet, so the review does not show {'it' if one else 'them'}.")
+    if not n_unlisted:
+        shown = ("It is listed" if not n_checked else "The rest is listed") + " in the review and the final check"
+    elif not n_listed:
+        shown = (("It is" if not n_checked else "The rest is") + " in no record yet, so the review and the final check "
+                 "do not list it")
+    else:
+        shown = "Those in a record are listed in the review and the final check; the others are in no record yet"
+    return (first + rest).strip(), shown
 
 
 def _measurements_named(stems: Sequence[str], numbers: Sequence[Any]) -> str:
