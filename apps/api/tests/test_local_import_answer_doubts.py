@@ -827,3 +827,60 @@ def test_each_converted_time_guard_alone_keeps_the_time_out_of_the_files(tmp_pat
     assert B.is_local_clock_start(c) and AD.file_time_span(b) is None
     monkeypatch.setattr(B, "is_local_clock_start", lambda cand: False)   # both off: it counts
     assert AD.file_time_span(b) is not None
+
+
+def _count_calls(monkeypatch):
+    """Count the bundle-wide reads a check used to repeat per answer (final review I-2)."""
+    from isaac_api.local_import import questions as Q
+
+    calls: dict[str, int] = {}
+
+    def counted(module, name):
+        real = getattr(module, name)
+
+        def wrapper(*a, **k):
+            calls[name] = calls.get(name, 0) + 1
+            return real(*a, **k)
+
+        monkeypatch.setattr(module, name, wrapper)
+
+    counted(AD, "file_time_span"); counted(Q, "live_groups"); counted(S, "absorber_decisions")
+    counted(AD, "_Answers"); counted(S, "absorber_for_group")
+    return calls
+
+
+def _many_answers(bdir, n_runs):
+    gid = _with_group(bdir, runs=tuple(f"run-00{i}" for i in range(1, n_runs + 1)))
+    M.decide(bdir, target_ids=[gid], decision="set_absorber", value=None, element="Ru", edge="K", **BY)
+    b = M.load(bdir)
+    for i in range(1, n_runs + 1):
+        M.decide(bdir, target_ids=[_start(b, f"run-00{i}", local=True)["candidate_id"]], decision="correct",
+                 value="2099-06-01T00:00:00Z", **BY)
+        M.decide(bdir, target_ids=[_miss(b, "sample.material.formula", f"run-00{i}")["value_id"]], decision="correct",
+                 value="IrO2", **BY)
+    return M.load(bdir)
+
+
+@pytest.mark.parametrize("n_runs", [1, 6])
+def test_each_bundle_wide_read_happens_once_per_listing_whatever_the_number_of_answers(bdir, monkeypatch, n_runs):
+    b = _many_answers(bdir, n_runs)
+    calls = _count_calls(monkeypatch)
+    now = AD.current_doubts(b)
+    assert len([d for d in now["open"] if d.kind == "outside_beamtime_times"]) == n_runs   # every answer was checked
+    assert len([d for d in now["open"] if d.kind == "absorber_not_in_formula"]) == n_runs
+    once = ("file_time_span", "live_groups", "absorber_decisions", "_Answers")
+    assert {k: calls.get(k, 0) for k in once} == dict.fromkeys(once, 1)
+    assert calls.get("absorber_for_group", 0) <= 1                             # at most once per group
+
+
+@pytest.mark.parametrize("n_runs", [1, 6])
+def test_each_bundle_wide_read_happens_once_per_write(bdir, monkeypatch, n_runs):
+    b = _many_answers(bdir, n_runs)
+    recorded = [(m["value_id"], "missing_value", m) for m in b["missing_values"]
+                if m["target_field_path"] == "timestamps.acquired_end_utc"
+                and m["run_id"] in {f"run-00{i}" for i in range(1, n_runs + 1)}]
+    calls = _count_calls(monkeypatch)
+    got = AD.write_doubts(b, recorded, decision="correct", value="2099-06-01T00:00:00Z", element=None, edge=None)
+    assert len(got) == n_runs
+    assert calls.get("file_time_span") == 1 and calls.get("live_groups", 0) <= 1
+    assert calls.get("absorber_decisions", 0) <= 1 and calls.get("_Answers", 0) <= 1

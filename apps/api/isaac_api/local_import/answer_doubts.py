@@ -204,8 +204,15 @@ def make_doubt(kind: str, *, target: Mapping, value: Any, value_key: str, field_
 # --- the bundle, read once ----------------------------------------------------------------------------------------------
 
 
+_UNSET = object()
+
+
 class Index:
-    """What the checks read from one bundle, read once: build it once per bundle read and pass it to every check."""
+    """What the checks read from one bundle, read once: build it once per bundle read and pass it to every check.
+    The bundle-wide reads a check needs (the files' time span, the decision log, the absorber answers, the live record
+    groups, the runs) are each worked out on first use and kept, so a listing or a write costs one read of each
+    whatever the number of answers it checks (final review I-2). An Index describes the bundle as it was when built:
+    build a new one after a change."""
 
     def __init__(self, bundle: Mapping):
         self.bundle = bundle
@@ -229,6 +236,13 @@ class Index:
                         if isinstance(i, Mapping) and i.get("strength") == B.CONTRADICTS_LOCATOR
                         and isinstance(t := i.get("target"), Mapping) and t.get("kind") == "candidate"}
         self._filters: dict[str, dict] | None = None
+        self._time_span: Any = _UNSET
+        self._answers: _Answers | None = None
+        self._absorbers: dict[str, Mapping] | None = None
+        self._live: list[Mapping] | None = None
+        self._groups_of_key: dict[Any, list[Mapping]] | None = None
+        self._runs: dict[str, Mapping] | None = None
+        self._suggestions: dict[str, dict] = {}
 
     @property
     def filters(self) -> dict[str, dict]:
@@ -238,6 +252,65 @@ class Index:
 
             self._filters = L.filter_evidence_by_run(self.bundle)
         return self._filters
+
+    @property
+    def time_span(self) -> tuple[tuple[datetime, dict], tuple[datetime, dict]] | None:
+        """:func:`file_time_span`, worked out once."""
+        if self._time_span is _UNSET:
+            self._time_span = file_time_span(self.bundle, self)
+        return self._time_span
+
+    @property
+    def answers(self) -> _Answers:
+        """The decision log as check 4 reads it (:class:`_Answers`), read once."""
+        if self._answers is None:
+            self._answers = _Answers(self.bundle)
+        return self._answers
+
+    @property
+    def absorbers(self) -> Mapping[str, Mapping]:
+        """``suggestions.absorber_decisions``: each group's latest ``set_absorber``, read once. Never changed in place
+        (a check that weighs an answer not yet saved lays it over a copy)."""
+        if self._absorbers is None:
+            from . import suggestions as S
+
+            self._absorbers = dict(S.absorber_decisions(self.bundle))
+        return self._absorbers
+
+    @property
+    def live_groups(self) -> list[Mapping]:
+        """``questions.live_groups`` with a group id: the groups that can still become records, read once."""
+        if self._live is None:
+            from . import questions as Q
+
+            self._live = [g for g in Q.live_groups(self.bundle) if isinstance(g, Mapping) and g.get("group_id")]
+        return self._live
+
+    def groups_of_run_key(self, key: Any) -> list[Mapping]:
+        """The live groups holding the run of ``key``."""
+        if self._groups_of_key is None:
+            self._groups_of_key = {}
+            for g in self.live_groups:
+                for k in dict.fromkeys(g.get("member_run_keys") or ()):
+                    self._groups_of_key.setdefault(k, []).append(g)
+        return self._groups_of_key.get(key, [])
+
+    @property
+    def runs(self) -> dict[str, Mapping]:
+        """run id -> run."""
+        if self._runs is None:
+            self._runs = {r.get("run_id"): r for r in self.bundle.get("runs") or ()
+                          if isinstance(r, Mapping) and r.get("run_id")}
+        return self._runs
+
+    def suggestion(self, group: Mapping) -> dict:
+        """``suggestions.absorber_for_group`` of ``group``, worked out once per group."""
+        gid = str(group.get("group_id"))
+        if gid not in self._suggestions:
+            from . import suggestions as S
+
+            self._suggestions[gid] = S.absorber_for_group(self.bundle, group)
+        return self._suggestions[gid]
 
 
 # --- check 1: contradicts_files ----------------------------------------------------------------------------------------
@@ -501,7 +574,7 @@ def outside_beamtime_times(bundle: Mapping, *, kind: str, obj: Mapping, value: A
         if not _utc_path(path) or (answered := _instant(value)) is None:
             return []
         index = index or Index(bundle)
-        span = file_time_span(bundle, index)
+        span = index.time_span
         if span is None:
             return []
         (lo, lo_ev), (hi, hi_ev) = span
@@ -641,19 +714,9 @@ def _run_words(bundle: Mapping, run: Mapping) -> str | None:
     return next((path_of[i] for i in ids if path_of.get(i)), None)
 
 
-def _groups_of_run(bundle: Mapping, run: Mapping) -> list[Mapping]:
-    from . import questions as Q
-
-    key = run.get("run_key")
-    return [g for g in Q.live_groups(bundle) if isinstance(g, Mapping) and g.get("group_id")
-            and key in set(g.get("member_run_keys") or ())]
-
-
-def _absorber_of_group(bundle: Mapping, group: Mapping, answered: Mapping[str, Mapping]) -> dict | None:
+def _absorber_of_group(index: Index, group: Mapping, answered: Mapping[str, Mapping]) -> dict | None:
     """``{element, edge, answered, evidence}``: the group's latest ``set_absorber``, else the files' suggestion where
     every witness agrees; ``None`` when neither, or when the X-ray table does not hold the element."""
-    from . import suggestions as S
-
     d = answered.get(group["group_id"])
     if d is not None:
         el, ed = absorber_form(d.get("element"), d.get("edge"))   # an answer in any case is the same absorber
@@ -661,7 +724,7 @@ def _absorber_of_group(bundle: Mapping, group: Mapping, answered: Mapping[str, M
                "evidence": {"group_id": group["group_id"], "absorber": f"{el} {ed}",
                             "from": "the scientist's answer"}}
     else:
-        sug = S.absorber_for_group(bundle, group)
+        sug = index.suggestion(group)
         if sug.get("status") != "agrees":
             return None
         got = {"element": sug.get("element"), "edge": sug.get("edge"), "answered": False,
@@ -707,26 +770,23 @@ def absorber_not_in_formula(bundle: Mapping, *, kind: str, obj: Mapping, value: 
     latest ``set_absorber``) with the material of each of the group's runs, every run checked on its own. One doubt per
     material and absorber that do not meet; none where neither side is the scientist's answer. Never raises on
     missing or unreadable data."""
-    from . import questions as Q
-    from . import suggestions as S
-
     try:
         index = index or Index(bundle)
-        runs = {r.get("run_id"): r for r in bundle.get("runs") or () if isinstance(r, Mapping) and r.get("run_id")}
-        answered = dict(S.absorber_decisions(bundle))
+        runs = index.runs
+        answered: Mapping[str, Mapping] = index.absorbers
         pairs: list[tuple[Mapping, dict, dict, str]] = []
         if kind == "record_group":
             gid = obj.get("group_id")
-            if not gid or not any(isinstance(g, Mapping) and g.get("group_id") == gid for g in Q.live_groups(bundle)):
+            if not gid or not any(g.get("group_id") == gid for g in index.live_groups):
                 return []   # a rejected, split or merged group becomes no record
             if element is not None or edge is not None:
                 if not isinstance(element, str) or not isinstance(edge, str):
                     return []
-                answered[gid] = {"element": element, "edge": edge}
-            absorber = _absorber_of_group(bundle, obj, answered)
+                answered = {**answered, gid: {"element": element, "edge": edge}}   # the answer laid over a copy
+            absorber = _absorber_of_group(index, obj, answered)
             if absorber is None:
                 return []
-            keys, answers_of = set(obj.get("member_run_keys") or ()), _Answers(bundle)
+            keys, answers_of = set(obj.get("member_run_keys") or ()), index.answers
             for run in runs.values():
                 if run.get("run_key") in keys:
                     pairs += [(run, m, absorber, gid) for m in _materials_of_run(bundle, index, answers_of, run["run_id"])]
@@ -747,8 +807,8 @@ def absorber_not_in_formula(bundle: Mapping, *, kind: str, obj: Mapping, value: 
             if path not in MATERIAL_PATHS or run is None or elements is None or not target["id"]:
                 return []
             material = {"path": path, "material": value, "elements": elements, "target": target}
-            for g in _groups_of_run(bundle, run):
-                if (absorber := _absorber_of_group(bundle, g, answered)) is not None:
+            for g in index.groups_of_run_key(run.get("run_key")):
+                if (absorber := _absorber_of_group(index, g, answered)) is not None:
                     pairs.append((run, material, absorber, g["group_id"]))
         else:
             return []
@@ -994,13 +1054,7 @@ def _current_answers(bundle: Mapping, index: Index) -> list[tuple[str, Mapping, 
     """``(kind, target, decision)`` for every answer that stands now: the governing ``confirm``/``correct`` of a
     candidate (on the candidate, or on its disagreement), the latest ``confirm``/``correct`` of a missing value, and the
     latest ``set_absorber`` of a live record group. Fills and earlier-answer suggestions are no answers."""
-    from . import questions as Q
-    from . import suggestions as S
-
-    decision_of = B._decisions_by_target(bundle.get("scientist_decisions") or ())
-    conflict_ids_of: dict[str, list[str]] = {}
-    for cid, cfs in index.conflicts_of.items():
-        conflict_ids_of[cid] = [cf["conflict_id"] for cf in cfs if cf.get("conflict_id")]
+    decision_of, conflict_ids_of = index.answers.decision_of, index.answers.conflict_ids_of
     out: list[tuple[str, Mapping, Mapping]] = []
     for cand in index.candidates.values():
         try:
@@ -1019,18 +1073,18 @@ def _current_answers(bundle: Mapping, index: Index) -> list[tuple[str, Mapping, 
             d = decision_of.get(("missing_value", str(m["value_id"])))
             if d is not None and d.get("decision") in _ANSWER_DECISIONS:
                 out.append(("missing_value", m, d))
-    live = {g["group_id"]: g for g in Q.live_groups(bundle) if isinstance(g, Mapping) and g.get("group_id")}
-    for gid, d in S.absorber_decisions(bundle).items():
+    live = {g["group_id"]: g for g in index.live_groups}
+    for gid, d in index.absorbers.items():
         if gid in live:
             out.append(("record_group", live[gid], d))
     return out
 
 
-def current_doubts(bundle: Mapping) -> dict:
+def current_doubts(bundle: Mapping, index: Index | None = None) -> dict:
     """Every doubt the answers that stand now raise, worked out from the bundle as it is (Settled 2), with one
-    :class:`Index`, each once: ``{"open": [Doubt], "confirmed": [(Doubt, the confirm_doubts entry)]}``. A check that
-    fails on one answer says nothing about it; the others are still read."""
-    index = Index(bundle)
+    :class:`Index` (``index``, or one built here), each once: ``{"open": [Doubt], "confirmed": [(Doubt, the
+    confirm_doubts entry)]}``. A check that fails on one answer says nothing about it; the others are still read."""
+    index = index or Index(bundle)
     confirmed = confirmations(bundle)
     found: dict[str, Doubt] = {}
     for kind, obj, d in _current_answers(bundle, index):
@@ -1131,17 +1185,17 @@ OPEN_PREFIX = LINE_PREFIX
 CONFIRMED_PREFIX = "You said this one stands: "
 
 
-def groups_of(bundle: Mapping, doubt: Doubt | Mapping) -> list[str]:
+def groups_of(bundle: Mapping, doubt: Doubt | Mapping, index: Index | None = None) -> list[str]:
     """The live record groups a doubt is about: the group it targets (an absorber answer), else every live group
-    holding one of the runs it names. ``[]`` when none (its run is in no group that becomes a record)."""
-    from . import questions as Q
-
-    live = [g for g in Q.live_groups(bundle) if isinstance(g, Mapping) and g.get("group_id")]
+    holding one of the runs it names. ``[]`` when none (its run is in no group that becomes a record). ``index``: the
+    bundle's :class:`Index`, so many doubts read the groups once."""
+    index = index or Index(bundle)
+    live = index.live_groups
     t = _field(doubt, "target") or {}
     if t.get("kind") == "record_group":
         return [str(g["group_id"]) for g in live if str(g["group_id"]) == str(t.get("id"))]
-    keys = {r.get("run_key") for r in bundle.get("runs") or ()
-            if isinstance(r, Mapping) and r.get("run_id") in set(_field(doubt, "run_ids") or ()) and r.get("run_key")}
+    keys = {r.get("run_key") for rid in _field(doubt, "run_ids") or () if (r := index.runs.get(rid)) is not None
+            and r.get("run_key")}
     return [str(g["group_id"]) for g in live if keys & set(g.get("member_run_keys") or ())]
 
 
