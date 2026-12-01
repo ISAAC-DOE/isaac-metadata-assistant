@@ -43,6 +43,18 @@ CHECK 3, ``outside_beamtime_times``
 A start or end time more than a day (:data:`TIME_MARGIN`) before the earliest, or after the latest, time this
 beamtime's own files state. The file times are the zoned ``*_utc`` values the parser states with a supporting line of
 its own (the same deterministic-evidence rule as check 1); with none, the check does not run.
+
+CHECK 4, ``absorber_not_in_formula``
+====================================
+
+A run's material formula (``sample.material.formula``, and ``sample.material.name`` only where the whole name reads
+as a formula, :func:`formula_elements`) that does not hold the absorbing element of a record group holding that run. The
+material is the scientist's answer, else the value the parser states (never a fill or a Claude reading); the absorber
+is the group's latest ``set_absorber``, else the files' suggestion where every witness agrees. A doubt only when at
+least one side is the scientist's answer: ISAAC does not set two file values against each other. An absorber the
+X-ray table does not hold is not checked. When both sides are answers, the doubt is the same one whichever was given
+last: it names the material answer as its target, and its value key names both sides, so a change to either is a new
+doubt.
 """
 
 from __future__ import annotations
@@ -471,4 +483,199 @@ def outside_beamtime_times(bundle: Mapping, *, kind: str, obj: Mapping, value: A
         return [make_doubt("outside_beamtime_times", target=target, value=value, value_key=value_key(path, value),
                            field_path=path, run_ids=run_ids, statement=statement, evidence=[lo_ev, hi_ev])]
     except (AttributeError, KeyError, OSError, OverflowError, TypeError, ValueError):
+        return []
+
+
+# --- check 4: absorber_not_in_formula ----------------------------------------------------------------------------------
+
+MATERIAL_PATHS = ("sample.material.formula", "sample.material.name")
+#: a whole formula: element symbols, each with an optional count (``Ir0.5Ru0.5O2``); no brackets, charges or words
+_FORMULA = re.compile(r"(?:[A-Z][a-z]?(?:\d+(?:\.\d+)?)?)+")
+_SYMBOL = re.compile(r"[A-Z][a-z]?")
+_ANSWER_DECISIONS = ("confirm", "correct")
+
+
+def formula_elements(text: Any) -> frozenset[str] | None:
+    """The element symbols ``text`` names when the whole of it reads as a formula, each symbol one the X-ray table
+    (``readers/xray_tables.py``) holds; ``None`` otherwise (``"iridium oxide on carbon"``, ``"Ir(OH)3"``, ``"Xx2"``).
+    Case matters: ``Co`` is cobalt, ``CO`` carbon and oxygen."""
+    try:
+        if not isinstance(text, str) or _FORMULA.fullmatch(text.strip()) is None:
+            return None
+        from .readers import xray_tables as X
+
+        known = X.tables()["edges"]
+        found = frozenset(_SYMBOL.findall(text.strip()))
+        return found if found and all(el in known for el in found) else None
+    except (AttributeError, KeyError, OSError, TypeError, ValueError):
+        return None
+
+
+def _tabulated(element: Any) -> bool:
+    from .readers import xray_tables as X
+
+    return isinstance(element, str) and element in X.tables()["edges"]
+
+
+class _Answers:
+    """The decision log read once for check 4: the latest decision per target, the conflicts per candidate, and the
+    missing values per fact."""
+
+    def __init__(self, bundle: Mapping):
+        self.decision_of = B._decisions_by_target(bundle.get("scientist_decisions") or ())
+        self.conflict_ids_of: dict[str, list[str]] = {}
+        for c in bundle.get("conflicts") or ():
+            if isinstance(c, Mapping) and c.get("conflict_id"):
+                self.conflict_ids_of.setdefault(c.get("candidate_id"), []).append(c["conflict_id"])
+        self.missing: dict[tuple[Any, Any], list[Mapping]] = {}
+        for m in bundle.get("missing_values") or ():
+            if isinstance(m, Mapping) and m.get("value_id"):
+                self.missing.setdefault((m.get("target_field_path"), m.get("run_id")), []).append(m)
+
+
+def _materials_of_run(bundle: Mapping, index: Index, answers_of: _Answers, run_id: str) -> list[dict]:
+    """The materials ``run_id`` holds at :data:`MATERIAL_PATHS` that read as a formula: ``[{path, material, elements,
+    target (the answer's, or None for a file value), evidence}]``. An answer: a candidate's governing ``correct`` (a
+    rejected candidate is no material), a missing value's latest ``confirm``/``correct``. Else the value a parser
+    states (:func:`_file_reading`), and only when the files state one material for the fact. Fills never."""
+    out: list[dict] = []
+    for path in MATERIAL_PATHS:
+        answers: list[dict] = []
+        read: list[dict] = []
+        for cand in index.by_fact.get((path, run_id), ()):
+            gov = B.candidate_decision(bundle, cand, answers_of.decision_of, answers_of.conflict_ids_of)
+            if gov is not None and gov.get("decision") == "reject":
+                continue
+            if gov is not None and gov.get("decision") == "correct" and gov.get("value") is not None:
+                t = gov.get("target") or {}
+                answers.append({"material": gov["value"], "target": {"kind": t.get("kind"), "id": t.get("id")}})
+            elif (r := _file_reading(index, cand, path)) is not None:
+                read.append(r[0])
+        for m in answers_of.missing.get((path, run_id), ()):
+            d = answers_of.decision_of.get(("missing_value", str(m["value_id"])))
+            if d is not None and d.get("decision") in _ANSWER_DECISIONS and d.get("value") is not None:
+                answers.append({"material": d["value"], "target": {"kind": "missing_value", "id": m["value_id"]}})
+        if not answers and len({value_key(path, r["reading"]) for r in read}) == 1:
+            answers = [{"material": read[0]["reading"], "target": None, "evidence": read[0]}]
+        for a in answers:
+            if (elements := formula_elements(a["material"])) is not None:
+                out.append({"path": path, "elements": elements, **a})
+    return out
+
+
+def _groups_of_run(bundle: Mapping, run: Mapping) -> list[Mapping]:
+    from . import questions as Q
+
+    key = run.get("run_key")
+    return [g for g in Q.live_groups(bundle) if isinstance(g, Mapping) and g.get("group_id")
+            and key in set(g.get("member_run_keys") or ())]
+
+
+def _absorber_of_group(bundle: Mapping, group: Mapping, answered: Mapping[str, Mapping]) -> dict | None:
+    """``{element, edge, answered, evidence}``: the group's latest ``set_absorber``, else the files' suggestion where
+    every witness agrees; ``None`` when neither, or when the X-ray table does not hold the element."""
+    from . import suggestions as S
+
+    d = answered.get(group["group_id"])
+    if d is not None:
+        got = {"element": d.get("element"), "edge": d.get("edge"), "answered": True,
+               "evidence": {"group_id": group["group_id"], "absorber": f"{d.get('element')} {d.get('edge')}",
+                            "from": "the scientist's answer"}}
+    else:
+        sug = S.absorber_for_group(bundle, group)
+        if sug.get("status") != "agrees":
+            return None
+        got = {"element": sug.get("element"), "edge": sug.get("edge"), "answered": False,
+               "evidence": {"group_id": group["group_id"], "absorber": f"{sug.get('element')} {sug.get('edge')}",
+                            "from": "the files' suggestion",
+                            "witnesses": [{"relative_path": w.get("relative_path"), "locator": w.get("locator")}
+                                          for w in sug.get("witnesses") or () if isinstance(w, Mapping)][:3]}}
+    return got if _tabulated(got["element"]) and isinstance(got["edge"], str) else None
+
+
+def _formula_doubt(run: Mapping, material: Mapping, absorber: Mapping, group_id: str) -> Doubt | None:
+    """The doubt one material and one absorber make, or ``None`` (the absorber is in the formula, or neither side is
+    the scientist's answer)."""
+    element, edge, answered = absorber["element"], absorber["edge"], absorber["answered"]
+    if element in material["elements"] or (material["target"] is None and not answered):
+        return None
+    path, value = material["path"], material["material"]
+    if material["target"] is not None:
+        target, shown = material["target"], value
+    else:
+        target, shown = {"kind": "record_group", "id": group_id}, f"{element} {edge}"
+    stem = run.get("stem") or run.get("label")
+    statement = (f"{stem + ': ' if stem else ''}the material {value!r} has no {element} in it, but the absorber "
+                 f"{'you gave' if answered else 'the files suggest'} for its group is {element} {edge}")
+    mat_ev = {"field_path": path, "run_id": run.get("run_id"), "material": value,
+              "elements": sorted(material["elements"]),
+              "from": "the scientist's answer" if material["target"] is not None else "the files"}
+    if material.get("evidence"):
+        mat_ev.update({k: material["evidence"].get(k) for k in ("candidate_id", "relative_path", "locator")})
+    return make_doubt("absorber_not_in_formula", target=target, value=shown,
+                      value_key=f"{value_key(path, value)}|{element} {edge}", field_path=path,
+                      run_ids=(run["run_id"],), statement=statement,
+                      evidence=[mat_ev, absorber["evidence"], {"source": EDGE_TABLE}])
+
+
+def absorber_not_in_formula(bundle: Mapping, *, kind: str, obj: Mapping, value: Any = None,
+                            element: str | None = None, edge: str | None = None,
+                            index: Index | None = None) -> list[Doubt]:
+    """Check 4 on one answer. A material answer ``value`` on ``obj`` (a ``candidate``, ``conflict`` or
+    ``missing_value`` at :data:`MATERIAL_PATHS`) is compared with the absorber of every live record group holding its
+    run; an absorber answer ``element`` ``edge`` on ``obj`` (a ``record_group``; with neither given, the group's
+    latest ``set_absorber``) with the material of each of the group's runs, every run checked on its own. One doubt per
+    material and absorber that do not meet; none where neither side is the scientist's answer. Never raises on
+    missing or unreadable data."""
+    from . import questions as Q
+    from . import suggestions as S
+
+    try:
+        index = index or Index(bundle)
+        runs = {r.get("run_id"): r for r in bundle.get("runs") or () if isinstance(r, Mapping) and r.get("run_id")}
+        answered = dict(S.absorber_decisions(bundle))
+        pairs: list[tuple[Mapping, dict, dict, str]] = []
+        if kind == "record_group":
+            gid = obj.get("group_id")
+            if not gid or not any(isinstance(g, Mapping) and g.get("group_id") == gid for g in Q.live_groups(bundle)):
+                return []   # a rejected, split or merged group becomes no record
+            if element is not None or edge is not None:
+                if not isinstance(element, str) or not isinstance(edge, str):
+                    return []
+                answered[gid] = {"element": element, "edge": edge}
+            absorber = _absorber_of_group(bundle, obj, answered)
+            if absorber is None:
+                return []
+            keys, answers_of = set(obj.get("member_run_keys") or ()), _Answers(bundle)
+            for run in runs.values():
+                if run.get("run_key") in keys:
+                    pairs += [(run, m, absorber, gid) for m in _materials_of_run(bundle, index, answers_of, run["run_id"])]
+        elif kind in ("candidate", "conflict", "missing_value"):
+            if value is None:
+                return []
+            if kind == "conflict":
+                cand = index.candidates.get(obj.get("candidate_id") or "")
+                if cand is None:
+                    return []
+                path, run_id, target = cand.get("target_field_path"), cand.get("run_id"), {
+                    "kind": "conflict", "id": obj.get("conflict_id")}
+            else:
+                path, run_id = obj.get("target_field_path"), obj.get("run_id")
+                target = {"kind": kind, "id": obj.get("candidate_id") if kind == "candidate" else obj.get("value_id")}
+            run = runs.get(run_id)
+            elements = formula_elements(value)
+            if path not in MATERIAL_PATHS or run is None or elements is None or not target["id"]:
+                return []
+            material = {"path": path, "material": value, "elements": elements, "target": target}
+            for g in _groups_of_run(bundle, run):
+                if (absorber := _absorber_of_group(bundle, g, answered)) is not None:
+                    pairs.append((run, material, absorber, g["group_id"]))
+        else:
+            return []
+        out: dict[str, Doubt] = {}
+        for run, material, absorber, gid in pairs:
+            if (d := _formula_doubt(run, material, absorber, gid)) is not None:
+                out.setdefault(d.doubt_id, d)
+        return list(out.values())
+    except (AttributeError, KeyError, OSError, TypeError, ValueError):
         return []

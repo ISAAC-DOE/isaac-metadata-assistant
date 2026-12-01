@@ -14,7 +14,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from tests_support_records import pristine_bundle  # noqa: F401
+from tests_support_records import BY, pristine_bundle  # noqa: F401
 
 from isaac_api.local_import import answer_doubts as AD
 from isaac_api.local_import import bundle as B
@@ -258,19 +258,26 @@ def test_a_check_that_fails_never_stops_the_label_answer_being_saved(bdir, monke
 # --- check 2: edge_not_scanned ------------------------------------------------------------------------------------------
 
 
-def _with_group(bdir, grid_eV=(11100.0, 11400.0)):
-    """Record group g1 over run-001 and run-002, with a processing result whose merge step reports ``grid_eV``
+def _with_group(bdir, grid_eV=(11100.0, 11400.0), runs=("run-001", "run-002")):
+    """Record group g1 over ``runs``, with a processing result whose merge step reports ``grid_eV``
     (``None``: a result with no merge step, so no range is known)."""
     b = M.load(bdir)
-    keys = [r["run_key"] for r in b["runs"] if r["run_id"] in ("run-001", "run-002")]
-    b["record_groups"].append({"group_id": "g1", "member_run_keys": keys, "status": "proposed"})
+    keys = [r["run_key"] for r in b["runs"] if r["run_id"] in runs]
+    b["record_groups"].append(
+        {"group_id": "g1", "experiment_key": "exp", "member_run_keys": keys,
+         "basis": {"sample": "s", "technique": "t", "environment": None, "conditions": {}},
+         "split_reasons": [], "status": "proposed", "questions": []})
     steps = [] if grid_eV is None else [
         {"step": "merge", "params": {}, "flags": [],
          "outcome": {"n_scans": 2, "grid_eV": list(grid_eV), "grid_from_source_id": b["sources"][0]["source_id"],
                      "truncated_scans": []}}]
-    b["processing_results"].append({"result_id": "p1", "group_id": "g1", "steps": steps})
-    # written straight to bundle.json: a bare group and result are not schema-valid, and this check reads only the bundle
-    (bdir / B.BUNDLE_FILE).write_bytes(B.encode(b))
+    b["processing_results"].append(
+        {"result_id": "p1", "group_id": "g1", "protocol_id": "isaac.xas.synthetic", "protocol_version": "0.1",
+         "protocol_status": "draft_unreviewed", "source": "isaac_protocol", "inputs": [], "steps": steps,
+         "outputs": {"files": []}, "qc": {"metrics": {}, "verdict": "pass"}, "comparison": None,
+         "state": "candidate_extracted"})
+    # saved the way a decision saves (the derived state re-worked, then validated), so a decision on the group saves too
+    M.save_bundle(bdir, b)
     return "g1"
 
 
@@ -470,3 +477,157 @@ def test_a_doubt_on_a_conflict_or_a_missing_value_names_that_target(bdir):
     [d] = AD.outside_beamtime_times(b, kind="missing_value", obj=m, value="2001-01-01T00:00:00Z")
     assert d.target == {"kind": "missing_value", "id": m["value_id"]} and d.run_ids == ("run-001",)
     assert d.field_path == "timestamps.acquired_end_utc"
+
+
+# --- check 4: absorber_not_in_formula -----------------------------------------------------------------------------------
+
+
+def test_only_a_whole_formula_is_read_as_one():
+    assert AD.formula_elements("IrO2") == {"Ir", "O"} and AD.formula_elements("O") == {"O"}
+    assert AD.formula_elements("Ir0.5Ru0.5O2") == {"Ir", "Ru", "O"}
+    for text in ("iridium oxide on carbon", "Ir(OH)3", "Xx2", "", None, 12):
+        assert AD.formula_elements(text) is None
+
+
+def test_element_symbols_are_read_by_case_and_a_name_that_is_not_purely_a_formula_is_not_one():
+    assert AD.formula_elements("CoO") == {"Co", "O"} and AD.formula_elements("CO") == {"C", "O"}
+    assert AD.formula_elements(" IrO2 ") == {"Ir", "O"} and AD.formula_elements("iro2") is None
+    for text in ("TiO2 / IrO2 (0.5 nm)", "IrO2 on C", "ZZ1", "ZZ1 synthetic", "IrO2-x", True):
+        assert AD.formula_elements(text) is None
+
+
+def test_a_formula_without_the_answered_absorber_is_a_doubt_whichever_comes_second(bdir):
+    gid = _with_group(bdir)
+    M.decide(bdir, target_ids=[gid], decision="set_absorber", value=None, element="Ru", edge="K", **BY)
+    b = M.load(bdir); m = _miss(b, "sample.material.formula", "run-001")
+    [d] = AD.absorber_not_in_formula(b, kind="missing_value", obj=m, value="IrO2")
+    assert d.target == {"kind": "missing_value", "id": m["value_id"]} and d.value == "IrO2"
+    assert "Ru" in d.statement and "01_01_ZZ1_acid_after500Cycling_filter10_100mV" in d.statement
+    assert AD.absorber_not_in_formula(b, kind="missing_value", obj=m, value="RuO2") == []
+    assert AD.absorber_not_in_formula(b, kind="missing_value", obj=m, value="iridium oxide on carbon") == []
+    M.decide(bdir, target_ids=[m["value_id"]], decision="correct", value="IrO2", **BY)
+    b = M.load(bdir); g = next(x for x in b["record_groups"] if x["group_id"] == gid)
+    [d2] = AD.absorber_not_in_formula(b, kind="record_group", obj=g, element="Ru", edge="K")
+    assert d2.doubt_id == d.doubt_id                       # one doubt, whichever side was answered second
+
+
+def test_correcting_the_formula_clears_the_absorber_doubt(bdir):
+    gid = _with_group(bdir); m = _miss(M.load(bdir), "sample.material.formula", "run-001")["value_id"]
+    M.decide(bdir, target_ids=[m], decision="correct", value="IrO2", **BY)
+    M.decide(bdir, target_ids=[gid], decision="set_absorber", value=None, element="Ru", edge="K", **BY)
+    M.decide(bdir, target_ids=[m], decision="correct", value="RuO2", **BY)
+    g = next(x for x in M.load(bdir)["record_groups"] if x["group_id"] == gid)
+    assert AD.absorber_not_in_formula(M.load(bdir), kind="record_group", obj=g, element="Ru", edge="K") == []
+
+
+def test_an_untabulated_absorber_raises_nothing_and_a_mixed_group_names_the_run(bdir):
+    gid = _with_group(bdir, runs=("run-001", "run-002")); b = M.load(bdir)
+    g = next(x for x in b["record_groups"] if x["group_id"] == gid)
+    m1, m2 = (_miss(b, "sample.material.formula", r)["value_id"] for r in ("run-001", "run-002"))
+    assert AD.absorber_not_in_formula(b, kind="record_group", obj=g, element="Zz", edge="L3") == []   # untabulated
+    M.decide(bdir, target_ids=[m1], decision="correct", value="IrO2", **BY)
+    M.decide(bdir, target_ids=[m2], decision="correct", value="RuO2", **BY)
+    [d] = AD.absorber_not_in_formula(M.load(bdir), kind="record_group", obj=g, element="Ru", edge="K")
+    assert d.run_ids == ("run-001",) and d.target["id"] == m1
+
+
+def test_the_absorber_doubt_reads_plainly_and_its_key_names_both_sides(bdir):
+    gid = _with_group(bdir)
+    M.decide(bdir, target_ids=[gid], decision="set_absorber", value=None, element="Ru", edge="K", **BY)
+    b = M.load(bdir); m = _miss(b, "sample.material.formula", "run-001")
+    [d] = AD.absorber_not_in_formula(b, kind="missing_value", obj=m, value="IrO2")
+    assert d.kind == "absorber_not_in_formula" and d.field_path == "sample.material.formula"
+    assert d.run_ids == ("run-001",) and d.value_key == "iro2|Ru K"
+    assert d.statement == ("01_01_ZZ1_acid_after500Cycling_filter10_100mV: the material 'IrO2' has no Ru in it, "
+                           "but the absorber you gave for its group is Ru K")
+    for word in ("doubt", "miss-", "g1", ".py", "answer_doubts", "xray"):
+        assert word not in d.statement
+    # a change to either side is a different doubt: a confirmation of one never covers the other
+    other = AD.absorber_not_in_formula(b, kind="missing_value", obj=m, value="PtO2")
+    assert other and other[0].doubt_id != d.doubt_id
+    # Ir and ir are one answer, so one doubt
+    assert AD.absorber_not_in_formula(b, kind="missing_value", obj=m, value=" IrO2")[0].doubt_id == d.doubt_id
+
+
+def test_a_formula_from_the_files_against_an_answered_absorber_targets_the_group(bdir):
+    gid = _with_group(bdir); b = M.load(bdir); g = _group(b, gid)
+    name = next(c for c in b["candidates"] if c["target_field_path"] == "sample.material.name" and c["run_id"] == "run-001")
+    name["value"] = "IrO2"                                  # the files' own name, which reads entirely as a formula
+    [d] = AD.absorber_not_in_formula(b, kind="record_group", obj=g, element="Ru", edge="K")
+    assert d.target == {"kind": "record_group", "id": gid} and d.value == "Ru K" and d.value_key == "iro2|Ru K"
+    assert d.field_path == "sample.material.name" and d.run_ids == ("run-001",)
+    assert "the absorber you gave" in d.statement
+    assert any(e.get("relative_path") for e in d.evidence)   # the file the name was read from, in the evidence
+    # an AI reading of the name is not file evidence; a name that is not purely a formula is not read as one
+    for e in name["evidence"]:
+        e["method"] = "ai_interpretation"
+    assert AD.absorber_not_in_formula(b, kind="record_group", obj=g, element="Ru", edge="K") == []
+    name["evidence"][0]["method"] = "deterministic_parser"; name["value"] = "IrO2 on carbon"
+    assert AD.absorber_not_in_formula(b, kind="record_group", obj=g, element="Ru", edge="K") == []
+
+
+def test_two_file_values_never_meet_and_the_files_absorber_speaks_only_against_an_answer(bdir, monkeypatch):
+    gid = _with_group(bdir); b = M.load(bdir); g = _group(b, gid)
+    name = next(c for c in b["candidates"] if c["target_field_path"] == "sample.material.name" and c["run_id"] == "run-001")
+    name["value"] = "IrO2"
+    sug = {"element": "Ru", "edge": "K", "status": "agrees", "witnesses": []}
+    monkeypatch.setattr(S, "absorber_for_group", lambda bundle, group: dict(sug))
+    assert AD.absorber_not_in_formula(b, kind="record_group", obj=g) == []      # file name vs the files' absorber
+    m = _miss(b, "sample.material.formula", "run-001")
+    [d] = AD.absorber_not_in_formula(b, kind="missing_value", obj=m, value="IrO2")
+    assert "the absorber the files suggest for its group is Ru K" in d.statement
+    sug["status"] = "partial"
+    assert AD.absorber_not_in_formula(b, kind="missing_value", obj=m, value="IrO2") == []
+    sug.update(status="agrees", element="Zz")                                      # untabulated: not checked
+    assert AD.absorber_not_in_formula(b, kind="missing_value", obj=m, value="IrO2") == []
+
+
+def test_a_corrected_candidate_is_the_answer_and_a_rejected_one_is_no_material(bdir):
+    gid = _with_group(bdir)
+    b = M.load(bdir)
+    name = next(c for c in b["candidates"] if c["target_field_path"] == "sample.material.name" and c["run_id"] == "run-001")
+    M.decide(bdir, target_ids=[name["candidate_id"]], decision="correct", value="IrO2", **BY)
+    M.decide(bdir, target_ids=[gid], decision="set_absorber", value=None, element="Ru", edge="K", **BY)
+    b = M.load(bdir); g = _group(b, gid)
+    [d] = AD.absorber_not_in_formula(b, kind="record_group", obj=g)          # the group's own latest answer
+    assert d.target == {"kind": "candidate", "id": name["candidate_id"]} and d.value == "IrO2"
+    [d2] = AD.absorber_not_in_formula(b, kind="candidate", obj=name, value="IrO2", index=AD.Index(b))
+    assert d2.doubt_id == d.doubt_id
+    assert AD.absorber_not_in_formula(b, kind="candidate", obj=name, value="ZZ1 synthetic") == []
+    # the files' own value of a candidate the scientist rejected is no material either
+    name["value"] = "IrO2"
+    M.decide(bdir, target_ids=[name["candidate_id"]], decision="reject", value=None, **BY)
+    b = M.load(bdir)
+    next(c for c in b["candidates"] if c["candidate_id"] == name["candidate_id"])["value"] = "IrO2"
+    assert AD.absorber_not_in_formula(b, kind="record_group", obj=_group(b, gid), element="Ru", edge="K") == []
+
+
+def test_a_rejected_group_and_an_unrelated_field_are_not_checked(bdir):
+    gid = _with_group(bdir); b = M.load(bdir)
+    _group(b, gid)["status"] = "rejected"
+    b["scientist_decisions"].append({"decision": "set_absorber", "target": {"kind": "record_group", "id": gid},
+                                     "element": "Ru", "edge": "K"})
+    m = _miss(b, "sample.material.formula", "run-001")
+    assert AD.absorber_not_in_formula(b, kind="missing_value", obj=m, value="IrO2") == []
+    s = _miss(b, "sample.sample_form", "run-001")
+    assert AD.absorber_not_in_formula(b, kind="missing_value", obj=s, value="IrO2") == []
+
+
+def test_odd_data_never_raises_in_the_absorber_check(bdir, monkeypatch):
+    from isaac_api.local_import.readers import xray_tables as X
+
+    assert AD.absorber_not_in_formula({}, kind="record_group", obj={}, element="Ru", edge="K") == []
+    assert AD.absorber_not_in_formula({}, kind="missing_value", obj={"target_field_path": "sample.material.formula"},
+                                      value="IrO2") == []
+    assert AD.absorber_not_in_formula({"record_groups": 5, "runs": [None]}, kind="other", obj={}, value="IrO2") == []
+    gid = _with_group(bdir); b = M.load(bdir); m = _miss(b, "sample.material.formula", "run-001")
+    b["scientist_decisions"].append({"decision": "set_absorber", "target": {"kind": "record_group", "id": gid},
+                                     "element": "Ru", "edge": "K"})
+    assert AD.absorber_not_in_formula(b, kind="missing_value", obj=m, value="IrO2")
+
+    def boom():
+        raise OSError("table unreadable")
+
+    monkeypatch.setattr(X, "tables", boom)
+    assert AD.formula_elements("IrO2") is None
+    assert AD.absorber_not_in_formula(b, kind="missing_value", obj=m, value="IrO2") == []
