@@ -26,8 +26,9 @@ The answer matches none of the deterministic file readings ISAAC holds for the s
 candidates of the same field and run (a correction of a candidate is never compared with the candidate it replaces,
 nor with another reading that states the value it showed), the beamtime-level candidates a missing value carries
 (``beamtime_context_candidate_ids``), and, for a filter label, the filter the run's record group reads
-(:func:`labels.filter_evidence_by_run`). Only a parser value whose own line supports it counts: never a Claude reading, anchored knowledge, a fill, or a parser value a reading says its locator
-does not support (``contradicts_locator``).
+(:func:`labels.filter_evidence_by_run`). Only a parser value whose own line supports it counts: never a Claude
+reading, anchored knowledge, a fill, or a parser value a reading says its locator does not support
+(``contradicts_locator``).
 
 CHECK 2, ``edge_not_scanned``
 =============================
