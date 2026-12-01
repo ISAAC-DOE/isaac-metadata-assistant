@@ -884,3 +884,14 @@ def test_each_bundle_wide_read_happens_once_per_write(bdir, monkeypatch, n_runs)
     assert len(got) == n_runs
     assert calls.get("file_time_span") == 1 and calls.get("live_groups", 0) <= 1
     assert calls.get("absorber_decisions", 0) <= 1 and calls.get("_Answers", 0) <= 1
+
+
+def test_a_fixed_energy_scan_gives_no_range_and_raises_nothing(bdir):
+    # final review M-5: a scan held at one energy (lo == hi) says nothing about which edge was scanned over
+    gid = _with_group(bdir, grid_eV=(11200.0, 11200.0)); b = M.load(bdir); g = _group(b, gid)
+    assert AD.scanned_ranges(b, g) == [] and AD.edge_not_scanned(b, group=g, element="Pt", edge="L3") == []
+    key = next(r["run_key"] for r in b["runs"] if r["run_id"] == "run-001")
+    entry = _scanned_edge_entry(b, key, window=(11000.0, 11000.0), rng=(11000.0, 11000.0))
+    assert AD.scanned_range_of(entry) is None
+    b["experiment"].setdefault("element_evidence", []).append(entry)
+    assert AD.edge_not_scanned(b, group=g, element="Pt", edge="L3") == []

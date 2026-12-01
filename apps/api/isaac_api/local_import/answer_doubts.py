@@ -445,7 +445,7 @@ _SCANNED_RANGE = re.compile(rf"inside a scan from ({_SCAN_NUMBER}) to ({_SCAN_NU
 
 def scanned_range_of(entry: Mapping) -> tuple[float, float] | None:
     """The scan range (eV) a scanned-edge evidence entry's ``literal`` states ("... inside a scan from A to B eV"), or
-    ``None`` when it states none."""
+    ``None`` when it states none, or only one energy (a fixed-energy scan, ``A == B``, scans over no edge)."""
     literal = entry.get("literal") if isinstance(entry, Mapping) else None
     m = _SCANNED_RANGE.search(literal) if isinstance(literal, str) else None
     if m is None:
@@ -454,13 +454,13 @@ def scanned_range_of(entry: Mapping) -> tuple[float, float] | None:
         lo, hi = float(m.group(1)), float(m.group(2))
     except ValueError:
         return None
-    return (lo, hi) if lo <= hi else None
+    return (lo, hi) if lo < hi else None
 
 
 def scanned_ranges(bundle: Mapping, group: Mapping, index: Index | None = None) -> list[dict]:
     """The energy ranges ``group`` was scanned over, from evidence the bundle holds: ``[{"range_eV": [lo, hi],
     "relative_path", "locator"}]``. A processing result of the group (one that applies) with a merge step energy grid,
-    and each scanned-edge entry of the group's runs."""
+    and each scanned-edge entry of the group's runs. A range of one energy (``lo == hi``) is none."""
     out: list[dict] = []
     gid, keys = group.get("group_id"), set(group.get("member_run_keys") or ())
     path_of = {s.get("source_id"): s.get("relative_path") for s in bundle.get("sources") or () if isinstance(s, Mapping)}
@@ -471,7 +471,7 @@ def scanned_ranges(bundle: Mapping, group: Mapping, index: Index | None = None) 
             outcome = step.get("outcome") if isinstance(step, Mapping) and step.get("step") == "merge" else None
             grid = outcome.get("grid_eV") if isinstance(outcome, Mapping) else None
             if (isinstance(grid, (list, tuple)) and len(grid) == 2
-                    and all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in grid) and grid[0] <= grid[1]):
+                    and all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in grid) and grid[0] < grid[1]):
                 out.append({"range_eV": [float(grid[0]), float(grid[1])],
                             "relative_path": path_of.get(outcome.get("grid_from_source_id")),
                             "locator": "merge step energy grid"})
