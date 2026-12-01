@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 import shutil
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -357,3 +358,57 @@ def test_an_unreadable_source_never_raises_into_the_write(bdir, monkeypatch):
     gid = _with_group(bdir); b = M.load(bdir)
     monkeypatch.setattr(X, "edge_energy", boom)
     assert AD.edge_not_scanned(b, group=_group(b, gid), element="Pt", edge="L3") == []
+
+
+def test_the_beamtime_file_times_span_its_first_and_last_header(bdir):
+    (lo, lo_ev), (hi, hi_ev) = AD.file_time_span(M.load(bdir))
+    assert lo == datetime(2100, 1, 1, 0, 10, tzinfo=timezone.utc) and lo_ev["relative_path"].startswith("01_01_ZZ1")
+    assert hi == datetime(2100, 1, 1, 1, 30, tzinfo=timezone.utc) and hi_ev["relative_path"] == "08_03_ZZ3_alk_cycled_f30_1000mV"
+    assert AD.TIME_MARGIN == timedelta(days=1)
+
+
+@pytest.mark.parametrize(("value", "doubted"), [
+    ("2099-12-30T00:00:00Z", True), ("2099-12-31T01:00:00Z", False), ("2100-01-02T01:29:00Z", False),
+    ("2100-01-02T01:31:00Z", True), ("2099-12-31T17:00:00-08:00", False)])
+def test_a_time_more_than_a_day_outside_the_files_is_a_doubt(bdir, value, doubted):
+    b = M.load(bdir); d4 = _start(b, "run-001", local=True)
+    got = AD.outside_beamtime_times(b, kind="candidate", obj=d4, value=value)
+    assert [d.kind for d in got] == (["outside_beamtime_times"] if doubted else [])
+
+
+def test_the_time_sentence_names_the_files_that_hold_the_end_times_and_no_id(bdir):
+    b = M.load(bdir); d4 = _start(b, "run-001", local=True)
+    [d] = AD.outside_beamtime_times(b, kind="candidate", obj=d4, value="2099-12-30T00:00:00Z")
+    assert "08_03_ZZ3_alk_cycled_f30_1000mV" in d.statement and "more than a day before" in d.statement
+    assert "cand-" not in d.statement and "doubt" not in d.statement
+    assert [e["relative_path"] for e in d.evidence][1] == "08_03_ZZ3_alk_cycled_f30_1000mV"
+    [d2] = AD.outside_beamtime_times(b, kind="candidate", obj=d4, value="2100-02-01T00:00:00Z")
+    assert "more than a day after" in d2.statement
+
+
+def test_no_file_times_means_no_time_check(bdir):
+    b = M.load(bdir)
+    for c in b["candidates"]:
+        if str(c["target_field_path"]).endswith("_utc"):
+            c["value"] = None
+    m = _miss(b, "timestamps.acquired_end_utc", "run-001")
+    assert AD.outside_beamtime_times(b, kind="missing_value", obj=m, value="2001-01-01T00:00:00Z") == []
+    assert AD.outside_beamtime_times(b, kind="missing_value", obj=_miss(b, "sample.sample_form", "run-001"), value="x") == []
+
+
+def test_a_time_with_no_zone_or_from_a_reading_is_not_checked_or_counted(bdir):
+    b = M.load(bdir); d4 = _start(b, "run-001", local=True)
+    assert AD.outside_beamtime_times(b, kind="candidate", obj=d4, value="2001-01-01T00:00:00") == []
+    for c in b["candidates"]:
+        for e in c.get("evidence") or ():
+            if str(c["target_field_path"]).endswith("_utc"):
+                e["method"] = "ai_interpretation"
+    assert AD.file_time_span(b) is None
+    assert AD.outside_beamtime_times(b, kind="candidate", obj=d4, value="2001-01-01T00:00:00Z") == []
+
+
+def test_odd_data_never_raises_in_the_time_check(bdir):
+    b = M.load(bdir)
+    assert AD.outside_beamtime_times(b, kind="candidate", obj={}, value="2001-01-01T00:00:00Z") == []
+    assert AD.outside_beamtime_times(b, kind="other", obj={}, value="2001-01-01T00:00:00Z") == []
+    assert AD.outside_beamtime_times({}, kind="conflict", obj={"candidate_id": "x"}, value="0001-01-01T00:00:00Z") == []
