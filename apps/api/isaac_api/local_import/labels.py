@@ -2311,7 +2311,10 @@ def decide(bundle: dict, asked: Mapping, *, decision: str, value: Any, only: Any
                       + ": they are one physical sample in the records. If they are not, give one of them another id "
                       "with --only group:<id>.")
     if contradicts:
-        statement += " Recorded as you gave it, but it contradicts the files: " + "; ".join(contradicts[:3]) + "."
+        # led by answer_doubts.WRITE_LEAD, which a dry run says as "It would be recorded as you gave it."
+        from . import answer_doubts as AD
+
+        statement += " " + AD.WRITE_LEAD + "It contradicts the files: " + "; ".join(contradicts[:3]) + "."
     if kept:
         statement += " " + _kept_sentence(qid, kept)
     # MED 4 (r8): a bulk answer says which groups it could not reach (an --only answer names its own groups)

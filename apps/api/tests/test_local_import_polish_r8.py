@@ -358,6 +358,15 @@ def test_a_label_answer_reports_the_filter_doubt_from_the_write(bdir):
     assert not any("contradicts the files" in (d.get("note") or "") for d in b["scientist_decisions"])
 
 
+def test_a_label_answer_dry_run_says_it_would_be_recorded_and_writes_nothing(bdir):
+    b = M.load(bdir); before = (bdir / "bundle.json").read_bytes()
+    out = M.decide_question(bdir, question_id=_lq(b, "filter")["question_id"], only=f"group:{_gid(b, E1[0])}",
+                            decision="correct", value="filter20", dry_run=True, **BY)
+    assert out["dry_run"] and out["doubts"] and "files read 10" in out["statement"]
+    assert "It would be recorded as you gave it. It contradicts the files: " in out["statement"]
+    assert "Recorded as you gave it" not in out["statement"] and (bdir / "bundle.json").read_bytes() == before
+
+
 def test_a_group_scope_shows_only_that_groups_row():
     q = {"question_id": "Q-0000000001", "label": "filter", "kind": L.KIND, "target_field_path": L.FILTER_PATH,
          "applies_to": {"groups": 2}, "targets": [{"kind": "run", "id": "r1"}, {"kind": "run", "id": "r2"}],

@@ -165,7 +165,7 @@ def test_a_filter_label_answer_is_saved_said_once_and_kept_out_of_the_note(bdir)
                    by="Synthetic Scientist", orcid=None)
     assert out["slots_recorded"] == len(item["run_ids"]) and len(out["doubts"]) == len(item["run_ids"])
     assert {d["kind"] for d in out["doubts"]} == {"contradicts_files"} and len(out["contradicts_files"]) == 1
-    assert "Recorded as you gave it, but it contradicts the files: " in out["statement"]
+    assert "Recorded as you gave it. It contradicts the files: " in out["statement"]
     assert "doubt" not in out["statement"]
     notes = [d.get("note") or "" for d in b["scientist_decisions"]]
     assert notes and not any("contradicts the files" in n for n in notes)

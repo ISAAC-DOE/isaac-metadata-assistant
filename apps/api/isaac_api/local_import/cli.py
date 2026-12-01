@@ -2551,6 +2551,10 @@ def cmd_bundle_decide(args) -> int:
                 return {"answer": a, "refused": str(exc), "code": exc.code}
 
         done = M.one_write(Path(args.bundle_dir), [(lambda a=a: guarded(a)) for a in answers])
+        for d in done:  # each answer's doubts are said once, in the one list below, not again in its own line
+            r = d.get("result")
+            if isinstance(r, dict) and r.get("doubts"):
+                r["statement"] = AD.without_sentence(r.get("statement"), r["doubts"])
         refused = [d for d in done if "refused" in d]
         statement = (f"{len(done) - len(refused)} of {len(done)} answer(s) recorded with one write of the bundle"
                      + (f"; {len(refused)} refused (each says why; nothing was recorded for them)" if refused else "")

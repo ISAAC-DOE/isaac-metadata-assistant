@@ -172,12 +172,55 @@ def test_the_site_import_gives_one_list(bdir, tmp_path, capsys):  # noqa: F811
                      "by": "SYN Scientist", "at": "2100-02-01T10:00:00Z"}]}))
     before = _digest(bdir)
     preview = QSI.import_answers(bdir, answers, site_data=site_data)
-    assert _digest(bdir) == before and preview["doubts"]["total"] == card["applies_to"]["count"]   # one per run
+    n = card["applies_to"]["count"]
+    assert _digest(bdir) == before and preview["doubts"]["total"] == n   # every per-run doubt kept, for its id
     assert {d["kind"] for d in preview["doubts"]["items"]} == {"absorber_not_in_formula"}
-    assert "are worth a check (each would be recorded as given)" in preview["statement"]
+    assert preview["doubts"]["answers"] == 1                             # one card is one answer
+    assert "1 answer is worth a check (each would be recorded as given)" in preview["statement"]
+    assert preview["statement"].count("the material 'IrO2'") == 1 and f"{n} runs (" in preview["statement"]
     assert all(d["where"] == card["title"] for d in preview["doubts"]["items"])
     assert preview["statement"].count("worth a check") == 1
     text = QSI.render_report(preview)
-    assert text.count("Worth a check:") == 1
+    assert text.count("Worth a check:") == 1 and text.count("the material 'IrO2'") == 1
     applied = QSI.import_answers(bdir, answers, site_data=site_data, apply=True)
     assert applied["counts"]["recorded"] == 1 and "(each recorded as given)" in applied["doubts"]["statement"]
+
+
+def _ru_on_every_group(bdir):  # noqa: F811
+    assert cli.main(["bundle", "group", str(bdir)]) == 0
+    for g in [g for g in M.load(bdir)["record_groups"] if g.get("status") in B.LIVE_GROUP_STATUSES]:
+        M.decide(bdir, target_ids=[g["group_id"]], decision="set_absorber", value=None, element="Ru", edge="K", **BY)
+
+
+def test_one_answer_for_several_runs_is_said_once_naming_the_runs(bdir, tmp_path, capsys):  # noqa: F811
+    _ru_on_every_group(bdir); b = M.load(bdir)
+    slots = [_miss(b, "sample.material.formula", f"run-00{n}")["value_id"] for n in range(1, 5)]
+    out = M.decide(bdir, target_ids=slots, decision="correct", value="IrO2", dry_run=True, **BY)
+    assert len(out["doubts"]) == 4 and {d["kind"] for d in out["doubts"]} == {"absorber_not_in_formula"}
+    assert out["statement"].count(AD.LINE_PREFIX) == 1 and out["statement"].count("the material 'IrO2'") == 1
+    assert "Worth a check: 4 runs (" in out["statement"] and " and 1 more): the material 'IrO2' has no Ru" in out["statement"]
+    assert "run-00" not in out["statement"]
+    # several answers at once: one answer of the file is one answer, said in one line, and its own line says none
+    (tmp_path / "a.json").write_text(json.dumps([{"target": slots, "value": "IrO2"}])); capsys.readouterr()
+    assert cli.main(["bundle", "decide", str(bdir), "--answers", str(tmp_path / "a.json"), "--decision", "correct",
+                     "--by", BY["by"]]) == 0
+    got = json.loads(capsys.readouterr().out)
+    assert (got["doubts"]["answers"], got["doubts"]["total"]) == (1, 4)
+    assert "1 answer is worth a check" in got["statement"] and got["statement"].count("the material 'IrO2'") == 1
+    assert AD.LINE_PREFIX not in got["results"][0]["result"]["statement"]
+
+
+def test_the_runs_a_shared_line_is_about_are_named_then_counted():
+    def d(n, run):
+        return {"kind": "absorber_not_in_formula", "about": "the material 'IrO2' has no Ru in it",
+                "run_words": run, "statement": f"{run}: the material 'IrO2' has no Ru in it",
+                "target": {"kind": "missing_value", "id": f"m{n}"}}
+    assert AD.said_lines([d(1, "SYN_A")]) == ["SYN_A: the material 'IrO2' has no Ru in it"]
+    assert AD.said_lines([d(1, "SYN_A"), d(2, "SYN_B")]) == ["2 runs (SYN_A and SYN_B): the material 'IrO2' has no Ru in it"]
+    many = [d(n, f"SYN_{n}") for n in range(5)] + [d(9, None)]
+    assert AD.said_lines(many) == ["6 runs (SYN_0, SYN_1, SYN_2 and 3 more): the material 'IrO2' has no Ru in it"]
+    # two answers of a bulk list are two lines, each naming its own answer
+    s = AD.bulk_summary([{"where": "answer 1", "doubts": [d(1, "SYN_A"), d(2, "SYN_B")]},
+                         {"where": "answer 2", "doubts": [d(3, "SYN_C")]}])
+    assert s["answers"] == 2 and s["total"] == 3 and s["statement"].count("the material") == 2
+

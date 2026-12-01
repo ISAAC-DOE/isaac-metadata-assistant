@@ -64,7 +64,7 @@ import json
 import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from typing import Any, Mapping, Sequence
+from typing import Any, Callable, Mapping, Sequence
 
 from . import bundle as B
 
@@ -79,7 +79,9 @@ _FILE_METHOD, _FILE_RELATION = "deterministic_parser", "supports"
 class Doubt:
     """One answer worth a check. ``doubt_id`` names kind, target and value (never the evidence): the same doubt about
     the same answer has the same id on every run, and a moved locator does not change it. ``value_key`` is the
-    answer's normal form (:func:`value_key`); ``statement`` is the plain sentence said to the scientist."""
+    answer's normal form (:func:`value_key`); ``statement`` is the plain sentence said to the scientist. A doubt one
+    run of several holds also states ``about`` (the sentence without the run's name) and ``run_words`` (how the run is
+    named), so one answer for many runs is said once, naming the runs (:func:`said_lines`)."""
 
     doubt_id: str
     kind: str
@@ -90,12 +92,16 @@ class Doubt:
     run_ids: tuple[str, ...]
     statement: str
     evidence: tuple[Mapping, ...]
+    about: str | None = None
+    run_words: str | None = None
 
     def as_json(self) -> dict:
-        """Every field but ``value_key``; tuples as lists."""
+        """Every field but ``value_key``; tuples as lists; ``about`` and ``run_words`` only when stated."""
         return {"doubt_id": self.doubt_id, "kind": self.kind, "target": dict(self.target), "value": self.value,
                 "field_path": self.field_path, "run_ids": list(self.run_ids), "statement": self.statement,
-                "evidence": [dict(e) for e in self.evidence]}
+                "evidence": [dict(e) for e in self.evidence],
+                **({"about": self.about} if self.about is not None else {}),
+                **({"run_words": self.run_words} if self.run_words is not None else {})}
 
 
 # --- normalisation ------------------------------------------------------------------------------------------------------
@@ -170,7 +176,8 @@ def doubt_id(kind: str, target: Mapping, value_key: str) -> str:
 
 
 def make_doubt(kind: str, *, target: Mapping, value: Any, value_key: str, field_path: str | None,
-               run_ids: Sequence[str], statement: str, evidence: Sequence[Mapping]) -> Doubt:
+               run_ids: Sequence[str], statement: str, evidence: Sequence[Mapping], about: str | None = None,
+               run_words: str | None = None) -> Doubt:
     if kind not in DOUBT_KINDS:
         raise ValueError(f"unknown doubt kind {kind!r}")
     if not target.get("kind") or not target.get("id"):
@@ -178,7 +185,7 @@ def make_doubt(kind: str, *, target: Mapping, value: Any, value_key: str, field_
     t = {"kind": str(target["kind"]), "id": str(target["id"])}
     return Doubt(doubt_id=doubt_id(kind, t, value_key), kind=kind, target=t, value=value, value_key=value_key,
                  field_path=field_path, run_ids=tuple(run_ids), statement=statement,
-                 evidence=tuple(dict(e) for e in evidence))
+                 evidence=tuple(dict(e) for e in evidence), about=about, run_words=run_words)
 
 
 # --- the bundle, read once ----------------------------------------------------------------------------------------------
@@ -658,8 +665,9 @@ def _formula_doubt(bundle: Mapping, run: Mapping, material: Mapping, absorber: M
     else:
         target, shown = {"kind": "record_group", "id": group_id}, f"{element} {edge}"
     stem = _run_words(bundle, run)
-    statement = (f"{stem + ': ' if stem else 'one run of this group: '}the material {value!r} has no {element} in it, but the absorber "
-                 f"{'you gave' if answered else 'the files suggest'} for its group is {element} {edge}")
+    about = (f"the material {value!r} has no {element} in it, but the absorber "
+             f"{'you gave' if answered else 'the files suggest'} for its group is {element} {edge}")
+    statement = f"{stem + ': ' if stem else 'one run of this group: '}{about}"
     mat_ev = {"field_path": path, "run_id": run.get("run_id"), "material": value,
               "elements": sorted(material["elements"]),
               "from": "the scientist's answer" if material["target"] is not None else "the files"}
@@ -668,7 +676,7 @@ def _formula_doubt(bundle: Mapping, run: Mapping, material: Mapping, absorber: M
     return make_doubt("absorber_not_in_formula", target=target, value=shown,
                       value_key=f"{_formula_key(value)}|{element} {edge}", field_path=path,
                       run_ids=(run["run_id"],), statement=statement,
-                      evidence=[mat_ev, absorber["evidence"], {"source": EDGE_TABLE}])
+                      evidence=[mat_ev, absorber["evidence"], {"source": EDGE_TABLE}], about=about, run_words=stem)
 
 
 def absorber_not_in_formula(bundle: Mapping, *, kind: str, obj: Mapping, value: Any = None,
@@ -824,15 +832,54 @@ def write_doubts(bundle: Mapping, recorded: Sequence[tuple[str, str, Mapping]], 
         return []
 
 
-def _statement_of(d: Doubt | Mapping) -> str:
-    return str(d.get("statement") if isinstance(d, Mapping) else d.statement)
+def _field(d: Doubt | Mapping, name: str) -> Any:
+    return d.get(name) if isinstance(d, Mapping) else getattr(d, name, None)
+
+
+#: how many run names a line shared by several runs names before it counts the rest
+_RUNS_NAMED = 3
+
+
+def _runs_said(names: Sequence[str | None]) -> str:
+    """``4 runs (A, B, C and 1 more)``: the runs one shared line is about, by name (never an id)."""
+    named = list(dict.fromkeys(n for n in names if n))
+    n = len(names)
+    if not named:
+        return f"{n} runs"
+    shown = named[:_RUNS_NAMED]
+    rest = n - len(shown)
+    if rest:
+        words = ", ".join(shown) + f" and {rest} more"
+    else:
+        words = shown[0] if len(shown) == 1 else ", ".join(shown[:-1]) + f" and {shown[-1]}"
+    return f"{n} runs ({words})"
+
+
+def said_lines(doubts: Sequence[Doubt | Mapping], where: Callable[[Any], Any] = lambda d: None) -> list[str]:
+    """The lines a list of doubts is said in, in order, each once. Doubts of one kind and one run-free sentence
+    (``about``) from the same answer (``where``) are ONE line naming their runs ("4 runs (A, B, C and 1 more): the
+    material ..."); any other sentence several doubts share is said once. A line from an answer with a ``where``
+    starts with it."""
+    groups: dict[tuple, list] = {}
+    for d in doubts:
+        about = _field(d, "about")
+        key = (where(d), _field(d, "kind"), "about", about) if about else (where(d), None, "said", _field(d, "statement"))
+        groups.setdefault(key, []).append(d)
+    out: list[str] = []
+    for (w, *_rest), ds in groups.items():
+        about = _field(ds[0], "about")
+        if about and len(ds) > 1:
+            text = f"{_runs_said([_field(d, 'run_words') for d in ds])}: {about}"
+        else:
+            text = str(_field(ds[0], "statement"))
+        out.append(f"{w}: {text}" if w else text)
+    return list(dict.fromkeys(out))
 
 
 def doubt_sentence(doubts: Sequence[Doubt | Mapping]) -> str:
-    """What a write's reply says of its doubts: :data:`WRITE_LEAD`, then one line per sentence (a sentence several
-    doubts share, as one answer for a group's runs gives, is said once), at most :data:`DOUBTS_SAID`, the rest
-    counted. ``""`` for none."""
-    said = list(dict.fromkeys(_statement_of(d) for d in doubts))
+    """What a write's reply says of its doubts: :data:`WRITE_LEAD`, then one line each (:func:`said_lines`: one answer
+    for several runs is said once, naming them), at most :data:`DOUBTS_SAID`, the rest counted. ``""`` for none."""
+    said = said_lines(doubts)
     if not said:
         return ""
     text = WRITE_LEAD + " ".join(f"{LINE_PREFIX}{s}." for s in said[:DOUBTS_SAID])
@@ -854,23 +901,28 @@ def without_sentence(statement: Any, doubts: Sequence[Doubt | Mapping]) -> Any:
 
 def bulk_summary(entries: Sequence[Mapping], *, applied: bool = True) -> dict | None:
     """ONE list of the doubts several answers raised (a workbook, the question site, a template, ``--answers``):
-    ``entries`` are ``[{"where": the cell or answer, or None, "doubts": [doubt json]}]``. ``{"answers": the distinct
-    targets with a doubt, "total": the doubts, "items": each doubt with its "where", "statement"}``, or ``None`` when
-    no answer raised one. The statement names each sentence once (one answer for a group's runs gives one sentence for
-    several doubts), at most five, and asks for them to be read to the scientist once."""
+    ``entries`` are ``[{"where": the cell or answer, or None, "doubts": [doubt json]}]``. ``{"answers": the answers
+    with a doubt (distinct ``where``; with none, distinct targets), "total": the doubts, "items": each doubt with its
+    "where" (every per-run doubt, so each can be confirmed by id), "statement"}``, or ``None`` when no answer raised
+    one. The statement says each line once (:func:`said_lines`: one answer for many runs is one line naming them), at
+    most five, and asks for them to be read to the scientist once."""
     items: list[dict] = []
     seen: set[tuple[Any, str]] = set()
     for entry in entries:
         where = entry.get("where")
         for d in entry.get("doubts") or ():
-            if (where, d.get("doubt_id")) in seen:
-                continue
-            seen.add((where, d.get("doubt_id")))
+            if d.get("doubt_id") is not None:   # the same doubt twice from one answer is listed once
+                if (where, d["doubt_id"]) in seen:
+                    continue
+                seen.add((where, d["doubt_id"]))
             items.append({**d, "where": where})
     if not items:
         return None
-    answers = len({(str((d.get("target") or {}).get("kind")), str((d.get("target") or {}).get("id"))) for d in items})
-    parts = list(dict.fromkeys(f"{d['where'] + ': ' if d.get('where') else ''}{d.get('statement')}" for d in items))
+    # an answer is one answer the scientist gave (a cell, a card, an answer of the file); with no ``where``, a target
+    answers = len({("where", d["where"]) if d.get("where") else
+                   ("target", str((d.get("target") or {}).get("kind")), str((d.get("target") or {}).get("id")))
+                   for d in items})
+    parts = said_lines(items, where=lambda d: d.get("where"))
     one = answers == 1
     statement = (f"{answers} answer{'' if one else 's'} {'is' if one else 'are'} worth a check (each "
                  f"{'recorded' if applied else 'would be recorded'} as given): " + "; ".join(parts[:5])
@@ -894,7 +946,5 @@ def bulk_lines(summary: Mapping | None, *, applied: bool = True) -> list[str]:
     n = summary["answers"]
     out = ["", f"Worth a check: {n} answer{'' if n == 1 else 's'}, each {'recorded' if applied else 'would be recorded'} "
                "as given (read them to the scientist once and ask whether they are right):"]
-    for line in dict.fromkeys(f"  {d['where'] + ': ' if d.get('where') else ''}{d.get('statement')}"
-                              for d in summary.get("items") or ()):
-        out.append(line)
+    out += [f"  {line}" for line in said_lines(summary.get("items") or (), where=lambda d: d.get("where"))]
     return out
