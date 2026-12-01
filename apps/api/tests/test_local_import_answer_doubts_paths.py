@@ -462,6 +462,7 @@ def test_the_review_and_the_page_show_open_then_confirmed(pristine_bundle, tmp_p
 
 
 def test_the_final_check_names_open_doubts_and_keeps_its_digest(bdir, tmp_path):  # noqa: F811
+    assert cli.main(["bundle", "group", str(bdir)]) == 0   # the answer's run is in a group that becomes a record
     _, doubts = _doubted(bdir); records = tmp_path / "records"; records.mkdir()
     plain, with_bundle = RV.final_check(records), RV.final_check(records, bdir)
     assert plain["digest"] == with_bundle["digest"] and "open_doubts" not in plain
@@ -478,7 +479,8 @@ def test_the_final_check_names_open_doubts_and_keeps_its_digest(bdir, tmp_path):
 
 
 def test_the_upload_never_stops_on_an_answer_worth_a_check(bdir, tmp_path, capsys):  # noqa: F811
-    _doubted(bdir); records = tmp_path / "records"; records.mkdir()
+    assert cli.main(["bundle", "group", str(bdir)]) == 0
+    _doubted(bdir); records = tmp_path / "records"; records.mkdir(); capsys.readouterr()
     code = cli.main(["bundle", "upload", str(records), "--dry-run", "--bundle", str(bdir)])
     out = json.loads(capsys.readouterr().out)
     assert code == 0 and "still worth a check" in out["final_check"]["statement"]
@@ -587,6 +589,7 @@ def test_a_failing_doubt_step_never_breaks_the_review(pristine_bundle, tmp_path,
 
 @pytest.mark.parametrize("broken", ["said_lines", "_answers", "current_doubts", "open_sentence"])
 def test_a_failing_doubt_step_never_stops_the_upload(bdir, tmp_path, capsys, monkeypatch, broken):  # noqa: F811
+    assert cli.main(["bundle", "group", str(bdir)]) == 0
     _doubted(bdir); records = tmp_path / "records"; records.mkdir()
 
     def boom(*a, **k):
@@ -639,3 +642,27 @@ def test_a_label_answers_contradiction_is_said_once_on_each_bulk_path(bdir, tmp_
     said = " ".join([out["statement"], done["result"]["statement"]])
     first = done["result"]["doubts"][0]["statement"]
     assert said.count(first) == 1 and out["statement"].count("worth a check") == 1
+
+
+def test_an_answer_no_record_will_carry_is_left_out_of_the_final_check_and_the_page(bdir, tmp_path):  # noqa: F811
+    # final review M-4: a doubt whose runs are in no live record group concerns no record that will be sent, so the
+    # final check and the page's "Left for you" item do not name or count it; the chat review and the listing do
+    gid = _with_group(bdir, runs=("run-002",))
+    b = M.load(bdir)
+    for run in ("run-001", "run-002"):
+        M.decide(bdir, target_ids=[_start(b, run, local=True)["candidate_id"]], decision="correct",
+                 value="2100-03-05T00:00:00Z", **BY)
+    b = M.load(bdir)
+    listed = AD.current_doubts(b)["open"]
+    assert {d.run_ids for d in listed} == {("run-001",), ("run-002",)}          # the listing keeps both
+    records = tmp_path / "records"; records.mkdir()
+    check = RV.final_check(records, bdir)
+    assert check["open_doubts"] and {tuple(d["run_ids"]) for d in check["open_doubts"]} == {("run-002",)}
+    unsent = [d.statement for d in listed if d.run_ids == ("run-001",) and d.kind == "contradicts_files"]
+    sent = [d.statement for d in listed if d.run_ids == ("run-002",) and d.kind == "contradicts_files"]
+    assert unsent and sent and sent[0] in check["statement"] and unsent[0] not in check["statement"]
+    page = RP.attach_doubts(b, [{"group_id": gid, "rows": [], "title": {}}])
+    assert page["open"] == 1 and any(sent[0] in x for x in page["lines"])
+    assert not any(unsent[0] in x for x in page["lines"])
+    block = AD.review_block(b)                                                   # the chat review shows all
+    assert {tuple(d["run_ids"]) for d in block["open"]} == {("run-001",), ("run-002",)}

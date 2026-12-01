@@ -1398,16 +1398,18 @@ def final_check(records_dir: Path, bundle_dir: Path | None = None) -> dict:
 
 
 def _open_doubts(bundle_dir: Path) -> list[dict]:
-    """The open answers worth a check of the bundle as it is now (doubt json), or ``[]``: a bundle that cannot be read,
-    or a check that fails, says nothing here (the final check never stops on a doubt). The parser values their
-    sentences quote are recorded as shown (``bundle upload``)."""
+    """The open answers worth a check of the bundle as it is now (doubt json) that concern a record to be sent (its
+    runs are in a live record group, ``answer_doubts.groups_of``), or ``[]``: a bundle that cannot be read, or a check
+    that fails, says nothing here (the final check never stops on a doubt). The parser values their sentences quote
+    are recorded as shown (``bundle upload``)."""
     from . import answer_doubts as AD
     from . import mutations as M
 
     try:
         with M.locked(bundle_dir):
             bundle = _load(bundle_dir)
-        doubts = AD.current_doubts(bundle)["open"]
+        index = AD.Index(bundle)
+        doubts = [d for d in AD.current_doubts(bundle, index)["open"] if AD.groups_of(bundle, d, index)]
         shown = [d.as_json() for d in doubts]
     except Exception:  # noqa: BLE001 - never a reason to refuse the final check
         return []

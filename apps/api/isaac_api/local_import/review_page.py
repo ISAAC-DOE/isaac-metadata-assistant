@@ -845,7 +845,9 @@ def attach_doubts(bundle: Mapping, records: Sequence[dict]) -> dict:
     of the record's ``doubts``. Open: "Worth a check: …"; one the scientist said stands: "You said this one stands:
     …". One answer for several runs of a record is one line naming them. Changes no colour, label or count. Returns
     ``{"open": open answers, "confirmed": confirmed answers, "lines": the open ones, one per answer, "quoted": the
-    parser values the sentences quote}``; a check that fails leaves the page without notes."""
+    parser values the sentences quote}``, counting only the doubts about a live record group (one whose runs are in
+    no group concerns no record the page shows, so it is not left for the scientist here); a check that fails leaves
+    the page without notes."""
     from . import answer_doubts as AD
     from .records import FIELD_REMAP
 
@@ -853,16 +855,20 @@ def attach_doubts(bundle: Mapping, records: Sequence[dict]) -> dict:
     # the whole block in one try (fix round 1, I-1): whatever part fails, the page shows the records without notes,
     # and no record is left with half of them (the notes are put on copies first, then onto the records)
     try:
-        now = AD.current_doubts(bundle)
-        confirmed = [d for d, _ in now["confirmed"]]
+        index = AD.Index(bundle)
+        now = AD.current_doubts(bundle, index)
+        groups = {d.doubt_id: AD.groups_of(bundle, d, index) for d in [*now["open"], *(d for d, _ in now["confirmed"])]}
+        # final review M-4: a doubt about no live record group concerns no record to send: not left for you here
+        live_open = [d for d in now["open"] if groups[d.doubt_id]]
+        confirmed = [d for d, _ in now["confirmed"] if groups[d.doubt_id]]
         by_gid = {rec["group_id"]: rec for rec in records}
         placed: list[tuple[dict, dict | None, dict]] = []   # (record, row or None, note)
         taken: set[int] = set()
-        for is_open, ds in ((True, now["open"]), (False, confirmed)):
+        for is_open, ds in ((True, live_open), (False, confirmed)):
             prefix = AD.OPEN_PREFIX if is_open else AD.CONFIRMED_PREFIX
             per: dict[tuple, list] = {}
             for d in ds:
-                for gid in AD.groups_of(bundle, d):
+                for gid in groups[d.doubt_id]:
                     if gid in by_gid:
                         path = FIELD_REMAP.get(d.field_path, d.field_path) if d.field_path else None
                         per.setdefault((gid, path), []).append(d)
@@ -875,8 +881,8 @@ def attach_doubts(bundle: Mapping, records: Sequence[dict]) -> dict:
                     placed.append((rec, row, note))
                 else:
                     placed.append((rec, None, note))
-        result = {"open": AD._answers(now["open"]), "confirmed": AD._answers(confirmed),
-                  "lines": AD.said_lines(now["open"]), "quoted": AD.quoted_candidates([*now["open"], *confirmed])}
+        result = {"open": AD._answers(live_open), "confirmed": AD._answers(confirmed),
+                  "lines": AD.said_lines(live_open), "quoted": AD.quoted_candidates([*live_open, *confirmed])}
     except Exception:  # noqa: BLE001 - the page still shows the records
         return out
     for rec, row, note in placed:
