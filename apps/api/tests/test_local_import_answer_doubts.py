@@ -697,3 +697,12 @@ def test_a_run_with_no_stem_or_label_is_named_by_its_file_never_its_id(bdir):
     run["acquisition_source_id"], run["scans"] = None, []
     [d] = AD.absorber_not_in_formula(b, kind="missing_value", obj=m, value="IrO2")
     assert d.statement.startswith("one run of this group: the material 'IrO2'") and "run-" not in d.statement
+
+
+def test_a_deferred_disagreement_is_still_open(bdir):
+    gid = _with_group(bdir); b = M.load(bdir); _formula_in_dispute(b); _answer_absorber(b, gid)
+    b["scientist_decisions"].append({"decision": "defer", "value": None, "target": {"kind": "conflict", "id": "conf-9101"}})
+    assert AD.absorber_not_in_formula(b, kind="record_group", obj=_group(b, gid)) == []
+    # a defer of the candidate itself leaves the disagreement open too
+    b["scientist_decisions"].append({"decision": "defer", "value": None, "target": {"kind": "candidate", "id": "cand-9101"}})
+    assert AD.absorber_not_in_formula(b, kind="record_group", obj=_group(b, gid)) == []

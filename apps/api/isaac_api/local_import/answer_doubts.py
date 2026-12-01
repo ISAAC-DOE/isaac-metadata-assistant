@@ -585,9 +585,11 @@ def _materials_of_run(bundle: Mapping, index: Index, answers_of: _Answers, run_i
 
 
 def _open_disagreement(index: Index, answers_of: _Answers, cand: Mapping, path: str) -> bool:
-    """Whether a disagreement on ``cand`` that no one has decided holds readings that differ (by normal form)."""
+    """Whether a disagreement on ``cand`` that no one has decided holds readings that differ (by normal form). A
+    disagreement with no decision, or only a neutral one (a ``defer``, :data:`bundle.NEUTRAL_DECISIONS`), is open."""
     for cf in index.conflicts_of.get(cand.get("candidate_id") or "", ()):
-        if answers_of.decision_of.get(("conflict", str(cf.get("conflict_id")))) is not None:
+        d = answers_of.decision_of.get(("conflict", str(cf.get("conflict_id"))))
+        if d is not None and d.get("decision") not in B.NEUTRAL_DECISIONS:
             continue
         keys = {value_key(path, r.get("value")) for r in cf.get("readings") or ()
                 if isinstance(r, Mapping) and r.get("value") is not None}
