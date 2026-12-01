@@ -64,11 +64,13 @@ import json
 import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
 from . import bundle as B
 
-DOUBT_KINDS = ("contradicts_files", "edge_not_scanned", "outside_beamtime_times", "absorber_not_in_formula")
+#: one definition, in :mod:`bundle` (the validator reads it too)
+DOUBT_KINDS = B.DOUBT_KINDS
 
 _NUMBER = re.compile(r"[-+]?\d+(\.\d+)?([eE][-+]?\d+)?")
 #: the evidence a file reading counts on: a parser's own line supporting it
@@ -155,8 +157,18 @@ def same_answer(path: str | None, a: Any, b: Any) -> bool:
     return json.dumps(a, sort_keys=True, default=str) == json.dumps(b, sort_keys=True, default=str)
 
 
+def _capped(key: str) -> str:
+    """``key``, or, past :data:`bundle.MAX_DOUBT_VALUE_KEY_CHARS` (the most a confirmation keeps), ``"sha256:"`` and the
+    first 32 hex characters of its sha256: a doubt on a long answer can still be confirmed, and two long answers of
+    one normal form still share a key."""
+    if len(key) <= B.MAX_DOUBT_VALUE_KEY_CHARS:
+        return key
+    return "sha256:" + hashlib.sha256(key.encode("utf-8")).hexdigest()[:32]
+
+
 def value_key(path: str | None, value: Any) -> str:
-    """The normal form of ``value`` at ``path`` as text: answers :func:`same_answer` calls the same share it."""
+    """The normal form of ``value`` at ``path`` as text: answers :func:`same_answer` calls the same share it. A normal
+    form longer than a confirmation keeps is stood for by its hash (:func:`_capped`)."""
     from . import labels as L
 
     if path == L.FILTER_PATH and (n := _filter_n(value)) is not None:
@@ -166,8 +178,8 @@ def value_key(path: str | None, value: Any) -> str:
     if _number_like(value):
         return repr(float(value))
     if isinstance(value, str):
-        return value.strip().casefold()
-    return json.dumps(value, sort_keys=True, default=str)
+        return _capped(value.strip().casefold())
+    return _capped(json.dumps(value, sort_keys=True, default=str))
 
 
 def doubt_id(kind: str, target: Mapping, value_key: str) -> str:
@@ -183,6 +195,7 @@ def make_doubt(kind: str, *, target: Mapping, value: Any, value_key: str, field_
     if not target.get("kind") or not target.get("id"):
         raise ValueError(f"a doubt names its target's kind and id, got {dict(target)!r}")
     t = {"kind": str(target["kind"]), "id": str(target["id"])}
+    value_key = _capped(value_key)   # a composite key (check 4 names both sides) is held to the same bound
     return Doubt(doubt_id=doubt_id(kind, t, value_key), kind=kind, target=t, value=value, value_key=value_key,
                  field_path=field_path, run_ids=tuple(run_ids), statement=statement,
                  evidence=tuple(dict(e) for e in evidence), about=about, run_words=run_words)
@@ -806,8 +819,23 @@ def doubts_for(bundle: Mapping, *, kind: str, obj: Mapping, decision: str, value
 
 def confirmations(bundle: Mapping) -> dict[tuple[str, str, str, str], Mapping]:
     """The doubts a scientist has confirmed ("checked: still right"), by ``(kind, target kind, target id, value
-    key)``. Nothing confirms one yet: the confirm decision comes with ``bundle doubts``."""
-    return {}
+    key)``: each item of each :data:`bundle.CONFIRM_DOUBTS_DECISION` entry, mapped to that entry (the first yes kept).
+    Tied to the value, never the evidence: a moved locator keeps it, a new value is a new key. An older bundle (before
+    1.29.0) holds no such entry, so it reads as having none."""
+    out: dict[tuple[str, str, str, str], Mapping] = {}
+    for d in bundle.get("scientist_decisions") or ():
+        if not isinstance(d, Mapping) or d.get("decision") != B.CONFIRM_DOUBTS_DECISION:
+            continue
+        for item in d.get("value") if isinstance(d.get("value"), list) else ():
+            target = item.get("target") if isinstance(item, Mapping) else None
+            if isinstance(target, Mapping):
+                out.setdefault((str(item.get("kind")), str(target.get("kind")), str(target.get("id")),
+                                str(item.get("value_key"))), d)
+    return out
+
+
+def _key(d: Doubt) -> tuple[str, str, str, str]:
+    return (d.kind, str(d.target.get("kind")), str(d.target.get("id")), d.value_key)
 
 
 def write_doubts(bundle: Mapping, recorded: Sequence[tuple[str, str, Mapping]], *, decision: str, value: Any,
@@ -825,7 +853,7 @@ def write_doubts(bundle: Mapping, recorded: Sequence[tuple[str, str, Mapping]], 
         for _tid, kind, obj in recorded:
             for d in doubts_for(bundle, kind=kind, obj=obj, decision=decision, value=value, element=element, edge=edge,
                                 index=index):
-                if (d.kind, d.target.get("kind"), d.target.get("id"), d.value_key) not in confirmed:
+                if _key(d) not in confirmed:
                     out.setdefault(d.doubt_id, d)
         return list(out.values())
     except Exception:  # noqa: BLE001 - a check never blocks a write: the answer stands, nothing is said
@@ -948,3 +976,206 @@ def bulk_lines(summary: Mapping | None, *, applied: bool = True) -> list[str]:
                "as given (read them to the scientist once and ask whether they are right):"]
     out += [f"  {line}" for line in said_lines(summary.get("items") or (), where=lambda d: d.get("where"))]
     return out
+
+
+# --- the review path and the confirmation (1.29.0, DEC-109) ------------------------------------------------------------
+
+#: the exposure command of the parser values the list of answers worth a check quotes
+LISTING_COMMAND = "bundle doubts"
+
+
+def _current_answers(bundle: Mapping, index: Index) -> list[tuple[str, Mapping, Mapping]]:
+    """``(kind, target, decision)`` for every answer that stands now: the governing ``confirm``/``correct`` of a
+    candidate (on the candidate, or on its disagreement), the latest ``confirm``/``correct`` of a missing value, and the
+    latest ``set_absorber`` of a live record group. Fills and earlier-answer suggestions are no answers."""
+    from . import questions as Q
+    from . import suggestions as S
+
+    decision_of = B._decisions_by_target(bundle.get("scientist_decisions") or ())
+    conflict_ids_of: dict[str, list[str]] = {}
+    for cid, cfs in index.conflicts_of.items():
+        conflict_ids_of[cid] = [cf["conflict_id"] for cf in cfs if cf.get("conflict_id")]
+    out: list[tuple[str, Mapping, Mapping]] = []
+    for cand in index.candidates.values():
+        try:
+            gov = B.candidate_decision(bundle, cand, decision_of, conflict_ids_of)
+        except (AttributeError, KeyError, TypeError, ValueError):
+            continue
+        if gov is None or gov.get("decision") not in _ANSWER_DECISIONS:
+            continue
+        t = gov.get("target") or {}
+        if t.get("kind") == "candidate":
+            out.append(("candidate", cand, gov))
+        elif t.get("kind") == "conflict" and (cf := index.conflicts.get(str(t.get("id")))) is not None:
+            out.append(("conflict", cf, gov))
+    for m in bundle.get("missing_values") or ():
+        if isinstance(m, Mapping) and m.get("value_id"):
+            d = decision_of.get(("missing_value", str(m["value_id"])))
+            if d is not None and d.get("decision") in _ANSWER_DECISIONS:
+                out.append(("missing_value", m, d))
+    live = {g["group_id"]: g for g in Q.live_groups(bundle) if isinstance(g, Mapping) and g.get("group_id")}
+    for gid, d in S.absorber_decisions(bundle).items():
+        if gid in live:
+            out.append(("record_group", live[gid], d))
+    return out
+
+
+def current_doubts(bundle: Mapping) -> dict:
+    """Every doubt the answers that stand now raise, worked out from the bundle as it is (Settled 2), with one
+    :class:`Index`, each once: ``{"open": [Doubt], "confirmed": [(Doubt, the confirm_doubts entry)]}``. A check that
+    fails on one answer says nothing about it; the others are still read."""
+    index = Index(bundle)
+    confirmed = confirmations(bundle)
+    found: dict[str, Doubt] = {}
+    for kind, obj, d in _current_answers(bundle, index):
+        try:
+            for doubt in doubts_for(bundle, kind=kind, obj=obj, decision=str(d.get("decision")), value=d.get("value"),
+                                    element=d.get("element"), edge=d.get("edge"), index=index):
+                found.setdefault(doubt.doubt_id, doubt)
+        except Exception:  # noqa: BLE001 - a check never blocks a read: that answer says nothing
+            continue
+    out: dict = {"open": [], "confirmed": []}
+    for doubt in found.values():
+        entry = confirmed.get(_key(doubt))
+        if entry is None:
+            out["open"].append(doubt)
+        else:
+            out["confirmed"].append((doubt, entry))
+    return out
+
+
+def _answers(doubts: Sequence[Doubt]) -> int:
+    """How many answers the doubts are about (one answer may raise several): distinct targets."""
+    return len({(str(d.target.get("kind")), str(d.target.get("id"))) for d in doubts})
+
+
+def _stands(n: int) -> str:
+    return "it stands" if n == 1 else "they stand"
+
+
+def confirmed_json(doubt: Doubt, entry: Mapping) -> dict:
+    """A confirmed doubt as the listing gives it: the doubt, who said it stands, when, and the decision that says so."""
+    return {**doubt.as_json(), "confirmed_by": (entry.get("decided_by") or {}).get("name"),
+            "confirmed_utc": entry.get("decided_utc"), "decision_id": entry.get("decision_id")}
+
+
+def listing_statement(open_doubts: Sequence[Doubt], confirmed: Sequence[tuple[Doubt, Mapping]]) -> str:
+    """The plain sentence of the list: the open answers, one line each (:func:`said_lines`), at most five, and how
+    many the scientist already said stand. No id."""
+    k = _answers([d for d, _ in confirmed])
+    earlier = (f" {k} more {'was' if k == 1 else 'were'} checked by the scientist, who said {_stands(k)}."
+               if k else "")
+    if not open_doubts:
+        return "Nothing is worth a check: no answer stands that this beamtime's files say otherwise about." + earlier
+    n, lines = _answers(open_doubts), said_lines(open_doubts)
+    return (f"{n} answer{'' if n == 1 else 's'} {'is' if n == 1 else 'are'} worth a check (each recorded as given): "
+            + "; ".join(lines[:DOUBTS_SAID]) + (f"; and {len(lines) - DOUBTS_SAID} more" if len(lines) > DOUBTS_SAID else "")
+            + ". Read them to the scientist once and ask whether they are right." + earlier)
+
+
+def listing(bundle_dir: Path) -> dict:
+    """``isaac bundle doubts <bundle_dir>``: the answers worth a check now, ``{"open": [doubt json], "confirmed":
+    [doubt json + confirmed_by, confirmed_utc, decision_id], "statement"}``. Reads only: the parser values the list
+    quotes are recorded as shown (:data:`LISTING_COMMAND`) beside ``bundle.json``, under the same lock as the read and
+    through the helper meant for use under it (``mutations.record_exposures`` takes the lock itself, and the lock is
+    not re-entrant)."""
+    from . import mutations as M
+
+    bundle_dir = Path(bundle_dir)
+    with M.locked(bundle_dir):
+        bundle = M.load(bundle_dir)
+        now = current_doubts(bundle)
+        shown = [d for d in now["open"]] + [d for d, _ in now["confirmed"]]
+        quoted = list(dict.fromkeys(e.get("candidate_id") for d in shown for e in d.evidence
+                                    if isinstance(e, Mapping) and e.get("candidate_id")))
+        before = len(bundle.setdefault("exposures", []))
+        for cid in quoted:
+            M.record_exposure(bundle, "candidate", cid, LISTING_COMMAND)
+        M.append_pending_exposures(bundle_dir, bundle, bundle["exposures"][before:])
+    return {"open": [d.as_json() for d in now["open"]],
+            "confirmed": [confirmed_json(d, e) for d, e in now["confirmed"]],
+            "statement": listing_statement(now["open"], now["confirmed"])}
+
+
+def _brief(d: Doubt) -> dict:
+    """A doubt as the confirmation's reply names it: no parser value, so the reply shows nothing new."""
+    return {"doubt_id": d.doubt_id, "kind": d.kind, "target": dict(d.target), "field_path": d.field_path,
+            "run_ids": list(d.run_ids)}
+
+
+def confirm(bundle_dir: Path, doubt_ids: Sequence[str], *, by: str, orcid: str | None = None,
+            note: str | None = None, dry_run: bool = False) -> dict:
+    """``isaac bundle doubts <bundle_dir> --confirm <id>... --by "<name>"``: the scientist's yes, after the list was
+    read to them, that the answers worth a check named stand (Settled 6: several at once, only on their explicit yes).
+    Refused, recording nothing, without a name (code 2), or when an id names no answer worth a check in the bundle as
+    it is now (code 6: unknown, or the answer changed since the list was read). The ones not yet confirmed are
+    appended as ONE :data:`bundle.CONFIRM_DOUBTS_DECISION` entry (who, when, each doubt's kind, target, value and value
+    key); the same yes again records nothing. It changes no value, colour or fill. ``dry_run``: says what would be
+    noted and writes nothing."""
+    import shlex
+
+    from . import mutations as M
+
+    problem = B.decider_name_problem(by)
+    if problem:
+        raise M.MutationRefused(f"--by is required with --confirm: the name of the scientist who said the answers stand "
+                                f"(this one {problem}). Nothing was recorded.", code=2)
+    if orcid is not None and not M.ORCID_RE.fullmatch(orcid):
+        raise M.MutationRefused("--orcid must look like 0000-0000-0000-0000 (last character may be X).", code=2)
+    bundle_dir = Path(bundle_dir)
+    q = shlex.quote(str(bundle_dir))
+    ids = list(dict.fromkeys(str(i).strip() for i in doubt_ids or () if i is not None and str(i).strip()))
+    if not ids:
+        raise M.MutationRefused(f"Name at least one answer worth a check with --confirm <id> (`isaac bundle doubts {q}` "
+                                "lists them). Nothing was recorded.", code=2)
+    name = str(by).strip()
+    with M.locked(bundle_dir):
+        bundle = M.load(bundle_dir)
+        now = current_doubts(bundle)
+        open_by = {d.doubt_id: d for d in now["open"]}
+        done_by = {d.doubt_id: (d, e) for d, e in now["confirmed"]}
+        unknown = [i for i in ids if i not in open_by and i not in done_by]
+        if unknown:
+            raise M.MutationRefused(
+                f"{len(unknown)} of the ids given name no answer worth a check in this bundle now "
+                f"({', '.join(unknown[:5])}{', ...' if len(unknown) > 5 else ''}): the answer may have changed since the "
+                f"list was read. Run `isaac bundle doubts {q}` for the list as it is now, read it to the scientist again, "
+                "and confirm from that. Nothing was recorded.", code=6)
+        new = [open_by[i] for i in ids if i in open_by]
+        already = [i for i in ids if i in done_by]
+        if not new:
+            first = done_by[already[0]][1]
+            k = _answers([done_by[i][0] for i in already])
+            return {"recorded": False, "already_confirmed": already,
+                    "statement": (f"Already noted: {(first.get('decided_by') or {}).get('name')} said {_stands(k)}; "
+                                  "nothing was recorded again.")}
+        if len(new) > B.MAX_DOUBTS_CONFIRMED:
+            raise M.MutationRefused(f"{len(new)} answers worth a check are more than one yes records "
+                                    f"({B.MAX_DOUBTS_CONFIRMED}); confirm them a few at a time. Nothing was recorded.",
+                                    code=5)
+        n = _answers(new)
+        said = f"{name} checked {n} answer{'' if n == 1 else 's'} worth a check and says {_stands(n)}"
+        out: dict = {"confirmed": [_brief(d) for d in new], **({"already_confirmed": already} if already else {})}
+        if dry_run:
+            return {"recorded": False, "dry_run": True, **out,
+                    "statement": f"It would be noted that {said}; nothing was recorded."}
+        decisions = bundle.setdefault("scientist_decisions", [])
+        if len(decisions) + 1 > B.MAX_SCIENTIST_DECISIONS:
+            raise M.MutationRefused(M.log_full_message("scientist_decisions", len(decisions), 1,
+                                                       B.MAX_SCIENTIST_DECISIONS), code=5)
+        entry = {
+            "decision_id": f"d-{len(decisions) + 1:05d}",
+            "target": {"kind": "experiment", "id": "experiment"},
+            "decision": B.CONFIRM_DOUBTS_DECISION,
+            "value": [{"kind": d.kind, "target": dict(d.target), "value": d.value, "value_key": d.value_key} for d in new],
+            "chosen_reading_index": None,
+            "decided_by": M._decider(name, orcid),
+            "decided_utc": M.now_utc(),
+            "method": "scientist_answer",
+            "note": note,
+            "batch_id": None,
+        }
+        decisions.append(entry)
+        M.save_bundle(bundle_dir, bundle)
+    return {"recorded": True, "decision_id": entry["decision_id"], **out,
+            "statement": f"Noted: {said}; nothing was changed."}

@@ -7,6 +7,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import subprocess
+import sys
 
 import pytest
 
@@ -224,3 +227,156 @@ def test_the_runs_a_shared_line_is_about_are_named_then_counted():
                          {"where": "answer 2", "doubts": [d(3, "SYN_C")]}])
     assert s["answers"] == 2 and s["total"] == 3 and s["statement"].count("the material") == 2
 
+
+
+# --- the confirmation (1.29.0): the scientist's yes that an answer worth a check stands --------------------------------
+
+
+def _doubted(bdir, value="2100-03-05T00:00:00Z"):  # noqa: F811
+    d4 = _start(M.load(bdir), "run-001", local=True)["candidate_id"]
+    return d4, M.decide(bdir, target_ids=[d4], decision="correct", value=value, **BY)["doubts"]
+
+
+def test_confirming_by_id_keeps_the_value_and_moves_the_doubt_to_confirmed(bdir):  # noqa: F811
+    d4, doubts = _doubted(bdir); ids = [d["doubt_id"] for d in doubts]
+    out = AD.confirm(bdir, ids, by=BY["by"])
+    assert out["recorded"] and out["statement"].startswith("Noted:") and "nothing was changed" in out["statement"]
+    assert "doubt-" not in out["statement"] and "d-0" not in out["statement"]
+    saved = M.load(bdir); entry = saved["scientist_decisions"][-1]
+    assert entry["decision"] == "confirm_doubts" and entry["target"] == {"kind": "experiment", "id": "experiment"}
+    assert {x["kind"] for x in entry["value"]} == {"contradicts_files", "outside_beamtime_times"}
+    assert saved["format_version"] == "1.29.0" and B.validate_bundle(saved) == []
+    # the answer itself is untouched: the value the scientist gave is still the governing one
+    assert next(d for d in saved["scientist_decisions"] if d["target"]["id"] == d4)["value"] == "2100-03-05T00:00:00Z"
+    now = AD.current_doubts(saved)
+    assert now["open"] == [] and sorted(d.doubt_id for d, _ in now["confirmed"]) == sorted(ids)
+    # a new decision (another decider: a note alone is not part of the replay signature) raises nothing confirmed
+    again = M.decide(bdir, target_ids=[d4], decision="correct", value="2100-03-05T00:00:00Z",
+                     by="Second Synthetic Scientist", orcid=None)
+    assert again["recorded"] == [d4] and "doubts" not in again
+    assert AD.confirm(bdir, ids, by=BY["by"])["recorded"] is False         # the same yes is recorded once
+
+
+def test_a_confirmation_holds_for_the_same_value_written_another_way(bdir):  # noqa: F811
+    d4, doubts = _doubted(bdir); AD.confirm(bdir, [d["doubt_id"] for d in doubts], by=BY["by"])
+    out = M.decide(bdir, target_ids=[d4], decision="correct", value="2100-03-04T16:00:00-08:00", **BY)
+    assert "doubts" not in out
+
+
+def test_a_moved_locator_keeps_the_confirmation_and_a_new_value_ends_it(bdir):  # noqa: F811
+    d4, doubts = _doubted(bdir); AD.confirm(bdir, [d["doubt_id"] for d in doubts], by=BY["by"])
+    b = M.load(bdir)
+    for c in b["candidates"]:
+        for e in c["evidence"]:
+            e["locator"] = e["locator"].replace("line 2", "line 4")
+    assert AD.current_doubts(b)["open"] == [] and len(AD.current_doubts(b)["confirmed"]) == 2
+    out = M.decide(bdir, target_ids=[d4], decision="correct", value="2100-04-01T00:00:00Z", **BY)
+    assert len(out["doubts"]) == 2 and len(AD.current_doubts(M.load(bdir))["open"]) == 2
+
+
+def test_an_unknown_id_records_nothing_and_decide_cannot_record_a_confirmation(bdir):  # noqa: F811
+    _, doubts = _doubted(bdir); before = _digest(bdir)
+    with pytest.raises(M.MutationRefused) as exc:
+        AD.confirm(bdir, [doubts[0]["doubt_id"], "doubt-000000000000"], by=BY["by"])
+    assert exc.value.code == 6 and "isaac bundle doubts" in str(exc.value) and _digest(bdir) == before
+    with pytest.raises(M.MutationRefused, match="bundle doubts"):
+        M.decide(bdir, target_ids=["experiment"], decision="confirm_doubts", value=None, **BY)
+    assert AD.confirm(bdir, [doubts[0]["doubt_id"]], by=BY["by"], dry_run=True)["recorded"] is False
+    assert _digest(bdir) == before
+
+
+def test_a_confirm_needs_a_name_and_a_stale_id_is_refused(bdir):  # noqa: F811
+    d4, doubts = _doubted(bdir); before = _digest(bdir)
+    with pytest.raises(M.MutationRefused) as exc:
+        AD.confirm(bdir, [doubts[0]["doubt_id"]], by="  ")
+    assert exc.value.code == 2 and _digest(bdir) == before
+    # the answer changed since the list was read: its old doubts are no longer there to confirm
+    M.decide(bdir, target_ids=[d4], decision="correct", value="2100-04-01T00:00:00Z", **BY); before = _digest(bdir)
+    with pytest.raises(M.MutationRefused) as exc:
+        AD.confirm(bdir, [d["doubt_id"] for d in doubts], by=BY["by"])
+    assert exc.value.code == 6 and _digest(bdir) == before
+
+
+def test_the_cli_lists_and_confirms_several_ids(bdir, capsys):  # noqa: F811
+    _, doubts = _doubted(bdir)
+    assert cli.main(["bundle", "doubts", str(bdir)]) == 0
+    listed = json.loads(capsys.readouterr().out)
+    assert {d["doubt_id"] for d in listed["open"]} == {d["doubt_id"] for d in doubts}
+    argv = ["bundle", "doubts", str(bdir), *sum((["--confirm", d["doubt_id"]] for d in doubts), [])]
+    assert cli.main(argv) == 2                                            # --confirm needs --by
+    assert cli.main([*argv, "--by", BY["by"]]) == 0 and json.loads(capsys.readouterr().out)["recorded"]
+    assert cli.main(["bundle", "doubts", str(bdir), "--by", BY["by"]]) == cli.EXIT_USAGE
+    listed = AD.listing(bdir)
+    assert listed["open"] == [] and {d["confirmed_by"] for d in listed["confirmed"]} == {BY["by"]}
+    assert all(d["decision_id"] and d["confirmed_utc"] for d in listed["confirmed"])
+
+
+def test_the_listing_records_the_parser_values_it_shows(bdir):  # noqa: F811
+    _, doubts = _doubted(bdir); before = _digest(bdir)
+    listed = AD.listing(bdir)
+    quoted = {e["candidate_id"] for d in listed["open"] for e in d["evidence"] if e.get("candidate_id")}
+    assert quoted and _digest(bdir) == before                         # a read never writes bundle.json
+    shown = {e["target"]["id"] for e in M.pending_exposures(bdir) if e["command"] == "bundle doubts"}
+    assert quoted <= shown and "doubt-" not in listed["statement"]
+
+
+def _cli_in_a_subprocess(*argv, timeout=120):
+    """The CLI run in its own process, so a lock taken twice (``M.locked`` is not re-entrant) times out the test
+    instead of hanging the suite."""
+    code = "import sys; from isaac_api.local_import import cli; sys.exit(cli.main(sys.argv[1:]))"
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join(p for p in sys.path if p)}
+    return subprocess.run([sys.executable, "-c", code, *argv], capture_output=True, text=True, timeout=timeout, env=env)
+
+
+def test_the_listing_and_the_confirm_never_take_the_lock_twice(bdir):  # noqa: F811
+    _, doubts = _doubted(bdir)
+    listed = _cli_in_a_subprocess("bundle", "doubts", str(bdir))
+    assert listed.returncode == 0, listed.stderr
+    assert {d["doubt_id"] for d in json.loads(listed.stdout)["open"]} == {d["doubt_id"] for d in doubts}
+    confirmed = _cli_in_a_subprocess("bundle", "doubts", str(bdir), *sum((["--confirm", d["doubt_id"]] for d in doubts),
+                                                                         []), "--by", BY["by"])
+    assert confirmed.returncode == 0, confirmed.stderr
+    assert json.loads(confirmed.stdout)["recorded"]
+
+
+@pytest.mark.parametrize("formula", ["IrO2", "Ir" + "O2" * 199])
+def test_a_short_and_a_long_answer_can_each_be_confirmed(bdir, formula):  # noqa: F811
+    """F2: a value key past the validator's 300 characters is stood for by its hash, so the yes can be recorded."""
+    gid = _with_group(bdir); m = _miss(M.load(bdir), "sample.material.formula", "run-001")["value_id"]
+    M.decide(bdir, target_ids=[gid], decision="set_absorber", value=None, element="Ru", edge="K", **BY)
+    out = M.decide(bdir, target_ids=[m], decision="correct", value=formula, **BY)
+    [d] = [d for d in out["doubts"] if d["kind"] == "absorber_not_in_formula"]
+    assert AD.confirm(bdir, [d["doubt_id"]], by=BY["by"])["recorded"]
+    saved = M.load(bdir)
+    assert B.validate_bundle(saved) == [] and all(len(x["value_key"]) <= 300 for x in saved["scientist_decisions"][-1]["value"])
+    assert d["doubt_id"] not in {x.doubt_id for x in AD.current_doubts(saved)["open"]}
+    assert AD.value_key("sample.material.name", "x" * 400).startswith("sha256:")
+    assert len(AD.value_key("sample.material.name", "x" * 400)) == len("sha256:") + 32
+    assert AD.value_key("sample.material.name", "x" * 300) == "x" * 300
+
+
+def test_an_older_bundle_reads_with_no_confirmations_and_upgrades_on_its_next_write(bdir):  # noqa: F811
+    _, doubts = _doubted(bdir)
+    raw = json.loads((bdir / "bundle.json").read_text()); raw["format_version"] = "1.28.0"
+    (bdir / "bundle.json").write_text(json.dumps(raw))
+    old = M.load(bdir)
+    assert old["format_version"] == "1.28.0" and AD.confirmations(old) == {}
+    assert len(AD.current_doubts(old)["open"]) == 2
+    assert AD.confirm(bdir, [d["doubt_id"] for d in doubts], by=BY["by"])["recorded"]
+    saved = M.load(bdir)
+    assert saved["format_version"] == "1.29.0" and B.validate_bundle(saved) == []
+    assert any("1.29.0: confirm_doubts" in (u.get("note") or json.dumps(u)) for u in saved.get("format_upgrades") or ())
+
+
+def test_a_malformed_confirmation_is_refused_by_the_validator():
+    d = {"decision_id": "d-00001", "decision": "confirm_doubts", "target": {"kind": "experiment", "id": "experiment"},
+         "value": [{"kind": "not_a_kind", "target": {"kind": "candidate", "id": "c1"}, "value": 1, "value_key": "1"}]}
+    assert B.doubt_confirmation_errors(d) and B.doubt_confirmation_errors({**d, "value": []})
+    assert B.doubt_confirmation_errors({**d, "target": {"kind": "candidate", "id": "c1"}})
+    good = {**d, "value": [{"kind": "contradicts_files", "target": {"kind": "candidate", "id": "c1"}, "value": 1,
+                            "value_key": "1.0"}]}
+    assert B.doubt_confirmation_errors(good) == []
+    assert B.doubt_confirmation_errors({**good, "value": [{**good["value"][0], "value_key": "x" * 301}]})
+    assert B.doubt_confirmation_errors({**good, "value": [{**good["value"][0], "extra": 1}]})
+    assert B.doubt_confirmation_errors({**good, "value": good["value"] * (B.MAX_DOUBTS_CONFIRMED + 1)})
+    assert B.doubt_confirmation_errors({"decision_id": "d-2", "decision": "correct", "value": 3}) == []

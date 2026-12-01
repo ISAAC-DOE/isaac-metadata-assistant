@@ -3717,6 +3717,11 @@ def _decide_arguments(*, target_ids, decision, by, orcid, qc_status, element, ed
         raise MutationRefused("The yes to sending guesses is recorded by `isaac bundle upload <records_dir> --dry-run "
                               "--bundle <bundle_dir> --guesses-ok <digest> --by \"<your name>\"`, over the list of guesses "
                               "it showed; `decide` cannot record it. Nothing was recorded.")
+    if decision == B.CONFIRM_DOUBTS_DECISION:
+        # 1.29.0 (DEC-109): the yes that an answer worth a check stands is recorded over the list read to the scientist
+        raise MutationRefused("An answer worth a check is confirmed by `isaac bundle doubts <bundle_dir> --confirm <id> "
+                              "--by \"<your name>\"`, after the list was read to the scientist; `decide` cannot record "
+                              "it. Nothing was recorded.")
     if (decision == "defer" and value is not None and "experiment" in target_ids
             and not (clock_zone_defer and value == CLOCK_ZONE_DEFER_VALUE)):
         raise MutationRefused(EXPERIMENT_DEFER_VALUE_REFUSAL)

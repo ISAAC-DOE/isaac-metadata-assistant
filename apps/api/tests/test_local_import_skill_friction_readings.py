@@ -162,7 +162,7 @@ def test_a_locator_contradiction_stops_the_fill_and_is_shown_with_the_question(c
     done = M.annotate_from_readings(cell_bundle, _file(_contradiction()), model_id=MODEL, apply=True, root=cell_src)
     assert done["applied"] and done["interpretations"] == 3 and "locator_contradictions_statement" in done
     b = M.load(cell_bundle)
-    assert B.validate_bundle(b) == [] and b["format_version"] == B.FORMAT_VERSION == "1.28.0"
+    assert B.validate_bundle(b) == [] and b["format_version"] == B.FORMAT_VERSION == "1.29.0"
     for c in (x for x in b["candidates"] if x["candidate_id"] in {c["candidate_id"] for c in cells}):
         assert c["value_state"] != B.STATE_FILLED and "fill" not in c
         [i] = _readings_of(b, c)
@@ -189,7 +189,7 @@ def test_a_locator_contradiction_names_the_parsers_own_place(cell_bundle, cell_s
 
 def test_the_schema_takes_the_new_strength_and_the_format_says_so():
     schema = json.loads((Path(B.__file__).with_name("bundle-v1.schema.json")).read_text())
-    assert "1.25.0" in schema["properties"]["format_version"]["enum"] and B._VERSION_ORDER[-4] == "1.25.0"  # 1.26.0, 1.27.0, 1.28.0 (DEC-105, DEC-106, DEC-107)
+    assert "1.25.0" in schema["properties"]["format_version"]["enum"] and B._VERSION_ORDER[-5] == "1.25.0"  # 1.26.0, 1.27.0, 1.28.0, 1.29.0 (DEC-105, DEC-106, DEC-107, DEC-109)
     assert "DEC-103" in B.CHANGES_ADDED_IN["1.25.0"] and B.FILL_RULE_SET == 9  # 7: slice 5f (DEC-105)
 
 
