@@ -29,7 +29,7 @@ from . import review as RV
 
 KINDS = ("question", "field", "grouping", "unprocessed", "curve_warned", "curve_remark", "doubts")
 #: the question kinds whose questions about the same field are shown as one decision
-MERGEABLE = ("missing_value", "candidate")
+MERGEABLE = ("missing_value", "candidate", "confirm_value")
 #: how a value on a record was set, in the page's words (the row's label)
 HOW: Mapping[str, str] = {"answer": "your answer", "read": "read from your files", "guess": "my guess",
                           "knowledge": "from my general knowledge", "worked": "worked out by a rule",
@@ -39,6 +39,7 @@ MAX_SAY = 3
 MAX_QUOTES = 3
 MAX_TABLES = 2
 MAX_PLACES = 3
+MAX_ROWS = 12
 
 
 def _plural(n: int, one: str, many: str | None = None) -> str:
@@ -153,11 +154,17 @@ def _context_evidence(questions: Sequence[Mapping]) -> list[dict]:
                 quote = {"quote": str(it["quote"]), "where": _where(it.get("path"), it.get("locator")), "note": note}
                 if quote not in quotes:
                     quotes.append(quote)
-            elif kind == "values" and it.get("rows") and len(tables) < MAX_TABLES:
-                tables.append(_evidence(str(it.get("label") or "From the files"), text=it.get("note"),
-                                        table={"columns": list(it.get("columns") or ()),
-                                               "rows": [list(r) for r in it["rows"]],
-                                               "total": int(it.get("rows_total") or len(it["rows"]))}))
+            elif kind == "values" and it.get("rows"):
+                label, cols = str(it.get("label") or "From the files"), list(it.get("columns") or ())
+                same = next((t for t in tables if t["label"] == label and t["table"]["columns"] == cols), None)
+                if same is not None:  # the same table for another question of the decision: its rows join
+                    rows = same["table"]["rows"]
+                    rows += [list(r) for r in it["rows"] if list(r) not in rows][:max(0, MAX_ROWS - len(rows))]
+                    same["table"]["total"] += int(it.get("rows_total") or len(it["rows"]))
+                elif len(tables) < MAX_TABLES:
+                    tables.append(_evidence(label, text=it.get("note"), table={
+                        "columns": cols, "rows": [list(r) for r in it["rows"]][:MAX_ROWS],
+                        "total": int(it.get("rows_total") or len(it["rows"]))}))
             elif kind == "example_files" and it.get("names"):
                 files += [str(n) for n in it["names"] if str(n) not in files]
     out = [_evidence("From the logbook and files", quotes=quotes[:MAX_QUOTES])] if quotes else []
@@ -226,16 +233,22 @@ def question_decisions(bundle: Mapping, questions: Sequence[Mapping], records: S
         if earlier:
             evidence.append(_evidence("Earlier beamtimes", text=" ".join(earlier)))
         examples = say_examples(q0, known)
-        detail = " ".join(x for x in dict.fromkeys(str(q.get("plain_detail") or "") for q in qs) if x)
+        field = RV.field_words(str(path)) if path else ""
+        details = [x for x in dict.fromkeys(str(q.get("plain_detail") or "") for q in qs) if x]
+        # one detail said once; many (one per sample) are what the evidence below shows, so not repeated
+        detail = details[0] if len(details) == 1 else ""
         if len(qs) == 1:
-            about = " ".join(x for x in (detail, str(q0.get("about") or "")) if x)
-            out.append(_decision("question", str(q0.get("ask")), about=about, evidence=evidence, say=examples,
+            covers = str(q0.get("about") or "")
+            about = " ".join(x for x in (detail, f"It covers {covers[:1].lower() + covers[1:]}." if covers else "") if x)
+            out.append(_decision("question", str(q0.get("ask")), about=about, evidence=evidence,
+                                 say=examples or ([f"the {field} is …"] if field else []),
                                  say_note=_options_note(q0), measurements=measurements))
             continue
-        field = RV.field_words(str(path))
         title = f"What is the {field} of the {_plural(len(measurements), 'measurement')} below?"
-        about = (f"{detail + ' ' if detail else ''}Asked {len(qs)} ways; one answer can cover them all, or answer each: "
-                 + " · ".join(str(q.get("ask")) for q in qs))
+        asks = list(dict.fromkeys(str(q.get("ask")) for q in qs))
+        about = (f"{detail + ' ' if detail else ''}"
+                 + (f"Asked for each of them; one answer can cover them all, or answer each." if len(asks) == 1 else
+                    f"Asked {len(asks)} ways; one answer can cover them all, or answer each: " + " · ".join(asks)))
         say = [*(f"all of them: {e}" for e in examples[:2]), "one each, in your own words"]
         out.append(_decision("question", title, about=about, evidence=evidence, say=say, say_note=_options_note(q0),
                              measurements=measurements))
@@ -270,13 +283,17 @@ def field_decisions(needs_first: Sequence[Mapping], records: Sequence[Mapping]) 
 
 
 _PLACE = re.compile(r"^(?P<file>.+?) @ (?P<line>line \d+)(?:.*?\((?P<scan>scan \d+)\))?")
+_CHARS = re.compile(r"\s*\[chars [^\]]*\]")
 
 
 def _place(said: str, label: str = "") -> str:
-    """``"<file>, line N, scan M"`` from a witness (the file left out when it is the measurement's own)."""
+    """``"<file>, line N, scan M"`` from a witness (the file left out when it is the measurement's own); another
+    place (a file-name token) with its file's own name and in words."""
     m = _PLACE.match(said)
     if not m:
-        return said
+        file, _, where = said.partition(" @ ")
+        file = None if label and file == label else file.rsplit("/", 1)[-1]
+        return ", ".join(x for x in (file, _CHARS.sub("", where).replace("filename token", "the file name, word")) if x)
     file = None if label and m["file"] == label else m["file"].rsplit("/", 1)[-1]  # a scan file: its own name
     return ", ".join(x for x in (file, m["line"], m["scan"]) if x)
 
@@ -342,33 +359,33 @@ def grouping_decisions(bundle: Mapping, groups: Sequence[Mapping], checks: Mappi
 # --- curves -----------------------------------------------------------------------------------------------------------
 
 
-def curve_decisions(records: Sequence[Mapping]) -> list[dict]:
+def curve_decisions(waiting: Sequence[Mapping], remarked: Sequence[Mapping]) -> list[dict]:
+    """The curves that wait for the scientist: ``waiting`` ``[{"label", "why": [str], "picture"?}]`` (a warning kept
+    them out of their record), ``remarked`` ``[{"label", "remarks": [str], "picture"?}]`` (a logbook remark that
+    something went wrong: approved one by one, never by the one yes)."""
     out = []
-    warned = [r for r in records if r.get("curve_waits")]
-    if warned:
-        first = warned[0]["title"]["label"]
+    if waiting:
+        first = waiting[0]["label"]
         out.append(_decision(
-            "curve_warned", f"{_plural(len(warned), 'processed curve')} {'has' if len(warned) == 1 else 'have'} a "
-            "warning: keep or leave out?", about="A curve with a warning is not put in a record until you look at it.",
+            "curve_warned", f"{_plural(len(waiting), 'processed curve')} {'has' if len(waiting) == 1 else 'have'} a "
+            "warning: keep or leave out?", about="A curve with a warning is not put in its record until you look at it.",
             evidence=[_evidence("The warnings", table={"columns": ["Measurement", "Warning"], "rows": [
-                [r["title"]["label"], "; ".join(r["curve_waits"])] for r in warned], "total": len(warned)})],
+                [w["label"], "; ".join(w.get("why") or ())] for w in waiting], "total": len(waiting)})],
             say=[f"keep the curve of {first}", f"leave the curve of {first} out"],
-            measurements=[r["title"]["label"] for r in warned],
-            pictures=[{"label": r["title"]["label"], **r["waiting_picture"]} for r in warned[:6] if r.get("waiting_picture")]))
-    remarked = [r for r in records if r.get("curve_remarks")]
+            measurements=[w["label"] for w in waiting],
+            pictures=[{"label": w["label"], **w["picture"]} for w in waiting[:6] if w.get("picture")]))
     if remarked:
-        first = remarked[0]["title"]["label"]
+        first = remarked[0]["label"]
         out.append(_decision(
             "curve_remark", f"{_plural(len(remarked), 'processed curve')} {'has' if len(remarked) == 1 else 'have'} a "
             "logbook remark that something went wrong: approve each on its own?",
             about="Your one “looks right” at the end does not approve these: each needs its own yes, with its QC "
                   "status in your words, or a no.",
-            evidence=[_evidence("The logbook remarks", quotes=[{"quote": x, "where": r["title"]["label"], "note": None}
-                                                               for r in remarked for x in r["curve_remarks"]][:12])],
+            evidence=[_evidence("The logbook remarks", quotes=[{"quote": x, "where": r["label"], "note": None}
+                                                               for r in remarked for x in r.get("remarks") or ()][:12])],
             say=[f"approve the curve of {first}, its QC status is valid", f"reject the curve of {first}"],
-            measurements=[r["title"]["label"] for r in remarked],
-            pictures=[{"label": r["title"]["label"], **{k: v for k, v in (r.get("curve") or {}).items()
-                                                        if k in ("svg", "png", "files")}} for r in remarked[:6]]))
+            measurements=[r["label"] for r in remarked],
+            pictures=[{"label": r["label"], **r["picture"]} for r in remarked[:6] if r.get("picture")]))
     return out
 
 
@@ -394,12 +411,13 @@ def doubt_decision(records: Sequence[Mapping]) -> dict | None:
 
 
 def all_decisions(bundle: Mapping, questions: Sequence[Mapping], records: Sequence[Mapping],
-                  needs_first: Sequence[Mapping], groups: Sequence[Mapping], checks: Mapping) -> list[dict]:
-    """Every open decision, in the page's order."""
+                  needs_first: Sequence[Mapping], groups: Sequence[Mapping], checks: Mapping, *,
+                  waiting: Sequence[Mapping] = (), remarked: Sequence[Mapping] = ()) -> list[dict]:
+    """Every open decision, in the page's order. ``questions`` already worded (``ask``) and annotated."""
     fields = field_decisions(needs_first, records)
     out = [*question_decisions(bundle, questions, records), *[d for d in fields if d["kind"] == "field"],
            *grouping_decisions(bundle, groups, checks), *[d for d in fields if d["kind"] == "unprocessed"],
-           *curve_decisions(records)]
+           *curve_decisions(waiting, remarked)]
     if (d := doubt_decision(records)) is not None:
         out.append(d)
     return out

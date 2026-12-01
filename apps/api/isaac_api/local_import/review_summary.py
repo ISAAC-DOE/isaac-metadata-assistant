@@ -29,8 +29,8 @@ def _source_key(src: Mapping) -> tuple:
 
 
 def filled_fields(records: Sequence[Mapping]) -> dict:
-    """``{"same": [Line], "differ": [Line], "optional": [{"field", "records"}]}``. ``same``: one value, carried by
-    every record. A Line: ``{"field", "section", "path", "values": [{"value", "records", "colour", "label", "source",
+    """``{"same": [Line], "differ": [Line], "optional": [{"field", "records"}]}``. ``same``: one value on every record
+    that carries the field (its count says how many do). A Line: ``{"field", "section", "path", "values": [{"value", "records", "colour", "label", "source",
     "sources", "doubts"}], "total_values"}``, values most records first, at most :data:`MAX_VALUES`."""
     by_path: dict[str, dict] = {}
     for rec in records:
@@ -49,7 +49,6 @@ def filled_fields(records: Sequence[Mapping]) -> dict:
             if isinstance(d, Mapping) and d.get("text") and d["text"] not in e["doubts"]:
                 e["doubts"].append(str(d["text"]))
     same, differ = [], []
-    n = len(records)
     for line in by_path.values():
         entries = sorted(line["entries"].values(), key=lambda e: (-e["records"], str(e["value"])))
         values = [{"value": e["value"], "records": e["records"], "colour": e["colour"], "label": e["label"],
@@ -57,7 +56,7 @@ def filled_fields(records: Sequence[Mapping]) -> dict:
                    "doubts": e["doubts"]} for e in entries]
         out = {"field": line["field"], "section": line["section"], "path": line["path"],
                "values": values[:MAX_VALUES], "total_values": len(values)}
-        (same if len(values) == 1 and len(line["records"]) == n else differ).append(out)
+        (same if len(values) == 1 else differ).append(out)
     order = {s: i for i, s in enumerate(SECTION_ORDER)}
 
     def key(x: Mapping) -> tuple:

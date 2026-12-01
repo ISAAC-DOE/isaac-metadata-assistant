@@ -101,3 +101,12 @@ def test_page_data_carries_the_grouped_values_and_each_records_own_rows(pristine
     for rec in data["records"]:
         assert all((r["path"], str(r["value"])) not in shared for r in rec["own_rows"])
         assert len(rec["own_rows"]) + sum((r["path"], str(r["value"])) in shared for r in rec["rows"]) == len(rec["rows"])
+
+
+def test_a_field_some_records_carry_with_one_value_is_said_once_with_its_count():
+    recs = [_rec("ZZ1", _row(FORM, "sample form", "film")), _rec("ZZ2", _row(FORM, "sample form", "film")),
+            _rec("ZZ3", _row(FAC, "facility", "SSRL"))]
+    out = RS.filled_fields(recs)
+    [form] = [x for x in out["same"] if x["path"] == FORM]
+    assert form["values"][0]["records"] == 2
+    assert RS.own_rows(recs[0], RS.same_keys(out)) == []
