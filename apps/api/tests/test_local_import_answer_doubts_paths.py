@@ -405,3 +405,143 @@ def test_the_skill_says_read_once_confirm_on_yes_never_argue():
 def test_a_bundle_with_nothing_worth_a_check_says_so_plainly(bdir):  # noqa: F811
     listed = AD.listing(bdir)
     assert listed == {"open": [], "confirmed": [], "statement": "Nothing is worth a check now."}
+
+
+# --- the review, the review page and the final check show them and never refuse (Task 7) ----------------------------
+
+import shutil  # noqa: E402
+
+import test_local_import_review_page as RPT  # noqa: E402
+
+from isaac_api.local_import import records as R  # noqa: E402
+from isaac_api.local_import import review as RV  # noqa: E402
+from isaac_api.local_import import review_page as RP  # noqa: E402
+
+
+def _clean_with_a_formula_doubt(pristine_bundle, tmp_path):  # noqa: F811
+    """CLEAN_RUN's group made clean, its absorber answered Ru K and CLEAN_RUN's formula answered IrO2: one doubt."""
+    bdir = tmp_path / "b"; shutil.copytree(pristine_bundle, bdir)  # noqa: F811
+    assert cli.main(["bundle", "group", str(bdir)]) == 0
+    gid = RPT._make_clean(bdir)
+    M.decide(bdir, target_ids=[gid], decision="set_absorber", value=None, element="Ru", edge="K", **BY)
+    m = _miss(M.load(bdir), "sample.material.formula", RPT.CLEAN_RUN)["value_id"]
+    M.decide(bdir, target_ids=[m], decision="correct", value="IrO2", **BY)
+    R.build_records(bdir)
+    return bdir, gid, m
+
+
+def test_the_review_and_the_page_show_open_then_confirmed(pristine_bundle, tmp_path):  # noqa: F811
+    bdir, gid, m = _clean_with_a_formula_doubt(pristine_bundle, tmp_path)
+    out = RV.review(bdir)
+    [d] = [x for x in out["doubts"]["open"] if x["kind"] == "absorber_not_in_formula"]
+    assert d["target"] == {"kind": "missing_value", "id": m} and out["doubts"]["confirmed"] == []
+    assert AD.OPEN_PREFIX + d["statement"] in RV.render(out)
+    data = RP.page_data(bdir)
+    rec = next(r for r in data["records"] if r["group_id"] == gid)
+    row = next(r for r in rec["rows"] if r["path"] == "sample.material.formula")
+    assert row["doubt"] == {"open": True, "text": AD.OPEN_PREFIX + d["statement"]}
+    assert (row["colour"], row["label"]) == (B.COLOUR_GREEN, "answer")        # a doubt changes no colour
+    # adapted to the concise page (PR #372): ONE "Left for you" item lists the open ones, with a sentence to say
+    [item] = [x for x in data["decisions"] if x["kind"] == "doubts"]
+    assert item["notes"] == [AD.OPEN_PREFIX + d["statement"]] and item["say"] and rec["title"]["label"] in item["measurements"]
+    assert data["doubts"]["open"] == 1 and data["doubts"]["confirmed"] == 0
+    text = RP.visible_text(RP.render_page(data))
+    assert "1 answer of yours is worth a check" in text and "doubt" not in text.lower()
+    AD.confirm(bdir, [d["doubt_id"]], by=BY["by"])
+    out = RV.review(bdir)
+    [c] = [x for x in out["doubts"]["confirmed"] if x["doubt_id"] == d["doubt_id"]]
+    assert c["confirmed_by"] == BY["by"] and d["doubt_id"] not in {x["doubt_id"] for x in out["doubts"]["open"]}
+    assert AD.CONFIRMED_PREFIX + d["statement"] in RV.render(out)
+    data = RP.page_data(bdir)
+    text = RP.visible_text(RP.render_page(data))
+    assert AD.CONFIRMED_PREFIX in text and "worth a check" not in " ".join(
+        x["title"] for x in data["decisions"])                                 # no longer left for you
+    M.decide(bdir, target_ids=[m], decision="correct", value="RuO2", **BY)   # a corrected linked answer
+    left = RV.review(bdir).get("doubts") or {}
+    assert not any(x["kind"] == "absorber_not_in_formula" for x in [*left.get("open", []), *left.get("confirmed", [])])
+
+
+def test_the_final_check_names_open_doubts_and_keeps_its_digest(bdir, tmp_path):  # noqa: F811
+    _, doubts = _doubted(bdir); records = tmp_path / "records"; records.mkdir()
+    plain, with_bundle = RV.final_check(records), RV.final_check(records, bdir)
+    assert plain["digest"] == with_bundle["digest"] and "open_doubts" not in plain
+    assert len(with_bundle["open_doubts"]) == 2 and "still worth a check" in with_bundle["statement"]
+    # F4: each open answer is NAMED (its statement), not only counted; one answer with two doubts is one answer
+    assert "1 of your answers is still worth a check" in with_bundle["statement"]
+    for d in doubts:
+        assert d["statement"] in with_bundle["statement"]
+    assert "doubt-" not in with_bundle["statement"] and "doubt" not in with_bundle["statement"].lower()
+    asked = RV.final_check_question({**with_bundle, "values": 1, "guesses": 1, "deductions": 0})
+    assert "still worth a check" in asked and "doubt" not in asked
+    # never refuses: with nothing yellow, the check still says them and the upload goes on
+    assert RV.render_final_check(with_bundle, records_dir=str(records)) == with_bundle["statement"]
+
+
+def test_the_upload_never_stops_on_an_answer_worth_a_check(bdir, tmp_path, capsys):  # noqa: F811
+    _doubted(bdir); records = tmp_path / "records"; records.mkdir()
+    code = cli.main(["bundle", "upload", str(records), "--dry-run", "--bundle", str(bdir)])
+    out = json.loads(capsys.readouterr().out)
+    assert code == 0 and "still worth a check" in out["final_check"]["statement"]
+
+
+def test_one_answer_for_many_runs_is_one_item_naming_the_runs(bdir):  # noqa: F811
+    gid = _with_group(bdir, runs=("run-001", "run-002"))
+    b = M.load(bdir); ms = [_miss(b, "sample.material.formula", r)["value_id"] for r in ("run-001", "run-002")]
+    M.decide(bdir, target_ids=[gid], decision="set_absorber", value=None, element="Ru", edge="K", **BY)
+    M.decide(bdir, target_ids=ms, decision="correct", value="IrO2", **BY)   # ONE answer, given for two runs
+    block = AD.review_block(M.load(bdir))
+    assert len([d for d in block["open"] if d["kind"] == "absorber_not_in_formula"]) == 2   # one per run, for the ids
+    # two answers: the formula (one answer for two runs, said as ONE line naming them) and the absorber (its edge was
+    # not scanned over: one more line)
+    assert block["answers"] == 2 and len(block["lines"]) == 2
+    [runs_line] = [x for x in block["lines"] if x.startswith("2 runs (")]
+    assert "01_01_ZZ1" in runs_line and "02_01_ZZ1" in runs_line and "the material 'IrO2' has no Ru" in runs_line
+    formula_only = [d for d in block["open"] if d["kind"] == "absorber_not_in_formula"]
+    assert AD._answers(formula_only) == 1 and len(AD.said_lines(formula_only)) == 1
+    page = RP.page_data(bdir)
+    [item] = [x for x in page["decisions"] if x["kind"] == "doubts"]
+    assert item["title"] == "2 answers of yours are worth a check" and len(item["notes"]) == 2
+    assert AD.OPEN_PREFIX + runs_line in item["notes"]
+    assert RV.doubts_said(formula_only) == f"1 of your answers is still worth a check: {runs_line}."
+
+
+def test_an_absorber_doubt_with_no_row_is_the_records_own_note():
+    rec = {"group_id": "rg-x", "rows": [], "title": {"label": "ZZ_1", "sample": "ZZ1", "conditions": []},
+           "measurements": 1, "needs": [], "doubts": [{"open": True, "text": "Worth a check: ZZ edge"}]}
+    page = RP.render_page({"records": [rec], "decisions": None, "beamtime": "SYN", "built": True})
+    text = RP.visible_text(page)
+    assert '<ul class="plain doubts"><li class="doubt open">Worth a check: ZZ edge</li></ul>' in page
+    assert "1 answer of yours is worth a check" in text and "an answer worth a check" in text
+
+
+from test_local_import_fill_first import _add_group, _reject_local_starts  # noqa: E402
+from test_local_import_fill_readings import _answer_the_required, imported, src, ungrouped  # noqa: E402,F401
+from test_local_import_guesses import _answer_scale, _portal  # noqa: E402
+
+
+def test_doubts_never_reach_the_records_or_their_sidecars(ungrouped, tmp_path):  # noqa: F811
+    """Settled 8: an answer worth a check, open or confirmed, is local review information: no word of it reaches a
+    draft, an exported record, its evidence file or the export index."""
+    bdir = ungrouped  # noqa: F811
+    _add_group(bdir); _answer_the_required(bdir); _reject_local_starts(bdir, "run-001"); _answer_scale(bdir, "run-001")
+    M.decide(bdir, target_ids=["g1"], decision="set_absorber", value=None, element="Ru", edge="K", **BY)
+    m = _miss(M.load(bdir), "sample.material.formula", "run-001")["value_id"]
+    M.decide(bdir, target_ids=[m], decision="correct", value="IrO2", **BY)
+    block = AD.review_block(M.load(bdir))
+    assert block and any(d["kind"] == "absorber_not_in_formula" for d in block["open"])
+    R.build_records(bdir)
+    first = R.export_records(bdir, tmp_path / "records", run_portal=_portal)
+    assert first["exported"] and not first["refused"], first["refused"]
+    AD.confirm(bdir, [d["doubt_id"] for d in block["open"]], by=BY["by"])
+    R.build_records(bdir)
+    second = R.export_records(bdir, tmp_path / "records2", run_portal=_portal)
+    assert second["exported"] and not second["refused"], second["refused"]
+    words = [*(d["statement"] for d in block["open"]), *(d["doubt_id"] for d in block["open"]),
+             AD.OPEN_PREFIX.strip(), AD.CONFIRMED_PREFIX.strip(), "worth a check", "doubt", B.CONFIRM_DOUBTS_DECISION]
+    files = [p for d in (tmp_path / "records", tmp_path / "records2", bdir / R.DRAFTS_DIR) for p in d.rglob("*")
+             if p.is_file()]
+    assert sum(p.name.endswith(".evidence.json") for p in files) == 2 and any(p.suffix == ".json" for p in files)
+    for p in files:
+        text = p.read_text(encoding="utf-8", errors="replace")
+        for w in words:
+            assert w not in text, (p.name, w)

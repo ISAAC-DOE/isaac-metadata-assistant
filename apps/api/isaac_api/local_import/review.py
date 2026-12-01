@@ -672,6 +672,13 @@ def review(bundle_dir: Path, *, fields: Sequence[str] | str | None = None, limit
     shown = out["fields"] if limit is None else out["fields"][:limit]
     shown_ids = {t for f in shown for v in f["values"] for t in v["target_ids"]}
     exposed = [(t["target"]["kind"], t["target"]["id"]) for t in out["items"] if t["target"]["id"] in shown_ids]
+    # Task 7 (DEC-109): the answers worth a check, worked out from the bundle as it is; the parser values their
+    # sentences quote are shown, so they are recorded as shown too
+    from . import answer_doubts as AD
+
+    doubts = AD.review_block(bundle)
+    if doubts:
+        exposed += [("candidate", cid) for cid in AD.quoted_candidates([*doubts["open"], *doubts["confirmed"]])]
     if exposed:
         M.record_exposures(bundle_dir, [(exposed, EXPOSURE_COMMAND)])  # beside bundle.json, which a read never writes
     kinds = {k: sum(v["values"] for f in out["fields"] for v in f["values"] if v["kind"] == k) for _, _, k in SECTIONS}
@@ -703,6 +710,9 @@ def review(bundle_dir: Path, *, fields: Sequence[str] | str | None = None, limit
         # slice 5e (DEC-104): what the measured data shows across the beamtime: information, outside the listing's
         # digest (the yes binds the listed values only) and never a reason to hold anything
         "data_checks": _data_checks(bundle),
+        # Task 7 (DEC-109): the answers worth a check, open and confirmed: information beside the data checks, outside
+        # the listing and its digest; none holds or refuses anything
+        **({"doubts": doubts} if doubts else {}),
         # slice 5f (DEC-105): the file-name counter deduced from a file sequence (yellow; outside the digest): the
         # scientist's answer to the counter question confirms or replaces it
         **({"counter_deduction": cd} if (cd := _counter_deduction(bundle)) else {}),
@@ -1078,6 +1088,19 @@ def render(result: Mapping) -> str:
                               + (" by the scientist" if x["by"] == "the scientist" else "") for x in s["dropped"])
             lines.append(f"  {s['group']}: {s['kept']} kept, {len(s['dropped'])} dropped" + (f": {drops}" if drops else "")
                          + (f". Curve: {s['plot']}" if s.get("plot") else "") + ".")
+    doubts = result.get("doubts") or {}
+    if doubts.get("open") or doubts.get("confirmed"):
+        from . import answer_doubts as AD
+
+        lines.append("")
+        n = doubts.get("answers") or len(doubts.get("lines") or ())
+        said = AD.open_sentence(n)
+        lines.append(f"{said[:1].upper()}{said[1:]} (each is saved as you gave it and holds nothing back):"
+                     if doubts.get("open") else "No answer of yours is worth a check now; the ones you said stand:")
+        for line in doubts.get("lines") or AD.said_lines(doubts.get("open") or ()):
+            lines.append(f"  {AD.OPEN_PREFIX}{line}.")
+        for line in doubts.get("confirmed_lines") or AD.said_lines(doubts.get("confirmed") or ()):
+            lines.append(f"  {AD.CONFIRMED_PREFIX}{line}.")
     checks = result.get("data_checks") or []
     if checks:
         lines.append("")
@@ -1331,12 +1354,19 @@ def final_check(records_dir: Path, bundle_dir: Path | None = None) -> dict:
                "records": record_ids}
     digest = hashlib.sha256(json.dumps(payload, sort_keys=True, ensure_ascii=False, default=str).encode("utf-8")
                             ).hexdigest()[:16]
+    open_doubts: list = []
     if bundle_dir is not None:
         stale = _stale_records(Path(bundle_dir), index_rows, sorted(index_rows))
+        open_doubts = _open_doubts(Path(bundle_dir))
     else:
         # 1.23.0 (item 11 of the 5a replay): the FIRST listing, without --bundle, already says when the records are
         # older than the answers: the export index names the bundle folder each record came from
         stale = _stale_from_index(index_rows, records_dir)
+    statement = ((values_sentence(n, kinds) + f", in {len(record_ids)} of the {len(files)} record(s). "
+                  + PORTAL_COPY_NOTE) if n else
+                 f"None of the {len(files)} record(s) carries a guess or a deduction you have not confirmed.")
+    if open_doubts:
+        statement += " " + doubts_said(open_doubts)
     return {"items": items, "values": n, "guesses": kinds["guess"], "knowledge": kinds["knowledge"],
             "deductions": kinds["deduction"],
             "curves": kinds["curve"], "groupings": kinds["grouping"],
@@ -1344,9 +1374,52 @@ def final_check(records_dir: Path, bundle_dir: Path | None = None) -> dict:
             "bundle_ids": sorted({bundle_of[r] for r in record_ids if r in bundle_of}),
             "records_without_bundle": [r for r in record_ids if r not in bundle_of],
             "stale_records": stale,
-            "statement": (values_sentence(n, kinds) + f", in {len(record_ids)} of the {len(files)} record(s). "
-                          + PORTAL_COPY_NOTE) if n else
-                         f"None of the {len(files)} record(s) carries a guess or a deduction you have not confirmed."}
+            # Task 7 (DEC-109, F4): the answers still worth a check, each named; outside the digest, and never a reason
+            # to refuse or hold anything
+            **({"open_doubts": open_doubts} if open_doubts else {}),
+            "statement": statement}
+
+
+#: the final check names at most this many answers worth a check, then counts the rest
+DOUBTS_NAMED = 5
+
+
+def _open_doubts(bundle_dir: Path) -> list[dict]:
+    """The open answers worth a check of the bundle as it is now (doubt json), or ``[]``: a bundle that cannot be read,
+    or a check that fails, says nothing here (the final check never stops on a doubt). The parser values their
+    sentences quote are recorded as shown (``bundle upload``)."""
+    from . import answer_doubts as AD
+    from . import mutations as M
+
+    try:
+        with M.locked(bundle_dir):
+            bundle = _load(bundle_dir)
+        doubts = AD.current_doubts(bundle)["open"]
+    except Exception:  # noqa: BLE001 - never a reason to refuse the final check
+        return []
+    try:
+        if quoted := AD.quoted_candidates(doubts):
+            M.record_exposures(bundle_dir, [([("candidate", c) for c in quoted], FINAL_CHECK_COMMAND)])
+    except Exception:  # noqa: BLE001 - the exposure is the record of a look, never a reason to hold the check
+        pass
+    return [d.as_json() for d in doubts]
+
+
+#: the exposure command of the parser values the final check's answers worth a check quote
+FINAL_CHECK_COMMAND = "bundle upload"
+
+
+def doubts_said(open_doubts: Sequence[Mapping]) -> str:
+    """F4: "2 of your answers are still worth a check: <line>; <line>." Each answer named (one line per answer, its runs
+    named: ``answer_doubts.said_lines``), at most :data:`DOUBTS_NAMED`, the rest counted. No id."""
+    from . import answer_doubts as AD
+
+    lines = AD.said_lines(open_doubts)
+    if not lines:
+        return ""
+    rest = len(lines) - DOUBTS_NAMED
+    return (f"{AD.open_sentence(AD._answers(open_doubts))}: " + "; ".join(lines[:DOUBTS_NAMED])
+            + (f"; and {rest} more" if rest > 0 else "") + ".")
 
 
 def values_sentence(n: int, kinds: Mapping[str, int]) -> str:
@@ -1380,7 +1453,16 @@ def final_check_question(check: Mapping) -> str:
                if check.get("groupings") else "")
             + (f", {check['unknown']} I cannot tell" if check.get("unknown") else "")
             + f"). Send {'it' if one else 'them'} as {'it is' if one else 'they are'}, or check "
-            f"{'it' if one else 'them'} first?")
+            f"{'it' if one else 'them'} first?"
+            # Task 7 (DEC-109): the answers still worth a check, counted (the statement names each)
+            + (f" {open_sentence(check['open_doubts'])}." if check.get("open_doubts") else ""))
+
+
+def open_sentence(open_doubts: Sequence[Mapping]) -> str:
+    """The count sentence of the open answers worth a check (``answer_doubts.open_sentence``), by answer."""
+    from . import answer_doubts as AD
+
+    return AD.open_sentence(AD._answers(open_doubts))
 
 
 def render_final_check(check: Mapping, *, records_dir: str, bundle: str | None = None) -> str:

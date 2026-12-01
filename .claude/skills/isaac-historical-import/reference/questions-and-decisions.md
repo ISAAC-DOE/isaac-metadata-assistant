@@ -269,7 +269,7 @@ nothing up: every record builds, validates and exports as before. Fills and proc
 - **"name no answer worth a check in this bundle now"** (code 6, listing the ids): addressed to you, not the
   scientist. The answer changed since the list was read: run `bundle doubts` again, read that list to the scientist
   again, and confirm from it.
-- **Not sure, or later:** leave it open. The review (Step 10) shows the open ones again.
+- **Not sure, or later:** leave it open. The review (Step 10), its page and the final check show the open ones again.
 - Say it once and never argue twice: whatever the scientist says after the one question is the answer. The files
   can be wrong too, so never call it an error or a mistake. Never say a doubt id, or any id or JSON field name: ids
   are for the command only.

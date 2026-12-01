@@ -3750,8 +3750,11 @@ failing check is a DOUBT, the answer is saved anyway, and the scientist hears it
   and `10`), an answer equal to one of the readings the files disagree on, a correction of the value the question
   showed. Earlier-answer fills and processing-method answers are not checked.
 - **Doubts are derived, never stored or exported.** A write works them out for its reply; `isaac bundle doubts`
-  works them out again from the bundle as it is now (`answer_doubts.current_doubts`, which the end review is to read
-  too), so a later correction or a re-import clears or changes them. Nothing is stored on an answer; no doubt or confirmation is
+  works them out again from the bundle as it is now (`answer_doubts.current_doubts`), and so do `bundle review`
+  (its `doubts`: open and confirmed, outside the listing and its digest), the review page (one "Left for you" item,
+  and each note beside its value: "Worth a check: …", or "Your answer, confirmed though …") and the final check
+  (`bundle upload --bundle`: `open_doubts`, each named in its statement, outside its digest; the upload never stops
+  on one), so a later correction or a re-import clears or changes them. Nothing is stored on an answer; no doubt or confirmation is
   written into a draft's evidence entries, an exported record or its sidecar. No doubt refuses, holds or changes an
   answer, and none affects whether a record builds, validates or exports.
 - **`confirm_doubts`** (§9 "What 1.29.0 added"): the scientist's yes, after the list was read to them, that the

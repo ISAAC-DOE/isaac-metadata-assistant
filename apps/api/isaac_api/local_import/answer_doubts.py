@@ -1044,9 +1044,27 @@ def current_doubts(bundle: Mapping) -> dict:
     return out
 
 
-def _answers(doubts: Sequence[Doubt]) -> int:
-    """How many answers the doubts are about (one answer may raise several): distinct targets."""
-    return len({(str(d.target.get("kind")), str(d.target.get("id"))) for d in doubts})
+def _answers(doubts: Sequence[Doubt | Mapping]) -> int:
+    """How many answers the doubts are about. One answer may raise several doubts (one target), and one answer given
+    for several runs raises one doubt per run that :func:`said_lines` says as ONE line naming the runs (one kind, one
+    run-free sentence ``about``): both count once. So the count is of the groups that a shared target or a shared
+    line joins (the bundle keeps no record of which targets one answer reached, so this is as near as it can tell)."""
+    parent: dict[tuple, tuple] = {}
+
+    def root(x: tuple) -> tuple:
+        while parent.setdefault(x, x) != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    for d in doubts:
+        t = _field(d, "target") or {}
+        tk = ("target", str(t.get("kind")), str(t.get("id")))
+        root(tk)
+        about = _field(d, "about")
+        if about:
+            parent[root(tk)] = root(("line", str(_field(d, "kind")), str(about)))
+    return len({root(x) for x in list(parent) if x[0] == "target"})
 
 
 def _stands(n: int) -> str:
@@ -1097,6 +1115,59 @@ def listing(bundle_dir: Path) -> dict:
         M.append_pending_exposures(bundle_dir, bundle, bundle["exposures"][before:])
     return {"open": [d.as_json() for d in now["open"]],
             "confirmed": [confirmed_json(d, e) for d, e in now["confirmed"]],
+            "statement": listing_statement(now["open"], now["confirmed"])}
+
+
+# --- the review, the review page and the final check (Task 7): they show the doubts and never refuse -----------------
+
+#: how a review, the review page and the final check begin an open doubt's line, and one the scientist said stands
+OPEN_PREFIX = LINE_PREFIX
+CONFIRMED_PREFIX = "Your answer, confirmed though "
+
+
+def groups_of(bundle: Mapping, doubt: Doubt | Mapping) -> list[str]:
+    """The live record groups a doubt is about: the group it targets (an absorber answer), else every live group
+    holding one of the runs it names. ``[]`` when none (its run is in no group that becomes a record)."""
+    from . import questions as Q
+
+    live = [g for g in Q.live_groups(bundle) if isinstance(g, Mapping) and g.get("group_id")]
+    t = _field(doubt, "target") or {}
+    if t.get("kind") == "record_group":
+        return [str(g["group_id"]) for g in live if str(g["group_id"]) == str(t.get("id"))]
+    keys = {r.get("run_key") for r in bundle.get("runs") or ()
+            if isinstance(r, Mapping) and r.get("run_id") in set(_field(doubt, "run_ids") or ()) and r.get("run_key")}
+    return [str(g["group_id"]) for g in live if keys & set(g.get("member_run_keys") or ())]
+
+
+def open_sentence(n: int) -> str:
+    """``1 of your answers is still worth a check`` (no full stop: the caller ends the sentence)."""
+    return f"{n} of your answers {'is' if n == 1 else 'are'} still worth a check"
+
+
+def quoted_candidates(doubts: Sequence[Doubt | Mapping]) -> list[str]:
+    """The parser values the doubts' sentences quote (each evidence entry's ``candidate_id``), each once: what a read
+    that shows them records as shown."""
+    return list(dict.fromkeys(str(e["candidate_id"]) for d in doubts for e in _field(d, "evidence") or ()
+                              if isinstance(e, Mapping) and e.get("candidate_id")))
+
+
+def review_block(bundle: Mapping) -> dict | None:
+    """What ``bundle review`` shows of the answers worth a check, worked out from the bundle as it is (Settled 2):
+    ``{"open": [doubt json], "confirmed": [doubt json + confirmed_by, confirmed_utc, decision_id], "answers": the open
+    answers (:func:`_answers`), "lines": the open ones, one line per answer, "confirmed_lines", "statement"}``, or
+    ``None`` when no answer is worth a check and none was confirmed. Outside the listing and its digest: it binds
+    nothing, holds nothing and refuses nothing; a check that fails gives ``None``."""
+    try:
+        now = current_doubts(bundle)
+    except Exception:  # noqa: BLE001 - the review never stops on a check
+        return None
+    if not now["open"] and not now["confirmed"]:
+        return None
+    confirmed = [d for d, _ in now["confirmed"]]
+    return {"open": [d.as_json() for d in now["open"]],
+            "confirmed": [confirmed_json(d, e) for d, e in now["confirmed"]],
+            "answers": _answers(now["open"]), "lines": said_lines(now["open"]),
+            "confirmed_lines": said_lines(confirmed),
             "statement": listing_statement(now["open"], now["confirmed"])}
 
 

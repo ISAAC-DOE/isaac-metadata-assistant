@@ -1179,8 +1179,10 @@ the end) and `DEC-100` (the final check). Spec `docs/superpowers/specs/2026-12-0
 - **Settled after the builder check (Claude's calls, 1 Dec 2026; Krish may override):**
   1. A correction of the value the question showed is not a doubt: an answer is compared only with file evidence the
      question did not show (another target or scope for the same fact, or the beamtime evidence of a missing value).
-  2. Doubts are worked out from the current bundle, never stored as a snapshot; the reply, the listing and the review
-     compute them again, so a later correction or a re-import clears them correctly.
+  2. Doubts are worked out from the current bundle, never stored as a snapshot; the reply, the listing, the review,
+     its page and the final check compute them again, so a later correction or a re-import clears them correctly.
+     The review and its page show the open ones (the page as one "Left for you" item and beside each value) and the
+     confirmed ones ("Your answer, confirmed though …"); the final check names each open one. None of them refuses.
   3. A confirmation is tied to kind, target and value, not the evidence: a moved locator keeps it, a changed value
      ends it; the `doubt_id` is a stable hash of the same three.
   4. Only deterministic file evidence counts for the files check: parser values whose own line supports them — never
