@@ -1,0 +1,173 @@
+"""Answers worth a check: the checks that notice an answer that looks wrong (answer_doubts.py). SYNTHETIC fixtures only:
+the committed multi-operator corpus, every name, number and instant invented.
+
+The answer is saved anyway; a check only says, with its evidence, where the beamtime's own files say otherwise. The
+false alarms it must never raise are pinned here too: 12 vs 12.0, Ir vs ir, one instant written in two zones, an answer
+equal to one of several disagreeing readings, and a correction of the value the question itself showed.
+"""
+
+from __future__ import annotations
+
+import re
+import shutil
+
+import pytest
+
+from tests_support_records import pristine_bundle  # noqa: F401
+
+from isaac_api.local_import import answer_doubts as AD
+from isaac_api.local_import import bundle as B
+from isaac_api.local_import import cli
+from isaac_api.local_import import labels as L
+from isaac_api.local_import import mutations as M
+
+
+@pytest.fixture()
+def bdir(pristine_bundle, tmp_path):  # noqa: F811
+    target = tmp_path / "b"
+    shutil.copytree(pristine_bundle, target)
+    return target
+
+
+def _start(b, run_id, *, local):  # the #E candidate (local=False, a zoned value) or the #D one (local=True, value None)
+    return next(c for c in b["candidates"] if c["target_field_path"] == "timestamps.acquired_start_utc"
+                and c["run_id"] == run_id and (c["value"] is None) == local)
+
+
+def _miss(b, path, run_id):
+    return next(m for m in b["missing_values"] if m["target_field_path"] == path and m["run_id"] == run_id)
+
+
+def test_formatting_only_differences_are_not_doubts():
+    assert AD.same_answer("context.temperature_K", 12, "12.0")
+    assert AD.same_answer("sample.material.name", "Ir", " ir ")
+    assert AD.same_answer("timestamps.acquired_start_utc", "2100-01-01T00:10:00+00:00", "2099-12-31T16:10:00-08:00")
+    assert AD.same_answer(L.FILTER_PATH, "filter10", 10)
+    assert not AD.same_answer("context.temperature_K", 12, 12.5)
+    assert not AD.same_answer("sample.material.name", "IrO2", "RuO2")
+    assert AD.value_key("context.temperature_K", "12") == AD.value_key("context.temperature_K", 12.0)
+    assert AD.value_key("timestamps.acquired_start_utc", "2099-12-31T16:10:00-08:00") == "2100-01-01T00:10:00+00:00"
+
+
+def test_a_time_with_no_zone_and_a_bool_are_never_read_as_the_same_answer():
+    assert not AD.same_answer("timestamps.acquired_start_utc", "2100-01-01T00:10:00", "2100-01-01T00:10:00+00:00")
+    assert not AD.same_answer("context.temperature_K", True, 1)
+    assert AD.value_key(L.FILTER_PATH, "filter10") == AD.value_key(L.FILTER_PATH, 10) == "10"
+
+
+def test_the_doubt_id_names_kind_target_and_value_never_the_evidence():
+    t = {"kind": "candidate", "id": "cand-0004"}
+    a = AD.make_doubt("contradicts_files", target=t, value="x", value_key="x", field_path=None, run_ids=(),
+                      statement="s", evidence=[{"locator": "line 2"}])
+    b = AD.make_doubt("contradicts_files", target=t, value="x", value_key="x", field_path=None, run_ids=(),
+                      statement="s", evidence=[{"locator": "line 9"}])
+    assert a.doubt_id == b.doubt_id and re.fullmatch(r"doubt-[0-9a-f]{12}", a.doubt_id)
+    assert AD.doubt_id("contradicts_files", t, "y") != a.doubt_id and "value_key" not in a.as_json()
+
+
+def test_a_doubt_reads_as_plain_json():
+    d = AD.make_doubt("contradicts_files", target={"kind": "candidate", "id": "cand-0004"}, value=12, value_key="12.0",
+                      field_path="context.temperature_K", run_ids=("run-001",), statement="s",
+                      evidence=[{"locator": "line 2"}])
+    assert d.as_json() == {"doubt_id": d.doubt_id, "kind": "contradicts_files",
+                           "target": {"kind": "candidate", "id": "cand-0004"}, "value": 12,
+                           "field_path": "context.temperature_K", "run_ids": ["run-001"], "statement": "s",
+                           "evidence": [{"locator": "line 2"}]}
+    assert set(AD.DOUBT_KINDS) == {"contradicts_files", "edge_not_scanned", "outside_beamtime_times",
+                                   "absorber_not_in_formula"}
+
+
+def test_a_correction_no_unshown_file_evidence_supports_is_a_doubt(bdir):
+    b = M.load(bdir); d4 = _start(b, "run-001", local=True)
+    [d] = AD.contradicts_files(b, kind="candidate", obj=d4, decision="correct", value="2100-03-05T00:00:00Z")
+    assert d.kind == "contradicts_files" and d.target == {"kind": "candidate", "id": d4["candidate_id"]}
+    assert d.evidence[0]["relative_path"] == "01_01_ZZ1_acid_after500Cycling_filter10_100mV"
+    assert d.evidence[0]["locator"] == "line 2 header #E" and d.run_ids == ("run-001",)
+    assert "01_01_ZZ1_acid_after500Cycling_filter10_100mV" in d.statement and "you said" in d.statement
+    assert "doubt" not in d.statement and "cand-" not in d.statement
+    assert AD.contradicts_files(b, kind="candidate", obj=d4, decision="correct", value="2099-12-31T16:10:00-08:00") == []
+    assert AD.contradicts_files(b, kind="candidate", obj=d4, decision="confirm", value=None) == []
+
+
+def test_one_index_serves_many_checks(bdir):
+    b = M.load(bdir); d4 = _start(b, "run-001", local=True)
+    index = AD.Index(b)
+    with_index = AD.contradicts_files(b, kind="candidate", obj=d4, decision="correct", value="2100-03-05T00:00:00Z",
+                                      index=index)
+    assert [x.as_json() for x in with_index] == [x.as_json() for x in AD.contradicts_files(
+        b, kind="candidate", obj=d4, decision="correct", value="2100-03-05T00:00:00Z")]
+
+
+def test_the_value_the_question_showed_is_never_compared_with_itself(bdir):
+    b = M.load(bdir); e2 = _start(b, "run-001", local=False)   # its only other evidence (#D) has no instant
+    assert AD.contradicts_files(b, kind="candidate", obj=e2, decision="correct", value="2100-03-05T00:00:00Z") == []
+
+
+def test_ai_readings_and_locator_contradictions_are_not_file_evidence(bdir):
+    b = M.load(bdir); e2, d4 = _start(b, "run-001", local=False), _start(b, "run-001", local=True)
+    b.setdefault("ai_interpretations", []).append(
+        {"target": {"kind": "candidate", "id": e2["candidate_id"]}, "strength": B.CONTRADICTS_LOCATOR})
+    assert AD.contradicts_files(b, kind="candidate", obj=d4, decision="correct", value="2100-03-05T00:00:00Z") == []
+
+
+def test_a_value_only_an_ai_reading_supports_is_not_file_evidence(bdir):
+    b = M.load(bdir); e2, d4 = _start(b, "run-001", local=False), _start(b, "run-001", local=True)
+    for e in e2["evidence"]:
+        e["method"] = "ai_interpretation"
+    assert AD.contradicts_files(b, kind="candidate", obj=d4, decision="correct", value="2100-03-05T00:00:00Z") == []
+
+
+def test_a_missing_value_is_checked_against_its_beamtime_context(bdir):
+    b = M.load(bdir); e2 = _start(b, "run-001", local=False)
+    m = _miss(b, "timestamps.acquired_end_utc", "run-001"); m["beamtime_context_candidate_ids"] = [e2["candidate_id"]]
+    assert AD.contradicts_files(b, kind="missing_value", obj=m, decision="correct", value="2100-01-01T00:10:00Z") == []
+    [d] = AD.contradicts_files(b, kind="missing_value", obj=m, decision="correct", value="2100-02-01T00:00:00Z")
+    assert d.evidence[0]["candidate_id"] == e2["candidate_id"]
+    assert d.target == {"kind": "missing_value", "id": m["value_id"]} and d.field_path == "timestamps.acquired_end_utc"
+    assert AD.contradicts_files(b, kind="missing_value", obj=m, decision="reject", value=None) == []
+
+
+def test_a_missing_value_with_no_file_evidence_raises_nothing(bdir):
+    b = M.load(bdir)
+    m = _miss(b, "context.temperature_K", "run-001")
+    assert AD.contradicts_files(b, kind="missing_value", obj=m, decision="correct", value=12) == []
+
+
+def test_an_answer_equal_to_one_of_the_disagreeing_readings_is_not_a_doubt(bdir):
+    b = M.load(bdir)
+    for conf in b["conflicts"]:
+        for r in conf["readings"]:
+            assert AD.contradicts_files(b, kind="conflict", obj=conf, decision="correct", value=r["value"]) == []
+
+
+def test_a_filter_slot_answer_the_files_read_otherwise_is_a_doubt(bdir):
+    assert cli.main(["bundle", "group", str(bdir)]) == 0
+    b = M.load(bdir)
+    ev = L.filter_evidence_by_run(b)["run-001"]
+    assert ev["fill"] == 10 and ev["first_file"] == "01_01_ZZ1_acid_after500Cycling_filter10_100mV"
+    slot = {"value_id": "miss-9999", "run_id": "run-001", "target_field_path": L.FILTER_PATH}
+    [d] = AD.contradicts_files(b, kind="missing_value", obj=slot, decision="correct", value="filter20")
+    assert d.statement.startswith("01_01_ZZ1_acid_after500Cycling_filter10_100mV: you gave 'filter20' (filter 20), "
+                                  "but the files read 10")
+    assert d.value_key == "20" and d.run_ids == ("run-001",)
+    assert AD.contradicts_files(b, kind="missing_value", obj=slot, decision="correct", value="f10") == []
+    assert AD.contradicts_files(b, kind="missing_value", obj=slot, decision="confirm", value="filter10") == []
+
+
+def test_a_filter_label_answer_is_saved_said_once_and_kept_out_of_the_note(bdir):
+    assert cli.main(["bundle", "group", str(bdir)]) == 0
+    b = M.load(bdir)
+    q = next(q for q in L.label_questions(b) if q["label"] == "filter" and q["proposals"])
+    item = next(i for i in q["proposals"] if "run-001" in i["run_ids"])
+    out = L.decide(b, q, decision="correct", value="filter20", only=f"group:{item['group_id']}", note=None,
+                   by="Synthetic Scientist", orcid=None)
+    assert out["slots_recorded"] == len(item["run_ids"]) and len(out["doubts"]) == len(item["run_ids"])
+    assert {d["kind"] for d in out["doubts"]} == {"contradicts_files"} and len(out["contradicts_files"]) == 1
+    assert "Recorded as you gave it, but it contradicts the files: " in out["statement"]
+    assert "doubt" not in out["statement"]
+    notes = [d.get("note") or "" for d in b["scientist_decisions"]]
+    assert notes and not any("contradicts the files" in n for n in notes)
+    # the value the files read raises nothing
+    again = L.decide(b, q, decision="correct", value="filter10", only=f"group:{item['group_id']}", note=None,
+                     by="Synthetic Scientist", orcid=None)
+    assert "doubts" not in again and "contradicts_files" not in again

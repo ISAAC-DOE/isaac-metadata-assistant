@@ -690,6 +690,21 @@ def _facts(bundle: Mapping, groups: Sequence[Mapping], ctx: _Ctx | None = None) 
     return out
 
 
+def filter_evidence_by_run(bundle: Mapping) -> dict[str, dict]:
+    """What each measured run's record group reads for the filter, for checking a filter a scientist gave
+    (``answer_doubts``): ``run_id -> {"first_file", "fill", "readings", "from"}``. ``fill`` is the number every file
+    reading of the group states (``None`` where a scientist's answer to a disagreement settled it: that is not a file
+    value), ``readings`` the competing readings with their files, ``from`` where the number was read."""
+    from . import questions as Q
+
+    out: dict[str, dict] = {}
+    for f in _facts(bundle, Q.live_groups(bundle), _Ctx(bundle)):
+        for rid in f.runs:
+            out[rid] = {"first_file": f.stems[0], "fill": f.filter if not f.decided.get("filter") else None,
+                        "readings": list(f.readings.get("filter") or []), "from": sorted(f.filter_from)}
+    return out
+
+
 def _instant(value: Any) -> int | float | None:
     """The Unix instant a start-time value states: an ISO-8601 instant WITH its zone (as the export writes it), or the
     epoch seconds ``#E`` states. A time with no zone is no instant (§5: never assumed UTC): ``None``."""
@@ -1962,29 +1977,6 @@ def _same_sample_problem(a: _Facts, b: _Facts, position: int | None) -> str | No
     return None
 
 
-def _contradictions(asked: Mapping, items: Sequence[Mapping], values: Mapping[str, Any]) -> list[str]:
-    """LOW (r8): a filter the scientist typed that the files' own readings contradict, named as template import does.
-    Recorded all the same: the scientist's word stands."""
-    if asked["label"] != "filter":
-        return []
-    out = []
-    for i in items:
-        v = values.get(i["group_id"])
-        n = filter_number(v) if v is not None else None
-        if n is None:
-            m = re.search(r"\d+", str(v)) if isinstance(v, str) else None
-            n = int(m.group(0)) if m and len(re.findall(r"\d+", str(v))) == 1 else None
-        if n is None:
-            continue
-        read = ([i["fill"]["filter"]] if (i.get("fill") or {}).get("filter") is not None else
-                [x for x in (filter_number(r.get("value")) for r in i.get("readings") or ()) if x is not None])
-        if read and n not in read:
-            out.append(f"{i.get('first_file')}: you gave {v!r} (filter {n}), but the files read "
-                       + (readings_text(i["readings"]) if i.get("readings") else
-                          f"{read[0]} ({', '.join((i.get('said') or {}).get('from') or ()) or 'files'})"))
-    return out
-
-
 def _decide_position(bundle: dict, asked: Mapping, *, decision: str, value: Any, only: Any, by: str,
                      orcid: str | None, note: str | None) -> dict:
     """``decide --question`` on the electrode-position question: one beamtime-level slot."""
@@ -2088,6 +2080,7 @@ def decide(bundle: dict, asked: Mapping, *, decision: str, value: Any, only: Any
     and the other is not, or their file names share no word that can name a sample (r9). A later bulk answer that gives an electrode the id such a
     group holds is recorded and names it (``shares_id_with``). One decision per run's slot, through
     :func:`mutations.record_decision`."""
+    from . import answer_doubts as AD
     from . import mutations as M
     from . import questions as Q
 
@@ -2248,7 +2241,6 @@ def decide(bundle: dict, asked: Mapping, *, decision: str, value: Any, only: Any
                 else:
                     shares.append({"group_id": i["group_id"], "first_file": i.get("first_file"), "with_run": rid,
                                    "with_file": file_of.get(rid, rid), "value": v})
-    contradicts = _contradictions(asked, [i for i, _ in write], values) if decision == "correct" else []
     numbers = [int(m["value_id"].split("-", 1)[1]) for m in bundle.get("missing_values") or ()
                if re.fullmatch(r"miss-\d+", str(m.get("value_id")))]
     n = max(numbers, default=0)
@@ -2286,16 +2278,24 @@ def decide(bundle: dict, asked: Mapping, *, decision: str, value: Any, only: Any
         said += (" The scientist stated this group is the same physical sample as "
                  + ", ".join(sorted({j["with_file"] for j in joined})) + " (--same-sample)."
                  + (f" They confirmed it although {differ_text} ({NAMES_DIFFER_OK})." if differ else ""))
-    if contradicts:
-        said += " It contradicts the files: " + "; ".join(contradicts) + "."
+    # answers worth a check (answer_doubts): each written slot's answer against what the files read; saved all the same
+    index = AD.Index(bundle)
+    slot_of = {m["value_id"]: m for m in slots.values()}
+    doubts: dict[str, dict] = {}
     try:
         for key, ids in targets.items():
             r = M.record_decision(bundle, target_ids=ids, decision=decision, value=value_of[key], by=by, orcid=orcid,
                                   note=_stamped(stamp, said, note))
             recorded += len(r.get("recorded") or ())
             unchanged += len(r.get("unchanged") or ())
+            for tid in r.get("recorded") or ():
+                if (slot := slot_of.get(tid)) is not None:
+                    for d in AD.contradicts_files(bundle, kind="missing_value", obj=slot, decision=decision,
+                                                  value=value_of[key], index=index):
+                        doubts.setdefault(d.doubt_id, d.as_json())
     finally:
         M.drop_unrecorded_slots(bundle, added)
+    contradicts = list(dict.fromkeys(d["statement"] for d in doubts.values() if d["kind"] == "contradicts_files"))
     groups = [i["group_id"] for i, _ in write if i["group_id"]]
     n_runs = sum(len(runs) for i, runs in write if i["group_id"])
     verb = {"confirm": "Recorded the proposed", "correct": "Recorded your", "reject": "Recorded: no"}[decision]
@@ -2331,7 +2331,8 @@ def decide(bundle: dict, asked: Mapping, *, decision: str, value: Any, only: Any
             "groups_recorded": len(groups), "slots_recorded": recorded, "slots_unchanged": unchanged,
             "values": [value_of[k] for k in list(value_of)[:5]], "values_total": len(value_of),
             **({"kept": kept} if kept else {}), **({"same_sample": joined} if joined else {}),
-            **({"shares_id_with": shares} if shares else {}), **({"contradicts_files": contradicts} if contradicts else {}),
+            **({"shares_id_with": shares} if shares else {}), **({"doubts": list(doubts.values())} if doubts else {}),
+            **({"contradicts_files": contradicts} if contradicts else {}),
             **({"still_without": [{"group_id": h["group_id"], "first_file": h.get("first_file"), "reason": h.get("reason")}
                                   for h in left]} if left else {})}
 
