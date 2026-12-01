@@ -706,3 +706,103 @@ def test_a_deferred_disagreement_is_still_open(bdir):
     # a defer of the candidate itself leaves the disagreement open too
     b["scientist_decisions"].append({"decision": "defer", "value": None, "target": {"kind": "candidate", "id": "cand-9101"}})
     assert AD.absorber_not_in_formula(b, kind="record_group", obj=_group(b, gid)) == []
+
+
+# --- task 1b: cleanup ---------------------------------------------------------------------------------------------------
+
+
+def _with_filter_readings(b, readings=(20, 35)):
+    """An index whose run-001 filter evidence reads ``readings`` (two files that disagree), as the record group reads it."""
+    index = AD.Index(b)
+    index._filters = {"run-001": {"first_file": "SYN_f_001.dat", "from": [], "fill": None,
+                                  "readings": [{"value": v, "file": f"SYN_f_00{i}.dat", "where": "line 3 header #F"}
+                                               for i, v in enumerate(readings, 1)]}}
+    return index
+
+
+def test_a_filter_label_with_no_filter_number_raises_no_doubt(bdir):
+    b = M.load(bdir); index = _with_filter_readings(b)
+    slot = {"value_id": "miss-9999", "run_id": "run-001", "target_field_path": L.FILTER_PATH}
+    [d] = AD.contradicts_files(b, kind="missing_value", obj=slot, decision="correct", value="filter12", index=index)
+    assert d.value_key == "12"   # the control: a numbered answer the readings do not state is still raised
+    for text in ("no filter", "none", "open", "unknown filter"):
+        assert AD.contradicts_files(b, kind="missing_value", obj=slot, decision="correct", value=text, index=index) == []
+        assert AD.contradicts_files(b, kind="missing_value", obj=slot, decision="confirm", value=text, index=index) == []
+    # the same on a candidate at the filter path: text with no number is not compared with another reading
+    cands = [{"candidate_id": f"cand-95{i}", "run_id": "run-001", "target_field_path": L.FILTER_PATH, "value": v,
+              "observed_literals": [], "evidence": [{"relative_path": "SYN_f.dat", "locator": "line 3",
+                                                     "literal_value": v, "method": "deterministic_parser",
+                                                     "relation": "supports"}]} for i, v in enumerate((20, 35))]
+    b["candidates"] += cands
+    assert AD.contradicts_files(b, kind="candidate", obj=cands[0], decision="correct", value="no filter") == []
+    assert AD.contradicts_files(b, kind="candidate", obj=cands[0], decision="correct", value=12)
+
+
+def _temperature_on_two_runs(b):
+    """Run-001's asked candidate and a filed 12 K reading on run-001 and a contradicting 50 K reading on run-002."""
+    def cand(cid, run, value, filed=True):
+        c = {"candidate_id": cid, "run_id": run, "target_field_path": "context.temperature_K", "value": value,
+             "observed_literals": [], "evidence": []}
+        if filed:
+            c["evidence"] = [{"relative_path": f"SYN_T_{run}.dat", "locator": "line 4", "literal_value": value,
+                              "method": "deterministic_parser", "relation": "supports"}]
+        return c
+    a_filed, b_filed, asked = cand("cand-9101", "run-001", 12.0), cand("cand-9102", "run-002", 50.0), \
+        cand("cand-9103", "run-001", 30.0, filed=False)
+    b["candidates"] += [a_filed, b_filed, asked]
+    return a_filed, b_filed, asked
+
+
+def test_an_answer_is_compared_only_with_readings_of_its_own_run(bdir):
+    b = M.load(bdir); a_filed, b_filed, asked = _temperature_on_two_runs(b)
+    # run B's 50 K does not contradict an answer on run A of 50, nor does it make a 12 on run A a doubt
+    assert AD.contradicts_files(b, kind="candidate", obj=asked, decision="correct", value=12) == []
+    [d] = AD.contradicts_files(b, kind="candidate", obj=asked, decision="correct", value=50)   # run A's own 12 K says otherwise
+    assert [e["candidate_id"] for e in d.evidence] == ["cand-9101"] and d.run_ids == ("run-001",)
+    # a missing value on run A carrying a context reading of run B: not the same fact
+    m = {"value_id": "miss-9100", "run_id": "run-001", "target_field_path": "context.temperature_K",
+         "beamtime_context_candidate_ids": ["cand-9102"]}
+    assert AD.contradicts_files(b, kind="missing_value", obj=m, decision="correct", value=12) == []
+    m["beamtime_context_candidate_ids"] = ["cand-9101", "cand-9102"]
+    [d] = AD.contradicts_files(b, kind="missing_value", obj=m, decision="correct", value=99)
+    assert [e["candidate_id"] for e in d.evidence] == ["cand-9101"]
+    # a record-level missing value is compared with the readings of that record's runs only
+    rec = {"value_id": "miss-9101", "run_id": None, "run_ids": ["run-002"], "target_field_path": "context.temperature_K",
+           "beamtime_context_candidate_ids": ["cand-9101", "cand-9102"]}
+    [d] = AD.contradicts_files(b, kind="missing_value", obj=rec, decision="correct", value=99)
+    assert [e["candidate_id"] for e in d.evidence] == ["cand-9102"]
+
+
+def test_the_edge_sentence_names_the_file_whose_own_range_is_the_whole_span(bdir):
+    gid = _with_group(bdir, grid_eV=None); b = M.load(bdir); g = _group(b, gid)
+    key = next(r["run_key"] for r in b["runs"] if r["run_id"] == "run-001")
+    b["experiment"].setdefault("element_evidence", []).append(_scanned_edge_entry(b, key))   # 11000 to 11500 eV
+    [d] = AD.edge_not_scanned(b, group=g, element="Pt", edge="L3")
+    assert d.statement.endswith("but SYN_scan_001.xdi was scanned from 11000 to 11500 eV")
+
+
+def test_one_malformed_candidate_does_not_switch_the_time_check_off(bdir):
+    b = M.load(bdir)
+    def cand(cid, value):
+        return {"candidate_id": cid, "run_id": "run-001", "target_field_path": "timestamps.acquired_end_utc",
+                "value": value, "observed_literals": [],
+                "evidence": [{"relative_path": f"SYN_{cid}.dat", "locator": "line 2", "literal_value": value,
+                              "method": "deterministic_parser", "relation": "supports"}]}
+    b["candidates"] = [None, 7, {"candidate_id": "bad", "target_field_path": "x_utc", "value": "2100-01-01T00:00:00Z",
+                                 "evidence": [None, 3]},
+                       cand("c-early", "2100-01-01T00:00:00Z"), cand("c-late", "2100-01-03T00:00:00Z")]
+    (lo, lo_ev), (hi, hi_ev) = AD.file_time_span(b)
+    assert (lo_ev["candidate_id"], hi_ev["candidate_id"]) == ("c-early", "c-late")
+    assert lo == datetime(2100, 1, 1, tzinfo=timezone.utc) and hi == datetime(2100, 1, 3, tzinfo=timezone.utc)
+
+
+def test_each_converted_time_guard_alone_keeps_the_time_out_of_the_files(tmp_path, monkeypatch):
+    b, c, _ = _converted_bundle(tmp_path)
+    assert AD.file_time_span(b) is None
+    monkeypatch.setattr(B, "is_local_clock_start", lambda cand: False)   # the zone-conversion step alone holds it out
+    assert AD._converted_with_a_zone(c) and AD.file_time_span(b) is None
+    monkeypatch.undo()
+    monkeypatch.setattr(AD, "_converted_with_a_zone", lambda cand: False)   # the local-clock rule alone holds it out
+    assert B.is_local_clock_start(c) and AD.file_time_span(b) is None
+    monkeypatch.setattr(B, "is_local_clock_start", lambda cand: False)   # both off: it counts
+    assert AD.file_time_span(b) is not None

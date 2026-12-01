@@ -193,7 +193,7 @@ class Index:
         #: (field path, run id or None) -> the candidates of that fact
         self.by_fact: dict[tuple[str | None, str | None], list[Mapping]] = {}
         for c in bundle.get("candidates") or ():
-            if c.get("candidate_id"):
+            if isinstance(c, Mapping) and c.get("candidate_id"):
                 self.candidates[c["candidate_id"]] = c
                 self.by_fact.setdefault((c.get("target_field_path"), c.get("run_id")), []).append(c)
         #: candidate id -> the disagreements on it; conflict id -> the disagreement
@@ -317,6 +317,8 @@ def contradicts_files(bundle: Mapping, *, kind: str, obj: Mapping, decision: str
         run_ids, path = ([obj["run_id"]] if obj.get("run_id") else []), obj.get("target_field_path")
         if path == L.FILTER_PATH:
             return _filter_doubt(index, obj, value, target)
+    if path == L.FILTER_PATH and _filter_n(value) is None:
+        return []   # a filter label with no filter number ("none", "open") states nothing a reading can contradict
     # an answer equal to one of the readings the files disagree on: the scientist chose one (compared by normal form
     # too: a local time with no zone is no instant, yet the scientist may pick it as written)
     key = value_key(path, value)
@@ -324,7 +326,10 @@ def contradicts_files(bundle: Mapping, *, kind: str, obj: Mapping, decision: str
            for r in _disagreeing_readings(index, own_id) if r is not None):
         return []
     if kind == "missing_value":
-        others = [index.candidates[c] for c in obj.get("beamtime_context_candidate_ids") or () if c in index.candidates]
+        # the same fact: a run-level answer meets only its own run's readings, a record-level one only its runs'
+        runs = set(run_ids) | {r for r in obj.get("run_ids") or () if r}
+        others = [c for i in obj.get("beamtime_context_candidate_ids") or ()
+                  if (c := index.candidates.get(i)) is not None and (c.get("run_id") is None or c.get("run_id") in runs)]
     else:
         others = [c for c in index.by_fact.get((path, obj.get("run_id")), ()) if c.get("candidate_id") != own_id]
     read = [r for c in others if (r := _file_reading(index, c, path)) is not None]
@@ -435,11 +440,14 @@ def file_time_span(bundle: Mapping, index: Index | None = None) -> tuple[tuple[d
         index = index or Index(bundle)
         found: list[tuple[datetime, dict]] = []
         for cand in index.candidates.values():
-            path = cand.get("target_field_path")
-            if not _utc_path(path) or (read := _file_reading(index, cand, path)) is None:
+            try:   # one malformed candidate is skipped; it must not switch the whole check off
+                path = cand.get("target_field_path")
+                if not _utc_path(path) or (read := _file_reading(index, cand, path)) is None:
+                    continue
+                if (t := _instant(read[0]["reading"])) is not None:
+                    found.append((t, read[0]))
+            except (AttributeError, KeyError, OSError, OverflowError, TypeError, ValueError):
                 continue
-            if (t := _instant(read[0]["reading"])) is not None:
-                found.append((t, read[0]))
         if not found:
             return None
         return min(found, key=lambda x: x[0]), max(found, key=lambda x: x[0])
