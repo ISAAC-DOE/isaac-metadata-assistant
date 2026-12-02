@@ -19,7 +19,8 @@ Read this when the scientist takes the template, or says a filled ISAAC metadata
 - The `ISAAC Suggestions` sheet shows, per run, what its own files say (values, hints, my readings, with file and
   locator). Where a suggestion is right, they copy it into the answer cell. A suggestion is never an answer by itself.
 - Electrolyte is the name only: "0.1 M KOH" goes in as Electrolyte `KOH` and Electrolyte Concentration (M) `0.1`.
-  Take the split from the scientist.
+  An electrolyte the files already state as one plain statement is filled by the code, split, and goes to the
+  review; for anything the code did not split (two solutes, a pH in the same line), take the split from the scientist.
 - Temperature is typed with its unit: `298.15 K` or `25 °C`. A bare number, °F or a range is an invalid cell.
 - Campaign Info holds "Your group" and "Your organization (who produced the data)", distinct from "Facility organization".
 

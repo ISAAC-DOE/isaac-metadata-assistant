@@ -547,7 +547,9 @@ def test_an_electrolyte_name_carrying_a_concentration_never_fills(bdir, src):
 
 def test_an_electrolyte_read_as_a_whole_is_offered_unsplit_and_never_fills(bdir, src):
     """A finding about the electrolyte as a whole is offered, unsplit, on its name and its concentration (§20): splitting
-    it is the scientist's step, so it fills neither. A finding naming the name itself does."""
+    it is the scientist's step, so it fills neither. A finding naming the name itself does. (1.30.0 splits only one plain
+    statement whose name is a formula: "SYN acid" is none, so this one is still unsplit;
+    ``test_local_import_electrolyte_split`` pins the split.)"""
     _apply(bdir, src, _finding("context.electrochemistry.electrolyte", "0.1 M SYN acid", 20))
     b = M.load(bdir)
     name = _value(b, "context.electrochemistry.electrolyte.name")
