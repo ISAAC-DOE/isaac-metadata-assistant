@@ -1270,3 +1270,128 @@ def test_a_rule_set_9_bundle_holding_an_unsplit_reading_is_stale_and_its_next_wr
     saved = M.load(bdir)
     assert saved["fill_rule_set"] == 10 and saved["format_version"] == "1.30.0" and B.validate_bundle(saved) == []
     assert _green(_value(saved, NAME), "KOH") and _green(_value(saved, CONC), 0.1)
+
+
+# --- the coordinator's real-beamtime audit of 2 Dec 2026 (synthetic reproductions of its two shapes) --------------------
+
+
+def _section_head_above(b: dict, line: int) -> dict:
+    return max((h for h in b["experiment"]["logbook_sections"][0]["headings"] if h["line"] < line), key=lambda h: h["line"])
+
+
+@pytest.mark.parametrize("heading, sample_id, fills", [
+    ("Sample 7", "sample-07", True),  # the real shape: a heading with no code, the run's sample id zero-padded
+    ("Sample 7", "sample-7", True),
+    ("Sample 07", "sample-7", True),
+    ("Sample 7", "SYN:sample-07", True),
+    ("Sample 1", "sample-10", False),  # a number is never a part of another number
+    ("Sample 1", "sample-11", False),
+    ("Sample 7", "sample-17", False),
+    ("Sample 7", "sample-70", False),
+    ("Sample 7 ZZ9 in base", "sample-07", False),  # a heading naming its own code is matched by the code only
+])
+def test_a_heading_with_only_a_sample_number_is_the_section_of_the_runs_with_that_sample_number(
+        sdir, sec_src, heading, sample_id, fills):
+    """Audit 1 (real shape): headings "Sample 1 JK3 in acid" … "Sample 7", "Sample 8"; a run with sample id
+    "sample-07" and group token "07" read "0.1 M NaOH, pH = 13" inside Sample 7's section, against the beamtime's
+    "In ALL experiments we used 0.1 M KOH …". The section rule fills it: the heading's NUMBER is the run's sample
+    number, leading zeros ignored, never a part of another number."""
+    _apply(sdir, sec_src, _sec_finding(sec_src, "0.1 M NaOH", SECTION_NAOH))
+    b = _with_general_candidate(M.load(sdir), sec_src)
+    _section_head_above(b, _notes_line(sec_src, SECTION_NAOH))["text"] = heading
+    run = next(r for r in b["runs"] if r["run_id"] == "run-004")
+    run["sample_id"], run["group_token"] = sample_id, sample_id.rsplit("-", 1)[-1]
+    once = B.apply_derivations(b)
+    name, conc = _value(once, NAME), _value(once, CONC)
+    if fills:
+        assert _weighed(name, "NaOH") and _weighed(conc, 0.1)
+    else:
+        assert _unfilled(name) and _unfilled(conc)
+
+
+def test_the_section_number_is_read_from_the_heading_and_the_sample_id_only():
+    assert B.heading_sample_number("Sample 7") == 7 and B.heading_sample_number("Sample 07 (bad)") == 7
+    assert B.heading_sample_number("Sample 6 JK1 in base (bad)") == 6 and B.heading_sample_number("Notes") is None
+    assert B.sample_id_number("sample-07") == 7 and B.sample_id_number("SYN:sample_10") == 10
+    assert B.sample_id_number("ZZ2") is None and B.sample_id_number("sample-07-b") is None
+
+
+PREP_ACID = "SYNTHETIC: Fill cell with working solution (25 mL of 0.5 M H2SO4)"
+
+
+def test_a_statement_closed_by_a_bracket_is_one_statement():
+    """Audit 2: "(25 mL of 0.5 M H2SO4)" states 0.5 M H2SO4; the bracket closing the aside is no part of the word, and
+    "25 mL" is no concentration. A formula's own brackets stay."""
+    assert T.statement_mentions(PREP_ACID) == [{"word": "H2SO4", "number": "0.5", "unit": "M", "concentration_M": 0.5}]
+    assert T.statements_in(PREP_ACID) == [T.electrolyte_split("0.5 M H2SO4")]
+    assert T.split_tie_problem("0.5 M H2SO4", NAME, PREP_ACID) is None
+    assert T.split_tie_problem("0.5 M H2SO4", CONC, PREP_ACID) is None
+    assert [m["word"] for m in T.statement_mentions("(0.01 M Ca(OH)2)")] == ["Ca(OH)2"]
+    assert [m["word"] for m in T.statement_mentions("0.01 M Ca(OH)2")] == ["Ca(OH)2"]
+
+
+@pytest.fixture(scope="module")
+def prep_src(sec_src, tmp_path_factory) -> Path:
+    """The sectioned notes with a PREPARATION line before the first Sample heading, beside the general KOH line."""
+    folder = tmp_path_factory.mktemp("split-prep-src") / (FOLDER + "_Prep")
+    shutil.copytree(sec_src, folder)
+    notes = folder / NOTES
+    lines = notes.read_text(encoding="utf-8-sig").split("\n")
+    at = lines.index(GENERAL_KOH)
+    lines[at:at] = [PREP_ACID, ""]
+    notes.write_text("﻿" + "\n".join(lines), encoding="utf-8")
+    return folder
+
+
+@pytest.fixture(scope="module")
+def prep_grouped(prep_src, tmp_path_factory) -> Path:
+    out = tmp_path_factory.mktemp("split-prep") / "bundle"
+    assert cli.main(["import", str(prep_src), "--out", str(out)]) == 0
+    M.group(out)
+    heads = M.load(out)["experiment"]["logbook_sections"][0]["heading_lines"]
+    assert _notes_line(prep_src, PREP_ACID) < _notes_line(prep_src, GENERAL_KOH) < min(heads)  # both general lines
+    return out
+
+
+@pytest.fixture()
+def pdir(prep_grouped, tmp_path) -> Path:
+    target = tmp_path / "bundle"
+    shutil.copytree(prep_grouped, target)
+    return target
+
+
+def test_an_acid_run_reading_the_general_koh_and_an_acid_preparation_line_takes_the_acid_by_its_file_word(pdir, prep_src):
+    """Audit 2 (real shape): an acid-named run (its name a candidate whose only literal is "acid", its concentration a
+    missing value) read on BOTH members: stated "0.1 M KOH" from the general line and inferred "0.5 M H2SO4" from a
+    preparation step ("… (25 mL of 0.5 M H2SO4)"), both before the first heading, beside the beamtime candidate naming
+    KOH. The file word fills H2SO4 / 0.5, yellow."""
+    _is_the_real_shape(M.load(pdir), "run-001", "acid")
+    _apply(pdir, prep_src, _sec_finding(prep_src, "0.1 M KOH", GENERAL_KOH, runs=(RUN_A,)),
+           {**_sec_finding(prep_src, "0.5 M H2SO4", PREP_ACID, runs=(RUN_A,)), "strength": "inferred"})
+    b = _with_general_candidate(M.load(pdir), prep_src)
+    once = B.apply_derivations(b)
+    name, conc = _value(once, NAME, "run-001"), _value(once, CONC, "run-001")
+    assert _by_word(name, "H2SO4") and _by_word(conc, 0.5)
+    w = name["fill"][B.WEIGHED_KEY]
+    assert w["word"]["word"] == "acid" and w["section"]["quote"] == PREP_ACID
+    assert {a["said"] for a in w["against"]} == {GENERAL_KOH}
+    assert B.validate_bundle(once) == []
+
+
+def test_when_the_file_word_rule_refuses_the_reason_is_its_own(pdir, prep_src):
+    """Audit 2: when the file-word rule was tried (the run's names say acid, a reading names a base) and refused,
+    `after_loading` says the rule's own reason (here: the acid reading's quote does not state it), never only the
+    acid / base check of the other reading."""
+    _apply(pdir, prep_src, _sec_finding(prep_src, "0.1 M KOH", GENERAL_KOH, runs=(RUN_A,)),
+           {**_sec_finding(prep_src, "0.5 M H2SO4", GENERAL_KOH, runs=(RUN_A,)), "strength": "inferred"})
+    b = M.load(pdir)
+    name = _value(b, NAME, "run-001")
+    assert _unfilled(name)
+    ctx = B.fill_context(b)
+    refusal = B.file_word_refusal(b, _kind(name), name, ctx)
+    assert refusal and "\u201cacid\u201d" in refusal and "H2SO4" in refusal and "word for word" in refusal
+    by = M.after_loading(b, [_id(name)])["by_field"][NAME]
+    assert any(B.FILL_ELECTROLYTE_FILE_WORD_RULE_ID in why and refusal in why for why in by["why_not_filled"]), by
+    # not tried: a run whose names give no acid / base word
+    k = _value(b, NAME, "run-007")
+    assert B.file_word_refusal(b, _kind(k), k, ctx) is None

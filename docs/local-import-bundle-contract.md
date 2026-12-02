@@ -2328,7 +2328,9 @@ invented, and a conflict is never settled by a reading.
   run's own section is cited before a beamtime-wide line). A stated, runs-scoped split reading whose checked quote is
   in the run's OWN section of a logbook (`bundle.own_section_reading`: every line of every file the quote was found in
   sits inside one section, after its heading and before the next, that section's heading names one of the run's own
-  sample labels, and the finding names runs of one sample only; never a line before the first heading), which the stated rule does not fill because of beamtime-wide things naming another
+  sample labels, or, when the heading names no code of its own ("Sample 7"), its NUMBER is the number the run's sample
+  id gives (`sample-07`; leading zeros ignored, never a part of another number: `bundle.heading_sample_number`,
+  `bundle.sample_id_number`), and the finding names runs of one sample only; never a line before the first heading), which the stated rule does not fill because of beamtime-wide things naming another
   electrolyte (a beamtime-scoped reading, a reading of a general line, `bundle.beamtime_wide_reading`; a beamtime
   candidate the engine reads no value from, `bundle.beamtime_wide_candidate`), fills both members when every gate
   holds with those set aside (`bundle.weighed_context`, built once per derivation). Both members are weighed (never one
@@ -2350,7 +2352,11 @@ invented, and a conflict is never settled by a reading.
   memo, line 7 says “… 0.5 M H2SO4 …”; I used the H2SO4." Never where a third electrolyte of no clear kind, an answer
   or a disagreement of the sources stands against it, nor where the run's names say both kinds. On a
   real beamtime the name slot is often a parser CANDIDATE with no value, its file-name literal only `acid` or `base`
-  (`electrolyte_or_medium`, needs_review), beside a concentration MISSING VALUE; both fill, or neither does.
+  (`electrolyte_or_medium`, needs_review), beside a concentration MISSING VALUE; both fill, or neither does. A
+  statement inside an aside is one statement ("Fill cell with working solution (25 mL of 0.5 M H2SO4)": the closing
+  bracket is no part of the formula, and `25 mL` is no concentration). When the rule was tried (the names say one
+  kind, a reading or a beamtime candidate of the run names the other) and did not fill, `after_loading`'s
+  `why_not_filled` gives the rule's own reason (`bundle.file_word_refusal`).
 - **The acid / base safety check** (one small table in `bundle.py`: `FILE_NAME_ACID_WORDS`, `FILE_NAME_BASE_WORDS`,
   `CLEAR_ACID_ELECTROLYTES`, `CLEAR_BASE_ELECTROLYTES`). A run whose own file name (the file-name reader's
   `electrolyte_or_medium` token) says `acid` is never filled with a clear base (KOH, NaOH, LiOH, CsOH, a hydroxide or

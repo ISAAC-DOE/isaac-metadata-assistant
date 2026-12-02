@@ -358,7 +358,10 @@ def statement_mentions(text: Any) -> list[dict]:
             except InvalidOperation:
                 continue
             taken.append(span)
-            item = {"word": m.group("word"), "number": m.group("num"), "unit": m.group("unit"),
+            word = m.group("word")
+            while word.endswith(")") and word.count(")") > word.count("("):
+                word = word[:-1]  # audit 2 Dec 2026: "(25 mL of 0.5 M H2SO4)": the aside's bracket is no part of it
+            item = {"word": word, "number": m.group("num"), "unit": m.group("unit"),
                     "concentration_M": float(number / 1000 if m.group("unit") == "mM" else number)}
             if item not in out:
                 out.append(item)

@@ -1362,6 +1362,13 @@ def _why_reading_not_filled(bundle: Mapping, ctx: Mapping, kind: str, obj: Mappi
         return "loaded as a suggestion only (its file may be derived, or no strength was given)"
     if all(r.get("strength") == B.CONTRADICTS_LOCATOR for r in readings):
         return "the reading says the parser's line does not support the value: asked"
+    if path in B.ELECTROLYTE_MEMBERS and obj.get("value_state") not in B.FILL_STATES:
+        # audit 2 Dec 2026: when the file-word rule was tried and refused, its own reason (not only the acid / base
+        # check of one reading)
+        refusal = B.file_word_refusal(bundle, kind, obj, ctx)
+        if refusal:
+            return (f"the run's file-name word was weighed between the readings ({B.FILL_ELECTROLYTE_FILE_WORD_RULE_ID}) "
+                    f"and did not fill it: {refusal}")
     if all(r.get("strength") == B.KNOWLEDGE for r in readings):
         # 1.28.0 (DEC-107): why Claude's anchored knowledge does not fill it (another rule fills it, or it is refused)
         if obj.get("value_state") in B.FILL_STATES:

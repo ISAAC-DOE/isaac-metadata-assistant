@@ -3616,7 +3616,8 @@ def fill_context(bundle: Mapping, decision_of: Mapping | None = None) -> dict:
                                                              "run_sources": {}, "target_of": {}, "knowledge": {},
                                                              "knowledge_by_path": {}, "targets_at": {},
                                                              "medium_words": {}, "heading_lines": {},
-                                                             "section_headings": {}, "finding_samples": {}}),
+                                                             "section_headings": {}, "finding_samples": {},
+                                                             "sample_numbers": {}}),
         "source_of": source_of,
         # D3 / D5: each run's own sample labels, and whether the beamtime has exactly one sample
         "sample_labels": labels_by_run if apply else {},
@@ -3839,10 +3840,12 @@ def _reading_context(bundle: Mapping, source_of: Mapping, labels_by_run: Mapping
             rid = where.get((str(t.get("kind")), str(t.get("id"))), (None, None))[0]
             if rid is not None:
                 finding_samples.setdefault(_finding_key(i), set()).add(sample_of.get(rid) or rid)
+    # audit 2 Dec 2026: each run's sample NUMBER its sample id gives (``sample-07``), for a heading that names only one
+    sample_numbers = {rid: n for rid, sid in sample_of.items() if (n := sample_id_number(sid)) is not None}
     return {"checked": checked, "checked_inferred": checked_inferred, "ai_field": ai_field, "run_sources": run_sources,
             "target_of": target_of, "knowledge": knowledge, "knowledge_by_path": knowledge_by_path,
             "targets_at": targets_at, "medium_words": run_medium_words(bundle), "heading_lines": heading_lines,
-            "section_headings": section_headings, "finding_samples": finding_samples}
+            "section_headings": section_headings, "finding_samples": finding_samples, "sample_numbers": sample_numbers}
 
 
 def _readings_of(bundle: Mapping, decision_of: Mapping) -> dict[tuple[str | None, str], list[tuple[str, Any]]]:
@@ -4536,10 +4539,36 @@ def own_section_reading(i: Mapping, ctx: Mapping, rid: Any = None) -> bool:
         if nxt is not None and last >= nxt:
             return False  # the quote runs into the next section
         words = {label_key(w) for w in re.findall(r"[A-Za-z0-9][A-Za-z0-9_.-]*", text)}
-        named = heading_codes(text) | {w for w in words if len(w) >= 3 and any(ch.isalpha() for ch in w)}
-        if not named & labels:
-            return False
+        codes = heading_codes(text)
+        named = codes | {w for w in words if len(w) >= 3 and any(ch.isalpha() for ch in w)}
+        if named & labels:
+            continue
+        # audit 2 Dec 2026: a heading that names only a NUMBER ("Sample 7") is the section of the runs whose sample id
+        # gives that number ("sample-07"), leading zeros ignored, never a part of another number; a heading that names
+        # its own code is matched by the code only
+        number = heading_sample_number(text)
+        if not codes and number is not None and number == (ctx.get("sample_numbers") or {}).get(rid):
+            continue
+        return False
     return True
+
+
+#: audit 2 Dec 2026: a logbook sample heading's number (``Sample 7``, ``Sample 07 (bad)``), and a sample id that is a
+#: sample number (``sample-07``, ``<folder>:sample_10``)
+_HEADING_NUMBER = re.compile(r"(?i)\s*sample\s*#?\s*(\d+)(?!\d)")
+_SAMPLE_ID_NUMBER = re.compile(r"(?i)(?:.*[:/])?sample[\s_\-]*(\d+)")
+
+
+def heading_sample_number(text: Any) -> int | None:
+    """The sample NUMBER a logbook heading starts with (``Sample 7 …`` -> 7), else ``None``."""
+    m = _HEADING_NUMBER.match(str(text or ""))
+    return int(m.group(1)) if m else None
+
+
+def sample_id_number(sample_id: Any) -> int | None:
+    """The sample NUMBER a sample id that is one gives (``sample-07`` -> 7), else ``None`` (``ZZ2``, ``sample-07-b``)."""
+    m = _SAMPLE_ID_NUMBER.fullmatch(str(sample_id or ""))
+    return int(m.group(1)) if m else None
 
 
 def beamtime_wide_reading(i: Mapping, ctx: Mapping) -> bool:
@@ -4687,26 +4716,37 @@ def _candidate_classes(c: Mapping) -> set:
 def file_word_split_fill_for(bundle: Mapping, kind: str, obj: Mapping, ctx: Mapping) -> tuple | None:
     """1.30.0: :data:`FILL_ELECTROLYTE_FILE_WORD_RULE` for ONE undecided electrolyte member no other rule filled: the
     fill tuple (rule, value, readings, passes, None, split block, weighed block), else ``None``."""
+    return _file_word(bundle, kind, obj, ctx)[0]
+
+
+def file_word_refusal(bundle: Mapping, kind: str, obj: Mapping, ctx: Mapping) -> str | None:
+    """Audit 2 Dec 2026: why :data:`FILL_ELECTROLYTE_FILE_WORD_RULE` did not fill ``obj`` when it was TRIED (the run's
+    own file names say one kind of medium, and a reading or a beamtime candidate of the run names the other kind), in
+    plain words; ``None`` when it filled or was not tried."""
+    return _file_word(bundle, kind, obj, ctx)[1]
+
+
+def _file_word(bundle: Mapping, kind: str, obj: Mapping, ctx: Mapping) -> tuple[tuple | None, str | None]:
+    """``(fill, refusal)`` of :func:`file_word_split_fill_for` (a refusal only once the rule was tried)."""
     path = obj.get("target_field_path")
     rid = obj.get("run_id")
     if ctx.get("_weighing") or path not in ELECTROLYTE_MEMBERS or rid is None or not ctx.get("apply"):
-        return None
+        return None, None
     words = (ctx.get("medium_words") or {}).get(rid) or ()
     kinds = {medium_word_class(w) for w, _f in words} - {None}
     if len(kinds) != 1:
-        return None  # no word, or the run's names say both
+        return None, None  # no word, or the run's names say both
     word_kind = next(iter(kinds))
+    say = f"the run's own file names say \u201c{words[0][0]}\u201d ({word_kind})"
     pools = (ctx.get("checked") or {}, ctx.get("checked_inferred") or {})
     readings = [i for m in ELECTROLYTE_MEMBERS for skey in (ctx.get("targets_at") or {}).get((rid, m), ())
                 for pool in pools for i in pool.get(skey) or () if reading_split(i) is not None]
-    statements = {}
+    statements: dict = {}
     for i in readings:
         got = reading_split(i)
         statements.setdefault((got["name"], got["concentration_M"]), []).append(i)
     agree = [st for st in statements if electrolyte_class(st[0]) == word_kind]
     contra = [st for st in statements if electrolyte_class(st[0]) not in (None, word_kind)]
-    if len(agree) != 1 or len(agree) + len(contra) != len(statements):
-        return None  # not exactly one agreeing statement, or a third electrolyte of no clear kind
     where = ctx.get("target_of") or {}
 
     def drop(c: Mapping) -> bool:
@@ -4716,13 +4756,27 @@ def file_word_split_fill_for(bundle: Mapping, kind: str, obj: Mapping, ctx: Mapp
     against_candidates = [cid for m in ELECTROLYTE_MEMBERS for cid, _v in (ctx.get("readings_of") or {}).get((None, m), ())
                           if drop(where.get(("candidate", str(cid))) or {})]
     if not contra and not against_candidates:
-        return None  # nothing contradicted: the reading rules decide
+        return None, None  # nothing contradicted: the reading rules decide (the rule was not tried)
+    if not agree:
+        return None, f"{say}, and no reading of the run names an electrolyte of that kind"
+    if len(agree) > 1:
+        return None, (f"{say}, and more than one reading names one of that kind ("
+                      + ", ".join(f"{c:g} M {n}" for n, c in agree[:3]) + "): the word does not choose between them")
+    unclear = [st for st in statements if st not in agree and st not in contra]
+    if unclear:
+        return None, f"{say}, and a reading names {unclear[0][0]}, which is not clearly an acid or a base"
     key = (kind, str(obj.get("candidate_id") if kind == "candidate" else obj.get("value_id")))
-    own = [i for pool in pools for i in pool.get(key) or ()
-           if reading_split(i) is not None and (reading_split(i)["name"], reading_split(i)["concentration_M"]) == agree[0]
-           and reading_ties(i, str(path))]
+    mine = [i for pool in pools for i in pool.get(key) or ()
+            if reading_split(i) is not None and (reading_split(i)["name"], reading_split(i)["concentration_M"]) == agree[0]]
+    own = [i for i in mine if reading_ties(i, str(path))]
     if not own:
-        return None  # the agreeing reading fails its own tie: never
+        from .reading_tie import split_tie_problem
+
+        problem = next((p for i in mine for m in ELECTROLYTE_MEMBERS
+                        if (p := split_tie_problem(i.get("proposed_value"), m, i.get("quote"))) is not None),
+                       "no reading of this member names it")
+        return None, (f"{say}, and the reading naming {agree[0][0]} does not state it word for word in its quote "
+                      f"({problem})")
     exclude = frozenset(str(i.get("interpretation_id")) for st in contra for i in statements[st])
     cache = ctx.setdefault("_file_word_ctx", {})
     if rid not in cache:
@@ -4732,7 +4786,9 @@ def file_word_split_fill_for(bundle: Mapping, kind: str, obj: Mapping, ctx: Mapp
     got = reading_fill_for(bundle, kind, obj, w) if stated else None
     got = got or reading_inferred_fill_for(bundle, kind, obj, w)
     if got is None or not _same_fill_value(path, got[1], reading_value(own[0], path)):
-        return None
+        why = own_fill_refusal(bundle, kind, obj, w) if got is None else f"it fills {got[1]!r} instead"
+        return None, (f"{say}; with the readings it contradicts set aside, the {agree[0][0]} reading still does not "
+                      f"fill ({why})")
     sid, first, file = _quote_line(own[0])
     block = {"rule_id": FILL_ELECTROLYTE_FILE_WORD_RULE_ID,
              "section": {"value": str(own[0].get("proposed_value"))[:300], "quote": str(own[0].get("quote"))[:300],
@@ -4741,9 +4797,9 @@ def file_word_split_fill_for(bundle: Mapping, kind: str, obj: Mapping, ctx: Mapp
              "against": weighed_against(bundle, obj, str(path), own[0], ctx, excluded=exclude,
                                         drop_candidate=drop)[:MAX_WEIGHED_AGAINST]}
     if not block["against"]:
-        return None
+        return None, f"{say}, and nothing the {agree[0][0]} reading is weighed against was found"
     used = [i for i in got[2] if i in own] or own
-    return _with_readings(FILL_ELECTROLYTE_FILE_WORD_RULE_ID, got[1], used, split_block(used, path), weighed=block)
+    return _with_readings(FILL_ELECTROLYTE_FILE_WORD_RULE_ID, got[1], used, split_block(used, path), weighed=block), None
 
 
 def weighed_words(block: Mapping) -> str:
