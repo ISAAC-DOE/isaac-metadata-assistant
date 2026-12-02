@@ -193,7 +193,7 @@ the answer) and an `answer_command` template; the page has `minimum_for_one_grou
 2. **Then the environment convention, as ONE beamtime question, when asked** (kind `environment_convention`; `informational` = the code filled operando, say that in one line): "these N measurements were held at a potential in electrolyte: operando or in situ?" Show two or
    three set-points as the files write them and the checked quote that shows they were electrochemical. Record their
    word (operando, in_situ, or per_run when it differs): `--question <Q> --decision set_environment_convention --value <it>`.
-3. **Values still proposed, not filled** (an absorber, condition labels, start times), in ONE message: ask "yes to all", or what to change. Read `reference/condition-labels.md` first; start times: `reference/start-times-and-clock.md`.
+3. **Values still proposed, not filled** (an absorber, condition labels still asked, start times), in ONE message: ask "yes to all", or what to change. Labels the files settle are filled yellow and wait for the end review, never here: `reference/condition-labels.md`; start times: `reference/start-times-and-clock.md`.
 4. **The rest, only if they want it:** optional questions; the template for facts that differ from run to run.
 
 - **Closed lists.** Map their words to one allowed value, say it back ("in situ → `in_situ`, right?"), record on their yes.
@@ -233,7 +233,8 @@ Read `reference/records-and-validation.md` ("The end review"). After `build-reco
    it reached; the groupings and curves taken by rule (`groupings`, `curves`); the scans kept and dropped, with why. Show
    ALL of it in ONE message, by field, no ids, the page beside it. **Guesses first**, each with its quote.
 2. Ask: "Does all of this look right, or what should change? Your yes also approves these curves (QC status valid) and
-   these groupings." Say `warned_curves.ask` and each `common_sense` note and logbook remark as it is. On their yes: run its `next` command (`--accept --by "<name>" --listing <digest>`, a preview), then the same with `--apply`; it is refused if the values changed since you
+   these groupings." Say `warned_curves.ask` and each `common_sense` note and logbook remark as it is. A remark the processing already carried out (`remarks_done`, "done: scan 1 left out") is in the yes: say it, never ask it. Each other remark is ONE item of `remark_decisions` over all its records: ask its `ask` once; keep = write `keep.targets` to `keep.targets_file`, one per line, then `keep_command` with their QC status and words; leave out = the same with `leave_out`; each command carries the listing's version, so review again after each decision (`reference/records-and-validation.md`). The yes approves none of them.
+   On their yes: run its `next` command (`--accept --by "<name>" --listing <digest>`, a preview), then the same with `--apply`; it is refused if the values changed since you
    showed them. Yes to some fields only: `bundle review --field <each>` (repeatable) and accept that listing. A value to change: `decide` it. A scan to
    keep or drop instead: Step 6.3 (`set_scan_decision`, re-process, approve the new curve on their yes).
 3. Then `build-records` (and `bundle review` again, `--html` too), `validate` and `export`, so the records carry it.

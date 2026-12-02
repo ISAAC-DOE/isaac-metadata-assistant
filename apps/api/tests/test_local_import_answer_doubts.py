@@ -159,7 +159,9 @@ def test_a_filter_slot_answer_the_files_read_otherwise_is_a_doubt(bdir):
 def test_a_filter_label_answer_is_saved_said_once_and_kept_out_of_the_note(bdir):
     assert cli.main(["bundle", "group", str(bdir)]) == 0
     b = M.load(bdir)
-    q = next(q for q in L.label_questions(b) if q["label"] == "filter" and q["proposals"])
+    # 1.30.0: run-001's filter fills by rule, so its group is not ASKED; the question still takes an answer (any
+    # answer replaces the fill)
+    q = next(q for q in L.label_questions(b, include_answered=True) if q["label"] == "filter" and q["proposals"])
     item = next(i for i in q["proposals"] if "run-001" in i["run_ids"])
     out = L.decide(b, q, decision="correct", value="filter20", only=f"group:{item['group_id']}", note=None,
                    by="Synthetic Scientist", orcid=None)
@@ -238,7 +240,9 @@ def test_a_doubt_must_name_its_target():
 def test_a_check_that_fails_never_stops_the_label_answer_being_saved(bdir, monkeypatch, broken):
     assert cli.main(["bundle", "group", str(bdir)]) == 0
     b = M.load(bdir)
-    q = next(q for q in L.label_questions(b) if q["label"] == "filter" and q["proposals"])
+    # 1.30.0: run-001's filter fills by rule, so its group is not ASKED; the question still takes an answer (any
+    # answer replaces the fill)
+    q = next(q for q in L.label_questions(b, include_answered=True) if q["label"] == "filter" and q["proposals"])
     item = next(i for i in q["proposals"] if "run-001" in i["run_ids"])
 
     def boom(*a, **k):

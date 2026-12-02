@@ -236,6 +236,10 @@ def question_decisions(bundle: Mapping, questions: Sequence[Mapping], records: S
         evidence = _context_evidence(qs)
         if (sug := _suggestion_evidence(q0)) is not None:
             evidence.insert(0, sug)
+        disagree = list(dict.fromkeys(s for q in qs for s in q.get("electrolyte_disagreements") or ()))
+        if disagree:
+            # 1.30.0: the run's own file name and the reading disagree about the electrolyte (acid against base)
+            evidence.insert(0, _evidence("The file name and the reading disagree", text=" ".join(disagree[:3])))
         if (k := _known_evidence(known)) is not None:
             evidence.append(k)
         earlier = list(dict.fromkeys(str(q["earlier_answers_statement"]) for q in qs if q.get("earlier_answers_statement")))
@@ -411,10 +415,45 @@ def grouping_decisions(bundle: Mapping, groups: Sequence[Mapping], checks: Mappi
 # --- curves -----------------------------------------------------------------------------------------------------------
 
 
-def curve_decisions(waiting: Sequence[Mapping], remarked: Sequence[Mapping]) -> list[dict]:
+def remark_decision(rd: Mapping) -> dict:
+    """2 Dec 2026 (``remark_review.decisions``): ONE item for one logbook remark over every record it is on: the quote
+    with its file and line, the plots of one or two of its records, and what to say (keep them with a QC status in the
+    scientist's words, or leave them out)."""
+    from . import remark_review as RR
+
+    records = [str(x) for x in rd.get("records") or ()]
+    n = len(records) or len(rd.get("result_ids") or ())
+    one = n == 1
+    who = (records[0] if one and records else
+           f"the {n} records of {rd['sample']}" if rd.get("sample") else f"these {n} records")
+    many = len(rd.get("remarks") or ()) > 1
+    title = (f"{_plural(n, 'record')}{' of ' + str(rd['sample']) if rd.get('sample') else ''} "
+             f"{'carries' if one else 'carry'} {'logbook remarks' if many else 'a logbook remark'} that something went "
+             f"wrong: keep {'it' if one else 'them'} or leave {'it' if one else 'them'} out?")
+    return _decision(
+        "curve_remark", title,
+        about=(f"Keeping {'it' if one else 'them'} approves {'its processed curve' if one else 'their processed curves'} "
+               "with the QC status you give (valid, compromised or failed, in your words); leaving "
+               f"{'it' if one else 'them'} out takes {'the record' if one else 'the records'} out of this import. Your "
+               "one “looks right” at the end does neither."),
+        # review I2: EVERY remark the keep covers, and which records carry it when not all of them do
+        evidence=[_evidence("The logbook remark" + ("s" if many else ""),
+                            quotes=[{"quote": r["text"], "where": r["where"],
+                                     "note": (RR.on_records(r, n).strip() or None)}
+                                    for r in rd.get("remarks") or ()])],
+        # review I5: an example never states a QC status (it is the scientist's word)
+        say=[f"keep {who}, the QC status is …", f"leave {who} out"],
+        say_note="One answer covers every record listed; to treat one of them differently, name it.",
+        measurements=records,
+        pictures=[dict(p) for p in rd.get("pictures") or ()][:2])
+
+
+def curve_decisions(waiting: Sequence[Mapping], remarked: Sequence[Mapping] = (),
+                    remark_decisions: Sequence[Mapping] | None = None) -> list[dict]:
     """The curves that wait for the scientist: ``waiting`` ``[{"label", "why": [str], "picture"?}]`` (a warning kept
-    them out of their record), ``remarked`` ``[{"label", "remarks": [str], "picture"?}]`` (a logbook remark that
-    something went wrong: approved one by one, never by the one yes)."""
+    them out of their record); ``remark_decisions`` (``remark_review.decisions``, with ``pictures``): one item per
+    logbook remark the processing did not carry out. ``remarked`` ``[{"label", "remarks": [str], "picture"?}]`` (an
+    older page's data, with no ``remark_decisions``): one item per remark words, the same way."""
     out = []
     if waiting:
         first = waiting[0]["label"]
@@ -426,18 +465,20 @@ def curve_decisions(waiting: Sequence[Mapping], remarked: Sequence[Mapping]) -> 
             say=[f"keep the curve of {first}", f"leave the curve of {first} out"],
             measurements=[w["label"] for w in waiting],
             pictures=[{"label": w["label"], **w["picture"]} for w in waiting[:6] if w.get("picture")]))
-    if remarked:
-        first = remarked[0]["label"]
-        out.append(_decision(
-            "curve_remark", f"{_plural(len(remarked), 'processed curve')} {'has' if len(remarked) == 1 else 'have'} a "
-            "logbook remark that something went wrong: approve each on its own?",
-            about="Your one “looks right” at the end does not approve these: each needs its own yes, with its QC "
-                  "status in your words, or a no.",
-            evidence=[_evidence("The logbook remarks", quotes=[{"quote": x, "where": r["label"], "note": None}
-                                                               for r in remarked for x in r.get("remarks") or ()][:12])],
-            say=[f"approve the curve of {first}, its QC status is …", f"reject the curve of {first}"],
-            measurements=[r["label"] for r in remarked],
-            pictures=[{"label": r["label"], **r["picture"]} for r in remarked[:6] if r.get("picture")]))
+    if remark_decisions is None and remarked:
+        from . import remark_review as RR
+
+        by_words: dict[str, dict] = {}
+        for r in remarked:
+            key = " | ".join(sorted(RR.remark_key(x) for x in r.get("remarks") or ()))
+            # review M3: an older page's data names records, never result ids
+            d = by_words.setdefault(key, {"remarks": [{"text": x, "where": "the logbook"} for x in r.get("remarks") or ()],
+                                          "records": [], "pictures": []})
+            d["records"].append(r["label"])
+            if r.get("picture") and len(d["pictures"]) < 2:
+                d["pictures"].append({"label": r["label"], **r["picture"]})
+        remark_decisions = list(by_words.values())
+    out += [remark_decision(rd) for rd in remark_decisions or ()]
     return out
 
 
@@ -485,13 +526,13 @@ def doubt_decision(records: Sequence[Mapping], doubts: Mapping | None = None) ->
 def all_decisions(bundle: Mapping, questions: Sequence[Mapping], records: Sequence[Mapping],
                   needs_first: Sequence[Mapping], groups: Sequence[Mapping], checks: Mapping, *,
                   waiting: Sequence[Mapping] = (), remarked: Sequence[Mapping] = (),
-                  doubts: Mapping | None = None) -> list[dict]:
+                  remark_decisions: Sequence[Mapping] | None = None, doubts: Mapping | None = None) -> list[dict]:
     """Every open decision, in the page's order. ``questions`` already worded (``ask``) and annotated; ``doubts`` the
     page's answers worth a check (:func:`doubt_decision`)."""
     fields = field_decisions(needs_first, records)
     out = [*question_decisions(bundle, questions, records), *[d for d in fields if d["kind"] == "field"],
            *grouping_decisions(bundle, groups, checks), *[d for d in fields if d["kind"] == "unprocessed"],
-           *curve_decisions(waiting, remarked)]
+           *curve_decisions(waiting, remarked, remark_decisions)]
     if (d := doubt_decision(records, doubts)) is not None:
         out.append(d)
     return out

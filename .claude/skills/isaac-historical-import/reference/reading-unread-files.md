@@ -222,8 +222,17 @@ Write every finding to ONE JSON file (`isaac.reading_findings`) in a working fol
 - A number written with the field's own unit ("9175.4 eV" for an eV field) is the same value as the bare number:
   no disagreement. `after_loading.by_field.<path>.why_not_filled` says, per field, why a reading did not fill
   (it waits on the file-name counter question, a conflict, the quote check, …).
-- For `context.electrochemistry.electrolyte` give the whole statement ("0.1 M KOH"); it is
-  offered on both the name and the concentration for the scientist to split.
+- For `context.electrochemistry.electrolyte` give the whole statement as the file writes it ("0.1 M KOH").
+  When it is one plain statement (a number, a molar unit M / mM / mol/L / mol L-1, one formula) the code
+  splits it and fills both the name and the concentration (green when stated, yellow when inferred), as
+  long as both parts are in your quote and nothing stops either part (if the name is asked, so is the
+  concentration). A run whose file name says `acid` is never filled with a base such as KOH, nor a `base`
+  run with an acid: it is asked, with the file name's word beside your reading. When a sample's own
+  logbook section names its electrolyte and a general line ("In ALL experiments …") names another, give the
+  section's statement as a `runs` finding for that sample's runs, quoting the section line: the code uses
+  the section, yellow, and says both lines in the review. Give only the statement as the value: put a pH in its own finding
+  on `context.electrochemistry.pH` ("0.1 M NaOH, pH = 13" as one value is not split). Two solutes, a range
+  or a value with no unit stays asked for the scientist to split, with your reading shown.
 - `context.electrochemistry.potential_setpoint_V` is a NUMBER in volts on the run's potential
   scale (`-0.8`, not `"-0.8 V"`; "100 mV" is `0.1`, one written step, so `inferred`). It lands on
   every named run whose files state no potential, and beside the parsed one where they do.

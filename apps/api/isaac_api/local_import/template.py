@@ -474,7 +474,9 @@ ELEMENT_SYMBOLS = frozenset("""
 #: formulas of element symbols that are no electrolyte: a gas or atmosphere (no write route), or an acronym a
 #: comment line writes (``PBS``, ``CV``, ``OCP``)
 _NOT_AN_ELECTROLYTE = frozenset({"Ar", "He", "Ne", "Kr", "Xe", "N2", "O2", "H2", "Cl2", "CO2", "CO", "NH3", "CH4",
-                                 "PBS", "CV", "CP", "OCP", "OCV", "CHES", "SYN", "CNT", "BN", "NP", "NPs"})
+                                 "PBS", "CV", "CP", "OCP", "OCV", "CHES", "SYN", "CNT", "BN", "NP", "NPs",
+                                 # 1.30.0 (review M1): a solvent or a gas written as a formula is no electrolyte either
+                                 "NO", "H2O", "H2O2", "CH3OH", "C2H5OH"})
 _FORMULA_PART = re.compile(r"([A-Z][a-z]?)\d*|\(|\)\d*")
 
 

@@ -105,7 +105,22 @@ def _quote_of(entries: Sequence[Mapping]) -> Mapping | None:
 def field_source(entries: Sequence[Mapping], colour: str) -> tuple[str, dict]:
     """``(label key, source)`` of ONE field from its evidence: ``source`` is ``{"text", "quote"?, "where"?}``, the
     words that say where the value came from (a quote with its file and line, the rule in plain words, "your answer on
-    <date>")."""
+    <date>"). 1.30.0: a part split from a reading of the electrolyte as a whole says so, with the whole."""
+    label, out = _field_source(entries, colour)
+    split = next((d.get(B.SPLIT_KEY) for d in entries or () if isinstance(d, Mapping)
+                  and d.get("source_type") == "derivation" and isinstance(d.get(B.SPLIT_KEY), Mapping)), None)
+    if split is not None and label in ("read", "guess", "worked"):
+        from .records import split_words
+
+        out = {**out, "text": f"{out.get('text')}. {split_words(split)}"}
+    weighed = next((d.get(B.WEIGHED_KEY) for d in entries or () if isinstance(d, Mapping)
+                    and d.get("source_type") == "derivation" and isinstance(d.get(B.WEIGHED_KEY), Mapping)), None)
+    if weighed is not None:
+        out = {**out, "text": f"{out.get('text')} {B.weighed_words(weighed)}"}  # 1.30.0: the disagreement, in words
+    return label, out
+
+
+def _field_source(entries: Sequence[Mapping], colour: str) -> tuple[str, dict]:
     entries = [e for e in entries or () if isinstance(e, Mapping)]
     derivations = [e for e in entries if e.get("source_type") == "derivation"]
     answers = [e for e in entries if e.get("source_type") == "user_confirmation"]
@@ -490,6 +505,12 @@ def curve_warning_words(bundle: Mapping, result: Mapping) -> list[str]:
         out.append(_VERDICT_WORDS.get(str(qc.get("verdict")), "its quality checks were not run"))
     codes = [*(qc.get("reasons") or ()), *(f for f in result.get("review_flags") or () if f not in B.STANDING_REVIEW_FLAGS)]
     for c in dict.fromkeys(map(str, codes)):
+        if c == "logbook_inferred_note_applied":
+            # 2 Dec 2026: which scans my reading of which logbook line left out (the general words when none is listed)
+            from . import remark_review as RR
+
+            out.extend(RR.inferred_note_words(bundle, result) or [_code_words(c)])
+            continue
         out.append(SPOT_AS_A_WHOLE_WORDS if c == "spots_disagree" and spots_judged_as_a_whole(result) else _code_words(c))
     if result.get("questions"):
         out.append("it has an open question")
@@ -504,8 +525,9 @@ def curve_warning_words(bundle: Mapping, result: Mapping) -> list[str]:
 
 
 #: 1.27.0 (DEC-106): a taken curve whose record carries a logbook remark is approved on its own (review.py)
-ONE_BY_ONE_ASK = ("Approve this curve on its own, with its QC status in your words, or reject it: its record has a "
-                  "logbook remark that something went wrong, so the one “looks right” does not approve it.")
+ONE_BY_ONE_ASK = ("Keep this record (its curve approved, the QC status in your words) or leave it out: its record "
+                  "has a logbook remark that something went wrong, so the one “looks right” does not approve it. It "
+                  "is asked once, with every record that carries the same remark (Left for you).")
 #: review I3: a record whose group has no processing result yet
 NO_CURVE_ASK = "This record has no processed curve yet: ask Claude to process it."
 
@@ -619,6 +641,11 @@ def page_data(bundle_dir: Path) -> dict:
     obj_kind = {**{c["candidate_id"]: "candidate" for c in bundle["candidates"]},
                 **{m["value_id"]: "missing_value" for m in bundle["missing_values"]}}
     budget = _PlotBudget()
+    # 2 Dec 2026 (remark_review): each taken curve's remarks, split into those the processing carried out (in the one
+    # yes, "done" beside them) and those the scientist decides (one decision per remark)
+    from . import remark_review as RR
+
+    remarked = RR.curve_rows(bundle, composed, labels, results)
     for gid, draft, comp in composed:
         colours = R.field_colours(comp)
         rows: list[dict] = []
@@ -642,7 +669,9 @@ def page_data(bundle_dir: Path) -> dict:
             x.get("group_id") == gid for x in bundle.get("processing_results") or ())
         # 1.27.0 (DEC-106, review I1 of slice 5h): a taken curve whose record carries a logbook remark that something
         # went wrong is NOT approved by the one yes: it is approved on its own (review.py ``curves_one_by_one``)
-        remarks = [str(x.get("text")) for x in comp.get("logbook_remarks") or () if x.get("text")] if curve_taken else []
+        rm = remarked.get(gid) if curve_taken else None
+        remarks = [str(x["text"]) for x in (rm or {}).get("open") or ()]
+        remarks_done = [{k: x[k] for k in ("text", "where", "done")} for x in (rm or {}).get("done") or ()]
         needs = []
         for m in [*(comp.get("missing_required") or ()), *(comp.get("disagreements") or ())]:
             if any(n["path"] == m["path"] for n in needs):
@@ -667,7 +696,9 @@ def page_data(bundle_dir: Path) -> dict:
                 # slice 5g (item 1): approved by the end review's one yes (DEC-101): said once, at the end of the page.
                 # Review I2: ONLY the QC status; anything else a taken curve leaves out stays an ask
                 row.update(ask=END_YES_CURVE_ASK, end_yes=True,
-                           source={"text": "a curve I processed, with no warning, waiting for your look"})
+                           source={"text": "a curve I processed, with no warning, waiting for your look" + "".join(
+                               f"; its logbook remark “{x['text']}” is already carried out ({x['done']})"
+                               for x in remarks_done)})
             elif from_curve and curve_taken:
                 row.update(ask=_left_out_ask(proc, m["path"]))
             elif from_curve and warned:
@@ -699,6 +730,7 @@ def page_data(bundle_dir: Path) -> dict:
                      "warnings": curve_warning_words(bundle, r) if by_rule and proc.get("warnings") else [],
                      **_picture(bundle_dir, r, budget), "scans": scans,
                      "statement": _statement(r, scans), **({"quick_merge": qm} if (qm := _quick_merge_line(r)) else {}),
+                     **({"remarks_done": remarks_done} if remarks_done else {}),
                      "measured": measured_rows(draft)}
         counts = B.count_colours([colours])
         records.append({"title": _record_title(bundle, gid, draft, labels.get(gid, "a record")), "measurements": runs,
@@ -707,7 +739,8 @@ def page_data(bundle_dir: Path) -> dict:
                         **({"waiting_picture": _picture(bundle_dir, waiting, budget)} if waiting is not None else {}),
                         "counts": counts, "files": member_stems, "group_id": gid,
                         "grouping_by_rule": bool(grouping.get("by_rule")), "curve_by_rule": curve_taken,
-                        "curve_remarks": remarks})
+                        "curve_remarks": remarks, "curve_remarks_done": remarks_done,
+                        **({"remark_row": rm["row"]} if rm and rm.get("row") else {})})
     records.sort(key=lambda x: (x["title"]["sample"] or "~", x["title"]["conditions"], x["title"]["label"]))
     # Task 7 (DEC-109): the answers worth a check, worked out from the bundle as it is, beside their values; the parser
     # values their sentences quote are shown, so recorded as shown
@@ -799,11 +832,21 @@ def page_data(bundle_dir: Path) -> dict:
                "groupings": [rec["title"]["label"] for rec in records if rec.get("grouping_by_rule")],
                # 1.27.0 (DEC-106): the curves taken WITH a warning: the one yes keeps them unless one is left out
                "warned": [{"label": rec["title"]["label"], "why": rec["curve"]["warnings"]} for rec in records
-                          if rec.get("curve_by_rule") and not rec["curve_remarks"] and rec["curve"]["warnings"]]}
+                          if rec.get("curve_by_rule") and not rec["curve_remarks"] and rec["curve"]["warnings"]],
+               # 2 Dec 2026 (remark_review): the curves whose logbook remark the processing already carried out
+               "remarks_done": [{"label": rec["title"]["label"], "remarks": rec["curve_remarks_done"]} for rec in records
+                                if rec.get("curve_by_rule") and not rec["curve_remarks"] and rec.get("curve_remarks_done")]}
     one_by_one = [{"label": rec["title"]["label"], "remarks": rec["curve_remarks"]} for rec in records
                   if rec["curve_remarks"]]
     pictures = {rec["title"]["label"]: {k: v for k, v in (rec.get("curve") or {}).items() if k in ("svg", "plot", "files")}
                 for rec in records if rec["curve_remarks"]}
+    # 2 Dec 2026 (remark_review): ONE decision per remark, over every record it is on (the page's record names)
+    by_gid = {rec["group_id"]: rec for rec in records}
+    remark_decisions = RR.decisions([{**rec["remark_row"], "record": rec["title"]["label"]} for rec in records
+                                     if rec.get("remark_row")])
+    for d in remark_decisions:
+        d["pictures"] = [{"label": by_gid[g]["title"]["label"], **pictures.get(by_gid[g]["title"]["label"], {})}
+                         for g in d["group_ids"][:2] if pictures.get(by_gid[g]["title"]["label"])]
     from . import review_decisions as RD
 
     from . import review_summary as RS
@@ -819,6 +862,7 @@ def page_data(bundle_dir: Path) -> dict:
     decisions = RD.all_decisions(bundle, decision_questions, records, sorted(first.values(), key=lambda r: (-r["records"], r["field"])),
                                  asked_groups, checks, waiting=waiting_curves,
                                  remarked=[{**x, "picture": pictures.get(x["label"]) or {}} for x in one_by_one],
+                                 remark_decisions=remark_decisions,
                                  doubts=doubts)
     return {"beamtime": str(folder), "built": built, "decisions": decisions, "filled": filled, "doubts": doubts,
             "methods": RS.methods_once(records),
@@ -827,7 +871,7 @@ def page_data(bundle_dir: Path) -> dict:
             "questions_left": questions_left, "questions_unread": questions_unread,
             "completeness_held": completeness["held"], "completeness": completeness,
             "groups_asked": asked_groups, "not_records": not_records, "curves_waiting": waiting_curves,
-            "end_yes": end_yes, "curves_one_by_one": one_by_one,
+            "end_yes": end_yes, "curves_one_by_one": one_by_one, "remark_decisions": remark_decisions,
             "guesses": sorted(guesses.values(), key=lambda r: (r["label"] not in ("guess", "knowledge"),
                                                                r["label"] != "guess", -r["records"], r["field"])),
             "older_format": B.needs_format_upgrade(bundle), "format": bundle.get("format_version"),
@@ -1478,7 +1522,8 @@ def _decisions_from_asks(data: Mapping, records: Sequence[Mapping]) -> list[dict
     return [*asked, *[d for d in fields if d["kind"] == "field"],
             *RD.grouping_decisions({}, data.get("groups_asked") or (), {}),
             *[d for d in fields if d["kind"] == "unprocessed"],
-            *RD.curve_decisions(data.get("curves_waiting") or (), data.get("curves_one_by_one") or ())]
+            *RD.curve_decisions(data.get("curves_waiting") or (), data.get("curves_one_by_one") or (),
+                                data.get("remark_decisions"))]
 
 
 def _decisions_section(data: Mapping, ds: Sequence[Mapping]) -> list[str]:
@@ -1545,6 +1590,14 @@ def _one_yes_section(data: Mapping) -> list[str]:
                    "taken with a warning: say which to leave out first, or your yes keeps "
                    f'{"it" if len(warned) == 1 else "them"}.</p><details class="names"><summary>show the '
                    f'{_plural(len(warned), "curve")} with a warning</summary><ul class="plain">{lis}</ul></details>')
+    done = list(ey.get("remarks_done") or ())
+    if done:
+        # 2 Dec 2026 (remark_review): a logbook remark the processing already carried out: not asked again, said here
+        lis = "".join(f'<li><b>{_e(x["label"])}</b>: “{_e(r["text"])}” <span class="muted">({_e(r["where"])})</span>; '
+                      f'{_e(r["done"])}.</li>' for x in done for r in x["remarks"])
+        out.append(f"<p>{'One of these curves has' if len(done) == 1 else f'{len(done)} of these curves have'} a logbook "
+                   "remark that the processing already carried out, so it is not asked again:</p>"
+                   f'<ul class="plain">{lis}</ul>')
     if guesses:
         out.append('<ul class="plain glance">' + "".join(
             f'<li>{_marker(B.COLOUR_YELLOW, g["label"])} <span><b>{_e(g["field"])}</b>: {_e(g["value"])} '

@@ -320,7 +320,10 @@ def test_the_v1_questions_ask_the_setpoint_of_a_potentiostatic_run_with_no_parse
 
 
 def test_control_mode_value_ids_come_after_every_older_fields_ids(grouped):
-    ms = M.load(grouped)["missing_values"]
+    from isaac_api.local_import import labels as L
+
+    # 1.30.0: a condition label's slot is added by a save (labels.take_slots), after the import numbered every field
+    ms = [m for m in M.load(grouped)["missing_values"] if not L.is_label_slot(m)]
     nums = [int(m["value_id"].split("-")[1]) for m in ms]
     older = [n for n, m in zip(nums, ms) if m["target_field_path"] not in (CM, CURRENT)]  # CURRENT: 1.7.0, after CM
     newer = [n for n, m in zip(nums, ms) if m["target_field_path"] == CM]

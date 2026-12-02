@@ -82,9 +82,11 @@ says to discard): yellow, in the review, never asked.
   answer it again with the same word to cover them.
 
 **Message 3: values still proposed, not filled.** ISAAC proposes these from the files, but no rule fills them (an
-absorber, a set-point's scale, a condition label, a start time). Without them, records of one sample look the same.
-Show the proposed value for each and ask for one "yes to all", or which to change. Values a rule filled are not here:
-they wait for the end review. Read `condition-labels.md` first.
+absorber, a set-point's scale, a condition label still asked, a start time). Without them, records of one sample look
+the same. Show the proposed value for each and ask for one "yes to all", or which to change. Values a rule filled are
+not here: they wait for the end review, and that includes the condition labels the files settle (sample ids, agreed
+filters, a history whose token writes its own words). Only the `condition_label` questions still OPEN belong here.
+Read `condition-labels.md` first.
 
 | What | Where it comes from | Record |
 |---|---|---|
@@ -92,11 +94,11 @@ they wait for the end review. Read `condition-labels.md` first.
 | absorbing element and edge | the question `confirm_absorber` | `--question <Q> --decision set_absorber --element <El> --edge <edge>` |
 | potential set-points | one confirm question per value ("The files give `0.06` V (from: '060mV')") | its `same_reading_command`, once per value |
 | potential scale | ask once: "all potential holds here are quoted against which reference?" | see "The potential scale" below |
-| cycling history, filter, sample ids, tag | the `condition_label` questions | `--question <Q> --decision confirm`, or their own wording |
+| cycling history, filter, sample ids, tag | the OPEN `condition_label` questions (a bare-number history no other line settles, a disagreement, the tag, follows) | `--question <Q> --decision confirm`, or their own wording |
 
 - Say each value back as the question states it ("0.06 V", "filter20", "Ir L3").
 - The absorber needs a clear yes to the pair. "Probably" is not a yes.
-- A history label: never say what its number means (mV or cycles). Offer the proposed wording; record theirs if they give one.
+- A history label still asked: never say what its number means (mV or cycles). Offer the proposed wording; record theirs if they give one. (One the beamtime's other lines all read one way is filled yellow and waits for the end review.)
 
 **Message 4, only if they want it: the rest.** Optional questions; the template for facts that differ per run.
 

@@ -461,24 +461,27 @@ def test_a_token_that_writes_mV_is_worded_as_a_potential_limit(imported):
     assert {i["value"] for i in p["items"]} == {"after cycling up to 1200 mV"}
 
 
-def test_a_bare_number_another_file_name_writes_in_mV_keeps_its_words_and_shows_where(imported):
-    """Slice 5d (finding 12) INVERTS the C6 wording: a unit goes into the words only where the token itself writes it.
-    The other file name that writes 1200 with mV is shown in the question, and the scientist says which."""
+def test_a_bare_number_every_other_name_writes_in_mV_reads_as_mV_yellow_and_shows_where(imported):
+    """Slice 5d (finding 12) kept the token's words wherever the token writes no unit. INVERTED at 1.30.0 for ONE-SIDED
+    evidence (isaac.fill.condition_label_by_evidence.v1, the owner's rule: ask only what is evenly split): every other
+    place this beamtime writes 1200 beside cycling writes it with mV, so it reads as mV, yellow, and the question (found
+    by id, its group filled) says where the unit is written."""
     _, b = imported
     p = _history(b)["after1200cycling"]
-    assert {i["value"] for i in p["items"]} == {"after 1200 cycling"}
-    q = next(x for x in L.label_questions(b) if x["question_id"] == p["question_id"])
-    assert "upper potential limit" in q["text"] and "say which" in q["text"]
-    assert "after1200mVCycling" in q["text"]   # says where the unit is written
+    assert {i["value"] for i in p["items"]} == {"after cycling up to 1200 mV"}
+    assert all(i["fills"] and i["said"]["by_evidence"]["kind"] == "mV" for i in p["items"])
+    q = next(x for x in L.label_questions(b, include_answered=True) if x["question_id"] == p["question_id"])
+    assert "with mV" in q["text"] and "after1200mVCycling" in q["text"]   # says where the unit is written
+    assert L.history_reading("after1200Cycling")[0] == "after 1200 cycling"  # the asked question's words: unchanged
 
 
-def test_a_bare_number_the_logbook_calls_cycles_keeps_its_words_and_shows_where(imported):
-    """Slice 5d (finding 12): as above, for a logbook note that writes the number as cycles."""
+def test_a_bare_number_the_logbook_calls_cycles_reads_as_cycles_yellow_and_shows_where(imported):
+    """As above, for a logbook note that writes the number as cycles and no line that writes it with mV."""
     _, b = imported
     p = _history(b)["after500cycling"]
-    assert {i["value"] for i in p["items"]} == {"after 500 cycling"}
-    q = next(x for x in L.label_questions(b) if x["question_id"] == p["question_id"])
-    assert "500 cycles" in q["text"] and "say which" in q["text"]
+    assert {i["value"] for i in p["items"]} == {"after 500 cycles"}
+    q = next(x for x in L.label_questions(b, include_answered=True) if x["question_id"] == p["question_id"])
+    assert "500" in q["text"] and "number of cycles" in q["text"]
 
 
 def test_a_bare_number_nothing_explains_stays_neutral(imported):

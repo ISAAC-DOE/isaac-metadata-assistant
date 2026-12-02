@@ -612,6 +612,13 @@ def _prepare_save(bundle_dir: Path, bundle: dict, stored_of) -> tuple[list, bool
 
     if B.fills_apply(bundle) and refresh_earlier_answers(bundle):
         B.apply_derivations(bundle)
+    # 1.30.0: the slots of the condition labels proposed from the files that fill by rule (labels.take_slots), read from
+    # the derived groups; a change re-derives, so each new slot is filled by the same derivation the validator runs
+    from . import labels as L
+
+    if B.fills_apply(bundle) and L.take_slots(bundle):
+        B.refresh_questions(bundle)
+        B.apply_derivations(bundle)
     # A HOLD OF A VALUE THE STORED FILE GIVES AS EXTRACTED IS NEVER SILENT (M2, c6-r): each is logged in
     # `eligibility_rederived`, read from the bundle AS STORED (under the caller's lock), and one line goes to stderr
     # once the write succeeds. Read only when this bundle holds such a value (a fresh import's are held already:
@@ -1355,6 +1362,13 @@ def _why_reading_not_filled(bundle: Mapping, ctx: Mapping, kind: str, obj: Mappi
         return "loaded as a suggestion only (its file may be derived, or no strength was given)"
     if all(r.get("strength") == B.CONTRADICTS_LOCATOR for r in readings):
         return "the reading says the parser's line does not support the value: asked"
+    if path in B.ELECTROLYTE_MEMBERS and obj.get("value_state") not in B.FILL_STATES:
+        # audit 2 Dec 2026: when the file-word rule was tried and refused, its own reason (not only the acid / base
+        # check of one reading)
+        refusal = B.file_word_refusal(bundle, kind, obj, ctx)
+        if refusal:
+            return (f"the run's file-name word was weighed between the readings ({B.FILL_ELECTROLYTE_FILE_WORD_RULE_ID}) "
+                    f"and did not fill it: {refusal}")
     if all(r.get("strength") == B.KNOWLEDGE for r in readings):
         # 1.28.0 (DEC-107): why Claude's anchored knowledge does not fill it (another rule fills it, or it is refused)
         if obj.get("value_state") in B.FILL_STATES:
@@ -1374,18 +1388,27 @@ def _why_reading_not_filled(bundle: Mapping, ctx: Mapping, kind: str, obj: Mappi
             return WAITS_ON_COUNTER
         if scope:
             return scope
-    values = {json.dumps(r.get("proposed_value"), sort_keys=True, default=str) for r in readings}
+    if path in B.ELECTROLYTE_MEMBERS and any(B.reading_split(r) is not None for r in stated):
+        pair = B.split_pair_problem(bundle, kind, obj, path, ctx)  # 1.30.0: one statement, both members
+        if pair:
+            return pair
+    # 1.30.0: a split electrolyte reading is compared by the part it states for this member (bundle.reading_value)
+    values = {json.dumps(B.reading_value(r, path), sort_keys=True, default=str) for r in readings}
     if len(values) > 1:
         return "two readings of it differ: asked with both"
-    if kind == "candidate" and obj.get("value") is not None and not B._same_fill_value(
-            path, obj.get("value"), stated[0].get("proposed_value")):
+    mine = B.reading_value(stated[0], path)
+    if kind == "candidate" and obj.get("value") is not None and not B._same_fill_value(path, obj.get("value"), mine):
         return "the reading differs from the value the parser read: asked with both"
-    problem = B.fill_value_problem(path, stated[0].get("proposed_value"), rid, ctx)
+    problem = B.fill_value_problem(path, mine, rid, ctx)
     if problem:
         return problem
-    problem = B.value_problem(path, stated[0].get("proposed_value")) if path else None
+    problem = B.value_problem(path, mine) if path else None
     if problem:
         return problem
+    # 1.30.0: the gate that refused it, when one did (a file reading of the field open for the run, a conflict, ...)
+    own = B.reading_fill_refusal(bundle, kind, obj, ctx)
+    if own and own != "no checked stated reading":
+        return own
     return "its quote does not itself state the value (a stated reading fills only what its quote says word for word)"
 
 
@@ -1447,6 +1470,9 @@ def after_loading(bundle: Mapping, target_ids: Sequence[str]) -> dict:
             row = by_field.setdefault(path, {"filled_from_reading": 0, "guessed": 0, "filled_by_another_rule": 0,
                                              "asked": 0})
             rule = (o.get("fill") or {}).get("rule_id")
+            if (o.get("fill") or {}).get(B.SPLIT_KEY):
+                # 1.30.0: a part split from a reading of the electrolyte as a whole (isaac.fill.electrolyte_split.v1)
+                row["split_from_the_whole"] = row.get("split_from_the_whole", 0) + 1
             if rule == B.FILL_READING_STATED_RULE_ID:
                 row["filled_from_reading"] += 1
             elif o.get("value_state") == B.STATE_GUESSED:

@@ -1,6 +1,6 @@
 # ISAAC Local Import Bundle — contract v1
 
-Status: **v1.29.0** (answers worth a check: an answer the beamtime's own files say otherwise about is saved as given and said once with its evidence, never refused or held; the scientist's yes that it stands is one experiment decision `confirm_doubts` (`bundle doubts --confirm`); fill rule set 9 unchanged, 2026-12-01, DEC-109, §9 "What 1.29.0 added", §32; v1.28.0 anchored knowledge, as yellow: Claude's general knowledge, only for the producing group, the organization, the facility's full name or organization and a stated formula's long name, always anchored on the exact token of the files it rests on, which the load checks is there; it fills only what nothing else fills, a group that extends the folder's surname replacing the folder's fill; a run's own section is cited before a beamtime-wide line about the same fact; fill rule set 9, 2026-11-29, DEC-107, §9 "What 1.28.0 added"; v1.27.0 resolve by common sense, as yellow: operando from the held potential, the one potential scale the logbook names, the reaction's drive and catalysis of a held electrochemical run, a condition the evidence weighs, a file number two differently named runs share, a logbook remark kept, a processed curve with a QC warning taken; fill rule set 8, 2026-11-29, DEC-106, §9 "What 1.27.0 added"; v1.26.0 the file-name counter deduced from a file sequence, `isaac.group.counter_from_sequence.v1`, yellow until the scientist answers the counter question, and what a second fresh-session run found; fill rule set 7, 2026-11-28, DEC-105, §9 "What 1.26.0 added"; v1.25.0 the skill-friction findings of 28 Nov 2026: a reading may say a parser's locator does not support its value (strength `contradicts_locator`), which fills nothing, blocks the fill from that locator and is shown beside its question; a blind spot-check reading and a sample's own label are never a suggestion; times compared as times in `reveal`; the file's word for a list term mapped (`NoElectrolyte` → `ex_situ`); `isaac bundle fields`; a stated reading's fill said right after loading; fill rule set 6 (a bare label no longer stops a fill), 2026-11-28, DEC-103, §9 "What 1.25.0 added"; v1.24.0 answers carry over, yellow: a sample-level value of one run (an answer, a fill or a guess) reaches the runs of the same sample that have none of their own (`isaac.fill.same_sample.v1`); the scientist's answer for one sample is offered as a guess to sibling samples whose evidence is the same, the sample's own label replaced by the sibling's (`isaac.fill.sibling_answer.v1`); with the opt-in answer memory on, an earlier beamtime's matching answer fills (`isaac.fill.earlier_answer.v1`, the matching entries kept in `earlier_answers`; the people facts matched by the folder's PI too); each fill block names its source (`carried_from`); status, the review, the page and the final check say where each came from; several answers are recorded with one write (`decide --answers`, `bundle answers import`, the site import); fill rule set 5, 2026-11-28, DEC-102, §9 "What 1.24.0 added"; v1.23.0 record groups and clean curves taken by rule, yellow: a proposed group with no problem is taken as the grouping (`isaac.group.proposed_clean.v1`) and a processed curve with no warning goes into its record as the skill's processing (`isaac.processing.clean_curve.v1`), each marked by the derived `taken_by_rule` block; a group with a problem and a curve with a warning are still asked; grey for an optional field nothing states; the review page `bundle review --html`; fill rule set 4 unchanged, 2026-11-28, DEC-101, §9 "What 1.23.0 added"; v1.22.0 guesses fill, as yellow: an inferred Claude reading whose quote is checked against the file fills its target as a GUESS, value state `guessed` (`isaac.fill.reading_inferred.v1`; never a sample's own label as its material, never the environment, never where readings disagree, never over a decision or a conflict), composed as `inferred` and marked a guess in the draft and the evidence sidecar; every value has one colour, green / yellow / red (`bundle.value_colour`); `bundle review` lists guesses apart; the final check before an upload lists every yellow value and needs `--guesses-ok <digest>`, kept as one `submit_with_guesses` decision; a record holding potentials with no stated scale is blocked by the scale question; fill rule set 4, 2026-11-28, DEC-100, §9 "What 1.22.0 added"; v1.21.0 the end review: after `build-records`, `isaac bundle review` lists every value a rule filled that the built records carry, by field, with its record count, its rule in plain words and its shortest witness, and the processing rule's scan keep / drop decisions; the scientist's yes is ONE experiment decision `review` (`bundle review --accept --by --apply`, never `decide`) binding each listed fill by target, value, rule and an evidence hash, so each bound fill derives `scientist_confirmed` (basis `reviewed_final_records`) until any part of it changes, when it is `filled` again; a decision beats the review; no rule changed, so the fill rule set stays 3, 2026-11-26, DEC-99, §9 "What 1.21.0 added"; v1.20.0 the folder, the people and the held potential: the sample measurements held at a potential their own files give, with corroboration that they were electrochemical, take the environment convention the scientist gives ONCE for the beamtime (`set_environment_convention`: operando, in situ, or per run), asked by one question that covers each run's own environment question meanwhile; the facility and beamline the folder name and the SPEC fingerprint agree on, for each run whose own headers carry the fingerprint; the producing organization as that facility; the producing group from the PI the folder names, beside a second source that agrees; the import keeps the readme's header lines; fill rule set 3, so a 1.19.0 bundle is STALE where a value moves, 2026-11-25, DEC-98, §9 "What 1.20.0 added"; v1.19.0 fills from CHECKED, STATED Claude readings: `annotate --from-readings --apply` keeps each reading's quote check — result, checker, a reading-pass id, the checked file's `content_sha256` and a `reading_sha256` over the reading itself, all recomputed by the validator — and its scope; `isaac.fill.reading_stated.v1` fills what a checked stated reading's quote itself states (the number, the list member, every significant word), never an inferred reading, a sample's own label as its material, or a beamtime reading on a run-level or sample field; fill rule set 2, so a 1.18.0 bundle is STALE where a value moves, 2026-11-25, DEC-97, §9 "What 1.19.0 added"; v1.18.0 fill first, review at the end: the value state `filled` — a value a registered fill rule supports, `isaac.fill.parser_exact.v1`, `isaac.fill.stored_convention.v1` or `isaac.fill.domain_from_acquisition.v1`, and no scientist decided — is eligible, goes into a draft as `inferred` naming its rule, and is not asked; a decision always wins; a 1.2.0–1.17.0 bundle is STALE until its next write, which logs each filled value, 2026-11-25, DEC-96, §9 "What 1.18.0 added"; v1.17.0 the scientist's consent to Claude reading the files, and their name, kept in `consents` so a second session reads it with `isaac bundle status` instead of asking again; a command that only reads never writes `bundle.json`, and the values it prints are recorded beside it in `exposures.pending.jsonl`, 2026-11-23, §9 "What 1.17.0 added"; v1.16.0 the second round of the 18 Nov 2026 audit's import rules: the potential an SSRL XDC run's name writes, as a suggestion that needs review; a scan title naming other scans makes a processed output, never a run; an overwritten macro, two comment-line events and a position within motor resolution are no conflicts; the clock zone an #E / #D pair gives is suggested; a BL4-3 standard named as one proposes the role reference and the scanned range a witness for the absorber, 2026-11-22, §9 "What 1.16.0 added"; v1.15.0 the `export_despite_completeness` record-group decision: a record the local record-completeness gate holds is exported anyway, for that record body, and later exports keep it, 2026-11-22, §9 "What 1.15.0 added"; v1.14.0 four import rules of the 18 Nov 2026 audit: a signed potential token in a file name, the technique from the instrument configuration, pellet-standard fields asked only where mentioned, and a comment line left over from an earlier run flagged; every id an earlier build gave stands on a re-import, 2026-11-19, §9 "What 1.14.0 added"; v1.13.0 a file whose own scan title states an average beside SPEC acquisitions — the scientists' averages, such as a PyMca `.mca` — is a processed output linked by legacy number, never a run; a `MERGE` folder alone only flags a run; and a processed product's file name is no longer read as a condition or sample reading of its run, 2026-11-18, §9 "What 1.13.0 added"; v1.12.0 a reading pass's quotes are checked against the cited file when it is loaded, and its notes about a run's scans are kept as `scan_notes`, AI readings never decisions, 2026-11-17, §9 "What 1.12.0 added"; v1.11.0 a file the engine classifies `processed_spectrum` — the scientists' quick merges — is a processed output linked by legacy number, never a run, 2026-11-09, §9 "What 1.11.0 added"; v1.10.0 an answer refused only because it is not on its field's list is kept as a vocabulary request, `vocabulary_requests`, and `bundle propose-terms` drafts it, 2026-10-30, §9 "What 1.10.0 added", §29; v1.9.0 (`set_counter_positions` may name the LAST file-name token, `--positions last`, and a scientist's merge has a working path, 2026-10-30, §9 "What 1.9.0 added", §27; v1.8.0 the bounds on `scientist_decisions` and `ai_interpretations` raised to 200,000, so an append-only log can no longer lock a bundle; decide refuses a value its field refuses, 2026-10-29, §9 "What 1.8.0 added", §25; v1.7.0 `context.electrochemistry.current_setpoint_mA_cm2` answerable, so a confirmed galvanostatic record can complete, 2026-10-29, §9 "What 1.7.0 added", DEC-92; v1.6.0 capture decisions — keep apart, the Athena result of record, "no counter" — a merge decision applied as one combined group, and question ids that survive answers, 2026-10-29, §9 "What 1.6.0 added"; v1.5.0 control mode answerable the same day; v1.4.0 the SSRL XDC scan start time, the instrument clock's time zone and its binding, 2026-10-29, §9 "What 1.4.0 added"; v1.3.0 absorber readings on record groups, a larger writable set and STALE bundles, the same day; v1.2.0 processed outputs 2026-10-28; v1.1.0 LOCAL-2 and v1.0.0 LOCAL-1 the same day). Machine contract:
+Status: **v1.30.0** (the electrolyte read as a whole, split by rule: a Claude reading of `context.electrochemistry.electrolyte` whose value is one plain statement — a positive number, a molar unit, one formula, e.g. `0.1 M KOH`, `1 mM NaOH` — is split by `isaac.fill.electrolyte_split.v1` and fills the name and the concentration under the reading's own rule, green when stated and yellow as a guess when inferred, each part word for word in the checked quote, a disagreement on either member stopping both; anything else stays asked unsplit; the fill block names the split (`fill.split`); fill rule set 10, 2026-12-02, §9 "What 1.30.0 added"; v1.29.0 answers worth a check: an answer the beamtime's own files say otherwise about is saved as given and said once with its evidence, never refused or held; the scientist's yes that it stands is one experiment decision `confirm_doubts` (`bundle doubts --confirm`); fill rule set 9 unchanged, 2026-12-01, DEC-109, §9 "What 1.29.0 added", §32; v1.28.0 anchored knowledge, as yellow: Claude's general knowledge, only for the producing group, the organization, the facility's full name or organization and a stated formula's long name, always anchored on the exact token of the files it rests on, which the load checks is there; it fills only what nothing else fills, a group that extends the folder's surname replacing the folder's fill; a run's own section is cited before a beamtime-wide line about the same fact; fill rule set 9, 2026-11-29, DEC-107, §9 "What 1.28.0 added"; v1.27.0 resolve by common sense, as yellow: operando from the held potential, the one potential scale the logbook names, the reaction's drive and catalysis of a held electrochemical run, a condition the evidence weighs, a file number two differently named runs share, a logbook remark kept, a processed curve with a QC warning taken; fill rule set 8, 2026-11-29, DEC-106, §9 "What 1.27.0 added"; v1.26.0 the file-name counter deduced from a file sequence, `isaac.group.counter_from_sequence.v1`, yellow until the scientist answers the counter question, and what a second fresh-session run found; fill rule set 7, 2026-11-28, DEC-105, §9 "What 1.26.0 added"; v1.25.0 the skill-friction findings of 28 Nov 2026: a reading may say a parser's locator does not support its value (strength `contradicts_locator`), which fills nothing, blocks the fill from that locator and is shown beside its question; a blind spot-check reading and a sample's own label are never a suggestion; times compared as times in `reveal`; the file's word for a list term mapped (`NoElectrolyte` → `ex_situ`); `isaac bundle fields`; a stated reading's fill said right after loading; fill rule set 6 (a bare label no longer stops a fill), 2026-11-28, DEC-103, §9 "What 1.25.0 added"; v1.24.0 answers carry over, yellow: a sample-level value of one run (an answer, a fill or a guess) reaches the runs of the same sample that have none of their own (`isaac.fill.same_sample.v1`); the scientist's answer for one sample is offered as a guess to sibling samples whose evidence is the same, the sample's own label replaced by the sibling's (`isaac.fill.sibling_answer.v1`); with the opt-in answer memory on, an earlier beamtime's matching answer fills (`isaac.fill.earlier_answer.v1`, the matching entries kept in `earlier_answers`; the people facts matched by the folder's PI too); each fill block names its source (`carried_from`); status, the review, the page and the final check say where each came from; several answers are recorded with one write (`decide --answers`, `bundle answers import`, the site import); fill rule set 5, 2026-11-28, DEC-102, §9 "What 1.24.0 added"; v1.23.0 record groups and clean curves taken by rule, yellow: a proposed group with no problem is taken as the grouping (`isaac.group.proposed_clean.v1`) and a processed curve with no warning goes into its record as the skill's processing (`isaac.processing.clean_curve.v1`), each marked by the derived `taken_by_rule` block; a group with a problem and a curve with a warning are still asked; grey for an optional field nothing states; the review page `bundle review --html`; fill rule set 4 unchanged, 2026-11-28, DEC-101, §9 "What 1.23.0 added"; v1.22.0 guesses fill, as yellow: an inferred Claude reading whose quote is checked against the file fills its target as a GUESS, value state `guessed` (`isaac.fill.reading_inferred.v1`; never a sample's own label as its material, never the environment, never where readings disagree, never over a decision or a conflict), composed as `inferred` and marked a guess in the draft and the evidence sidecar; every value has one colour, green / yellow / red (`bundle.value_colour`); `bundle review` lists guesses apart; the final check before an upload lists every yellow value and needs `--guesses-ok <digest>`, kept as one `submit_with_guesses` decision; a record holding potentials with no stated scale is blocked by the scale question; fill rule set 4, 2026-11-28, DEC-100, §9 "What 1.22.0 added"; v1.21.0 the end review: after `build-records`, `isaac bundle review` lists every value a rule filled that the built records carry, by field, with its record count, its rule in plain words and its shortest witness, and the processing rule's scan keep / drop decisions; the scientist's yes is ONE experiment decision `review` (`bundle review --accept --by --apply`, never `decide`) binding each listed fill by target, value, rule and an evidence hash, so each bound fill derives `scientist_confirmed` (basis `reviewed_final_records`) until any part of it changes, when it is `filled` again; a decision beats the review; no rule changed, so the fill rule set stays 3, 2026-11-26, DEC-99, §9 "What 1.21.0 added"; v1.20.0 the folder, the people and the held potential: the sample measurements held at a potential their own files give, with corroboration that they were electrochemical, take the environment convention the scientist gives ONCE for the beamtime (`set_environment_convention`: operando, in situ, or per run), asked by one question that covers each run's own environment question meanwhile; the facility and beamline the folder name and the SPEC fingerprint agree on, for each run whose own headers carry the fingerprint; the producing organization as that facility; the producing group from the PI the folder names, beside a second source that agrees; the import keeps the readme's header lines; fill rule set 3, so a 1.19.0 bundle is STALE where a value moves, 2026-11-25, DEC-98, §9 "What 1.20.0 added"; v1.19.0 fills from CHECKED, STATED Claude readings: `annotate --from-readings --apply` keeps each reading's quote check — result, checker, a reading-pass id, the checked file's `content_sha256` and a `reading_sha256` over the reading itself, all recomputed by the validator — and its scope; `isaac.fill.reading_stated.v1` fills what a checked stated reading's quote itself states (the number, the list member, every significant word), never an inferred reading, a sample's own label as its material, or a beamtime reading on a run-level or sample field; fill rule set 2, so a 1.18.0 bundle is STALE where a value moves, 2026-11-25, DEC-97, §9 "What 1.19.0 added"; v1.18.0 fill first, review at the end: the value state `filled` — a value a registered fill rule supports, `isaac.fill.parser_exact.v1`, `isaac.fill.stored_convention.v1` or `isaac.fill.domain_from_acquisition.v1`, and no scientist decided — is eligible, goes into a draft as `inferred` naming its rule, and is not asked; a decision always wins; a 1.2.0–1.17.0 bundle is STALE until its next write, which logs each filled value, 2026-11-25, DEC-96, §9 "What 1.18.0 added"; v1.17.0 the scientist's consent to Claude reading the files, and their name, kept in `consents` so a second session reads it with `isaac bundle status` instead of asking again; a command that only reads never writes `bundle.json`, and the values it prints are recorded beside it in `exposures.pending.jsonl`, 2026-11-23, §9 "What 1.17.0 added"; v1.16.0 the second round of the 18 Nov 2026 audit's import rules: the potential an SSRL XDC run's name writes, as a suggestion that needs review; a scan title naming other scans makes a processed output, never a run; an overwritten macro, two comment-line events and a position within motor resolution are no conflicts; the clock zone an #E / #D pair gives is suggested; a BL4-3 standard named as one proposes the role reference and the scanned range a witness for the absorber, 2026-11-22, §9 "What 1.16.0 added"; v1.15.0 the `export_despite_completeness` record-group decision: a record the local record-completeness gate holds is exported anyway, for that record body, and later exports keep it, 2026-11-22, §9 "What 1.15.0 added"; v1.14.0 four import rules of the 18 Nov 2026 audit: a signed potential token in a file name, the technique from the instrument configuration, pellet-standard fields asked only where mentioned, and a comment line left over from an earlier run flagged; every id an earlier build gave stands on a re-import, 2026-11-19, §9 "What 1.14.0 added"; v1.13.0 a file whose own scan title states an average beside SPEC acquisitions — the scientists' averages, such as a PyMca `.mca` — is a processed output linked by legacy number, never a run; a `MERGE` folder alone only flags a run; and a processed product's file name is no longer read as a condition or sample reading of its run, 2026-11-18, §9 "What 1.13.0 added"; v1.12.0 a reading pass's quotes are checked against the cited file when it is loaded, and its notes about a run's scans are kept as `scan_notes`, AI readings never decisions, 2026-11-17, §9 "What 1.12.0 added"; v1.11.0 a file the engine classifies `processed_spectrum` — the scientists' quick merges — is a processed output linked by legacy number, never a run, 2026-11-09, §9 "What 1.11.0 added"; v1.10.0 an answer refused only because it is not on its field's list is kept as a vocabulary request, `vocabulary_requests`, and `bundle propose-terms` drafts it, 2026-10-30, §9 "What 1.10.0 added", §29; v1.9.0 (`set_counter_positions` may name the LAST file-name token, `--positions last`, and a scientist's merge has a working path, 2026-10-30, §9 "What 1.9.0 added", §27; v1.8.0 the bounds on `scientist_decisions` and `ai_interpretations` raised to 200,000, so an append-only log can no longer lock a bundle; decide refuses a value its field refuses, 2026-10-29, §9 "What 1.8.0 added", §25; v1.7.0 `context.electrochemistry.current_setpoint_mA_cm2` answerable, so a confirmed galvanostatic record can complete, 2026-10-29, §9 "What 1.7.0 added", DEC-92; v1.6.0 capture decisions — keep apart, the Athena result of record, "no counter" — a merge decision applied as one combined group, and question ids that survive answers, 2026-10-29, §9 "What 1.6.0 added"; v1.5.0 control mode answerable the same day; v1.4.0 the SSRL XDC scan start time, the instrument clock's time zone and its binding, 2026-10-29, §9 "What 1.4.0 added"; v1.3.0 absorber readings on record groups, a larger writable set and STALE bundles, the same day; v1.2.0 processed outputs 2026-10-28; v1.1.0 LOCAL-2 and v1.0.0 LOCAL-1 the same day). Machine contract:
 [`apps/api/isaac_api/local_import/bundle-v1.schema.json`](../apps/api/isaac_api/local_import/bundle-v1.schema.json)
 (JSON Schema draft 2020-12) plus the checks in
 [`bundle.py`](../apps/api/isaac_api/local_import/bundle.py) `validate_bundle` that JSON
@@ -1282,8 +1282,10 @@ its material; and a beamtime finding is held to every sample and every target it
   recorded (review M5). A findings file holding `NaN` or `Infinity` is refused, never a traceback (review M1).
 - **A reading keeps its scope**: `scope` (`experiment` or `runs`, as the finding's `applies_to` said), part
   of a reading's identity on a re-apply. A finding offered unsplit on several fields (the electrolyte as a
-  whole, on its name and concentration, §20) keeps `finding_field_path` and never fills: splitting it is the
-  scientist's step.
+  whole, on its name and concentration, §20) keeps `finding_field_path` and its value as the file gives it. Before
+  1.30.0 it never filled; since 1.30.0 one whose value is one plain statement is split by
+  `isaac.fill.electrolyte_split.v1` when the fills are derived and each part fills its member (§9 "What 1.30.0
+  added"); anything else still never fills: splitting it is the scientist's step.
 - **The validator ties the block to the bundle and to the reading.** The schema checks its shape;
   `bundle.quote_check_errors` refuses a block whose `quote_sha256`, `reading_sha256` or `reading_pass_id` does
   not match, or which names a source id whose path or `sources[].content_sha256` differs (stale or forged), or
@@ -2126,10 +2128,16 @@ value moves; the taken block is held to this build's derivation from a 1.27.0 la
     ("discard the first scan", "the first 2 scans", "scans 1-3", "scan #4", "the last scan": `common_sense.NAMES_SCANS`)
     rejects no file: the group is kept, yellow, the remark quoted (`scans: true`), and the scans are the scan
     selection's (the reading pass records them as a scan note; processing drops them with the reason shown). A negation
-    reaches only the two words before a went-wrong word, never across a comma or "but"; `Hg|HgO` is a scale name.
+    reaches only the three words before a went-wrong word (two before 2 Dec 2026), never across a comma or "but"; `Hg|HgO` is a scale name.
   - I1: a curve whose record carries a went-wrong remark is NOT approved by the end review's one yes
-    (`curves_one_by_one`): it is approved on its own with a QC status in the scientist's words, or rejected; a record's
-    series notes carry only the quoted remark and where, never a workflow instruction.
+    (`curves_one_by_one`); a record's series notes carry only the quoted remark and where, never a workflow
+    instruction. Since 2 Dec 2026 (`remark_review.py`, a derived listing; no format change): a remark whose every
+    instruction is about scans, and whose scan note (same source and line, same words) the curve's own scan decisions
+    carried out (each named scan dropped with that note's logbook reason), is in the one yes, shown with "done: scan(s)
+    N left out" (`curves[].remarks_done`); every other remark is ONE decision over every record it is on (same logbook
+    row, or the same words on the same sample: `remark_decisions[]`, with `result_ids`, `group_ids`, `ask`,
+    `keep_command` (bulk approve with `--qc-status` and `--qc-note` through a `--targets-file`) and
+    `leave_out_command` (reject the record groups)).
   - I2: a reaction-kind fill cites what states the reaction (the file line, the answer, or the reading), and a series
     run cites two of the series' own witnesses (`common_sense.series_context` `reaction_refs`, `witnesses`).
   - I3: the reasons say what the run is — "held at a set potential in an electrolyte (an electrochemical
@@ -2145,8 +2153,18 @@ value moves; the taken block is held to this build's derivation from a 1.27.0 la
     is not in "1500"); the import keeps the logbook's File Number rows (`experiment.logbook_file_rows`: each row's
     procedure and notes cells), and a first line read against the file name is settled for the file name when that
     file's own row or note writes it (and not the other).
-  - I7: a curve with `override_not_applied`, `outside_foil_timeline`, `most_scans_dropped`, `kept_scan_not_merged` or
-    `logbook_inferred_note_applied` (`common_sense.HARD_CURVE_FLAGS`), or a QC fail, is still asked.
+  - I7: a curve with `override_not_applied`, `outside_foil_timeline`, `most_scans_dropped` or `kept_scan_not_merged`
+    (`common_sense.HARD_CURVE_FLAGS`), or a QC fail, is still asked. 2 Dec 2026: `logbook_inferred_note_applied` (scans
+    left out on an inferred reading of a logbook line) is no longer one: such a curve is taken as a warned curve, the
+    flag kept and said in words ("scans 1 and 2 left out on my reading of the logbook line '…' (file, line N)",
+    `remark_review.inferred_note_words`), and `set_scan_decision` still overrides it. This changes the derived taken
+    block, so 1.30.0 raises `TAKEN_REVISED_AT` (§9 "What 1.30.0 added", format and rule set): a 1.27.0-1.29.0 bundle
+    that stored such a curve untaken is not held to this derivation (STALE, not INVALID), and its next write, which
+    raises the label, takes it.
+  - 2 Dec 2026: a went-wrong remark is also recognised in a scientist's own words (`common_sense.TROUBLE_PHRASES`,
+    negation-aware: "went a bit crazy", "did 2.5V (max)", "ran away", "came off", "no signal", "lost the beam", "beam
+    dropped", "the cell broke"; and the words crazy, haywire, overload, unstable, detached, delaminated, shorted), never
+    an ordinary phrase ("dropped the potential to 0.06 V", "broke vacuum", "(max of the series)", "saturated KCl").
   - Minor: the convention question counts every run the rule filled (the series runs included); a checked stated
     reading of the environment stays green (the rule runs after it); the went-wrong words are negation-aware ("no
     problem" is none); the review gives each value's own reason (`reasons`, "Here: …").
@@ -2252,6 +2270,183 @@ because a 1.28.0 validator refuses its decision kind. No fill rule moved (`FILL_
   (`format_upgrades` notes "1.29.0: confirm_doubts …").
 - **Not changed:** the truth plane (`schema/`, `src/isaac_records`); question ids; every value, colour and fill; what
   builds, validates and exports. Doubts and confirmations never reach a draft's evidence, a record or a sidecar.
+
+### What 1.30.0 added (the electrolyte read as a whole, split by rule)
+
+Measured on a real beamtime: the logbook states the electrolyte ("In ALL experiments we used 0.1 M KOH from the same
+solution…"), the reading pass loaded it on `context.electrochemistry.electrolyte`, and 0 of 71 exported operando
+records carried any electrolyte, because a reading offered unsplit on the name and the concentration never filled.
+The owner's rules: what a file states word for word fills green, anything worked out fills yellow, nothing is
+invented, and a conflict is never settled by a reading.
+
+- **The split** (`reading_tie.electrolyte_split`, rule `bundle.FILL_ELECTROLYTE_SPLIT_RULE_ID` =
+  `isaac.fill.electrolyte_split.v1`): a value that is, AS A WHOLE, one statement `<number> <unit> <formula>` or
+  `<formula> <number> <unit>`. The number is a positive plain decimal (no sign, exponent, comma decimal or range);
+  the unit `M`, `mol/L`, `mol L-1` or `mol·L⁻¹` as is, or `mM` divided by 1000 (case kept: `m` is no molar unit); the
+  name ONE electrolyte formula as the template's grammar takes it (`template.electrolyte_formula`: real element
+  symbols, two elements or more, never a gas or an acronym such as `SYN` or `PBS`), kept verbatim. Two solutes
+  (`+`, `,`, `and`), a pH, a range, no unit, a %wt, a word that is not a formula (`phosphate buffer`) or anything
+  written around the statement is NOT split: it is asked, unsplit, with the reason it had since 1.19.0
+  (`bundle.UNSPLIT_REFUSAL`).
+- **No new colour, no new fill rule.** The split is not a fill rule (not in `FILL_RULES`, not in `fill.rule_id`'s
+  enum): each part fills under the reading's own rule, `isaac.fill.reading_stated.v1` (green) for a stated reading
+  and `isaac.fill.reading_inferred.v1` (yellow, a guess) for an inferred one, under every gate those rules have for a
+  single-field reading (the stored quote check on the bundle's own bytes, the scope rules of DEC-69 and D6, the
+  naming gate, every dissent). What a split reading STATES for a member is its part (`bundle.reading_value`), in
+  every comparison: a fill, a dissent, a beamtime finding's dissenting target.
+- **Word for word, one statement.** Both parts must be in the checked quote (`reading_tie.split_tie_problem`): the
+  name as a whole token in its own case, the concentration as the number written in the value followed by the same
+  unit, and the quote must state THIS statement (`reading_tie.statement_mentions`: every `<number> <molar unit>
+  <word>` it writes, and `<formula> <number> <unit>`) and no other: "0.1 M NaOH was later replaced by 1 M KOH", "0.1 M
+  KOH + 0.1 M KCl" or "0,1 M KOH" (a number glued to a comma, a sign or a letter is no statement's) never ties, nor
+  does a quote that joins a second formula to the name with "/", "+", "&", ",", "and", "with" or "plus" ("0.1 M
+  KOH/NaOH mix", "NaOH/KOH 0.1 M": `reading_tie.second_solute`; a plain word after it, "KOH and water", is no solute). A
+  reading whose quote states only one part fills neither, and an INFERRED split ties the same way before it may guess.
+  The grammar is the template's (`template.electrolyte_statement`; only `mol L-1`, `mol·L⁻¹` and `mol/l` are read beyond
+  it), and NO, H2O, H2O2, CH3OH and C2H5OH are no electrolyte names.
+- **One statement, both members.** A split reading fills NEITHER member while the other member of the same run (or
+  the beamtime) is read otherwise by any reading (an unsplit value, another split, a reading of the member itself),
+  given otherwise by a file, or answered otherwise by the scientist (`bundle.split_problem`). So "0.1 M KOH" stated
+  beside "0.5 M H2SO4" inferred fills nothing and both are shown on the question, and "0.1 M KOH" beside "0.1 M
+  NaOH" fills not even the concentration they agree on. And a part fills only when the OTHER member's own target for
+  the run (a candidate or a missing value, whichever the run has) ends up holding the agreeing part, filled by any
+  rule or answered with it (`bundle.split_pair_problem`): whatever keeps one member from filling (a deferral, a
+  conflict of the sources, another open reading of the field, a gate of its own) keeps the other unfilled too. The
+  pair is decided TOGETHER from the inputs: the other member is judged by its own gates with this pairing switched off,
+  never by its stored or derived fill, so one derivation of a bundle with no fill on either member fills both (or
+  neither), in any order. The refusal names the other member's own reason (`bundle.reading_fill_refusal`,
+  `bundle.reading_target_refusal`), and so does `after_loading.by_field.<path>.why_not_filled`.
+- **A beamtime sentence the engine records but reads no value from** (a BEAMTIME-scope `electrolyte_or_medium`
+  candidate of the name with no value, marked not proposable, its observed literal the logbook's own words, e.g. "In
+  ALL experiments we used 0.1 M KOH …") is an open file reading of the field for every run, and an open file reading
+  stops a reading fill (the generic gate, `_field_dissents`). For a RUNS-scoped split reading only, such a candidate
+  is no dissent ON POSITIVE AGREEMENT ONLY (`bundle.split_tolerates`): its literals state at least one concentration
+  with a word, every one is the reading's name (without case) and concentration, and no word of them is another formula
+  of the acid / base lists. A literal it cannot read so ("0.5 M sulfuric acid", "KOH (1 M)", a sentence naming no
+  electrolyte) still stops the fill. Nothing else about the gate moved: a proposable or valued beamtime candidate, any run's own candidate, and
+  every other field keep it as before.
+- **The run's own section weighed over a beamtime-wide line** (`isaac.fill.electrolyte_by_section.v1`, YELLOW, a
+  deduction; the owner's standing rule, resolve by common sense with the disagreement shown, and DEC-106 / DEC-107: a
+  run's own section is cited before a beamtime-wide line). A stated, runs-scoped split reading whose checked quote is
+  in the run's OWN section of a logbook (`bundle.own_section_reading`: every line of every file the quote was found in
+  sits inside one section, after its heading and before the next, that section's heading names one of the run's own
+  sample labels, or, when the heading names no code of its own ("Sample 7"), its NUMBER is the run's electrode number,
+  its `group_token` (leading zeros ignored, never a part of another number, never the `sample-NN` counter, which is
+  only the group's sort position; only once the naming is settled, `bundle.naming_check`; a heading naming a
+  sub-sample, a decimal or several numbers, "Sample 7b", "Sample 1.5", "Sample 7 and 8", names none:
+  `bundle.heading_sample_number`, `bundle.sample_token_number`), and the finding names runs of one sample only; never a line before the first heading), which the stated rule does not fill because of beamtime-wide things naming another
+  electrolyte (a beamtime-scoped reading, a reading of a general line, `bundle.beamtime_wide_reading`; a beamtime
+  candidate the engine reads no value from, `bundle.beamtime_wide_candidate`), fills both members when every gate
+  holds with those set aside (`bundle.weighed_context`, built once per derivation). Both members are weighed (never one
+  green beside one yellow). The fill block's `weighed` {rule_id, section {value, quote, where}, against [{kind, id,
+  said, where}]} quotes both; the draft's derivation says it ("Your logbook's own section for this sample (…) says
+  “0.1 M NaOH”; the general line (…) says “… 0.1 M KOH …”; I used the section."), and the end review and the review
+  page list it among the deductions with that sentence. Anything of the run itself, an answer or a disagreement of the
+  sources against it still stops it, a reading not from the run's own section is not weighed, and the acid / base
+  check of the run's file name still applies.
+- **The run's own file names' word weighed between readings** (`isaac.fill.electrolyte_by_file_word.v1`, YELLOW, a
+  deduction; `bundle.file_word_split_fill_for`). Where a run's split electrolyte readings (stated or inferred, each
+  checked) disagree and the run's own file names say one kind of medium (`acid`, or `base` / `alkaline`: the
+  acid / base check's words), the ONE reading whose electrolyte is clearly that kind (on `CLEAR_ACID_ELECTROLYTES` /
+  `CLEAR_BASE_ELECTROLYTES`) fills both members when every other reading, and every beamtime candidate with no value
+  the run has about it, is clearly the other kind; the agreeing reading must state both parts word for word in its own
+  quote, and every other gate of its own rule (stated or guess) holds with the contradicted ones set aside. The
+  `weighed` block carries the word (`word {word, file}`), the reading used (`section`) and the contradicted ones
+  (`against`); the review says, for example, "Your file names say “acid” (…); memo, line 3 says “… 0.1 M KOH …”;
+  memo, line 7 says “… 0.5 M H2SO4 …”; I used the H2SO4." Never where a third electrolyte of no clear kind, an answer
+  or a disagreement of the sources stands against it, nor where the run's names say both kinds. On a
+  real beamtime the name slot is often a parser CANDIDATE with no value, its file-name literal only `acid` or `base`
+  (`electrolyte_or_medium`, needs_review), beside a concentration MISSING VALUE; both fill, or neither does. A
+  statement inside an aside is one statement ("Fill cell with working solution (25 mL of 0.5 M H2SO4)": the closing
+  bracket is no part of the formula, and `25 mL` is no concentration). When the rule was tried (the names say one
+  kind, a reading or a beamtime candidate of the run names the other) and did not fill, `after_loading`'s
+  `why_not_filled` gives the rule's own reason (`bundle.file_word_refusal`).
+- **The acid / base safety check** (one small table in `bundle.py`: `FILE_NAME_ACID_WORDS`, `FILE_NAME_BASE_WORDS`,
+  `CLEAR_ACID_ELECTROLYTES`, `CLEAR_BASE_ELECTROLYTES`). A run whose own file name (the file-name reader's
+  `electrolyte_or_medium` token) says `acid` is never filled with a clear base (KOH, NaOH, LiOH, CsOH, a hydroxide or
+  carbonate on the list), nor one saying `base` / `alkaline` with a clear acid (H2SO4, HClO4, HCl, HNO3, H3PO4, HBr):
+  neither member fills on that run, a beamtime finding so contradicted fills none of its targets (D6), and the
+  question (its text and `electrolyte_disagreements`) and the review page ("The file name and the reading disagree")
+  show the file name's word beside the reading. A name on neither list (a bicarbonate, a neutral or buffer salt) and
+  a run whose names give no such word are not checked; a consistent pair (base and KOH) fills.
+- **The fill block names the split**: `fill.split` `{rule_id: isaac.fill.electrolyte_split.v1, field_path:
+  context.electrochemistry.electrolyte, value: <the whole value>, member: name | concentration_M}`, re-derived by
+  the validator like every fill block. A draft's derivation entry carries it with the rule's text and a note
+  ("The file gives the electrolyte as a whole, '0.1 M KOH'; the name was split from it"); `bundle review` lists the
+  two values with the reading's quote as witness and that note as a reason; the review page says it beside the
+  quote; `after_loading.by_field` counts `split_from_the_whole`. A value a Claude reading filled is witnessed by the
+  reading's own quote in the review (never by a shorter file line of the same target that says another thing).
+- **A decision always wins**, on either member; an answer that differs from one part stops the other part's fill.
+- **Heading texts.** `experiment.logbook_sections[].headings` (1.30.0, optional) keeps each `Sample N` heading as
+  written (`{line, text}`, at most 200 characters), so a section is known by the sample it names; a bundle imported
+  before keeps none, and no reading of it counts as a run's own section until it is imported again.
+- **Format and rule set.** A 1.29.0 validator refuses the `split` key, hence the version. `FILL_RULE_SET` 10: a rule
+  set 9 bundle holding such a reading is STALE where a value moves, and its next write fills it — no reading need be
+  loaded again (`format_upgrades` notes "1.30.0: an electrolyte read as a whole …"). Schema changes, all additive:
+  `format_version` enum `1.30.0` (and its `processed_outputs` requirement), `fill.split`, and descriptions.
+- **Taken blocks are held to the 1.30.0 derivation** (`bundle.TAKEN_REVISED_AT` = `1.30.0`, from the remark decisions
+  of 2 Dec 2026): `logbook_inferred_note_applied` is no longer a hard curve flag (a curve whose only extra flag it is
+  is taken as a warned curve, I7 above), and more phrases recognise a logbook remark (`common_sense.TROUBLE_PHRASES`
+  and the added trouble words), so a group's `common_sense` notes can move. A 1.27.0-1.29.0 label's stored
+  `taken_by_rule` blocks are not held to this derivation (STALE, never INVALID); its next write raises the label and
+  re-derives them.
+- **Not changed:** the truth plane (`schema/`, `src/isaac_records`); question ids; how a reading is loaded and stored
+  (its `proposed_value` stays the file's whole statement, its `reading_sha256` unchanged); the template's and the
+  scan-header comment rule's electrolyte grammar.
+
+### Also in 1.30.0: a condition label proposed from the files fills, yellow
+
+Measured on a real beamtime: after the scientist's one review "yes", 71 complete records were all held by the
+record-completeness gate behind 10 `condition_label` questions (sample ids proposed from file names, cycling history,
+filter), and every answer was "confirm as proposed". The owner's standing rules (DEC-106): what a rule works out
+fills yellow and goes to the end review; ask only what cannot be inferred or is evenly split.
+
+- **The rule** `bundle.FILL_CONDITION_LABEL_RULE_ID` = `isaac.fill.condition_label_proposed.v1` (yellow, a
+  deduction: `DEDUCTION_RULES`), registered in `FILL_RULES` and in `fill.rule_id`'s enum. A label `labels.proposals`
+  proposes fills when `labels._fills` passes it: a **sample id** (one per electrode, `<folder>:<sample>-<electrode>`)
+  once the naming is settled (`bundle.naming_check` in `NAMING_SETTLED`, the gate a position-read file-name number
+  has under `parser_exact`), never an id another group's answer gave; a **filter** every reading of the group states,
+  never one a standing rule took over a file name's (`said.overruled`); a **history** whose token settles its own
+  wording (`labels.history_settled`: a stage word, or a number written with its unit), a bare number
+  (`after1500Cycling`) only by its evidence (below), and never a wording
+  taken from an answer. Never with an open disagreement of the sources on a reading the label rests on (a conflict
+  the scientist did not settle), a `not_proposed` group, the tag, a follows link or the electrode position.
+- **The slot.** A label slot otherwise exists only to hold an answer, so a save adds one per run for each label that
+  fills (`labels.take_slots`, reason "A condition label ISAAC proposed from the files, filled by rule until a
+  scientist answers it (question Q-…, rule …)"), after the derivation and then derives again; a slot that no longer
+  fills and that nothing names (no decision, review item, exposure, question or reading) is removed. A slot keeps its
+  id while it is needed. The validator re-derives its state and fill block like every other value.
+- **The same machinery as every fill.** `apply_derivations` fills the slot (`labels.label_fill_for`; any decision on
+  the slot, a defer included, beats it); `labels.slot_eligibility` makes a filled slot eligible; the composer writes
+  it `inferred` with its derivation entry and the file lines it was read from (`labels.label_fill_witnesses`: the
+  electrode number and sample name of the file name, the filter of the name or header, the cycling token) and a note
+  of what it rests on; `bundle review` lists it under "Worked out by a rule" with that reason, and its yes binds it
+  (`fill_evidence_sha256` over `labels.label_fill_basis`: the proposal's question, group, readings and lines);
+  the final check before an upload counts it as a deduction; the completeness gate counts it as in the record.
+- **The question.** A `condition_label` question keeps its id. A group whose label fills is not asked
+  (`labels.label_questions`): a question whose every proposed group fills drops out of the open list (it is still
+  found by id, with `filled_groups` and each such proposal marked `filled_by_rule`), and any answer to it (confirm,
+  correct, reject) replaces the fill. A bulk confirm records every fill as the scientist's answer.
+- **A bare cycling number by its evidence** (`bundle.FILL_CONDITION_LABEL_EVIDENCE_RULE_ID` =
+  `isaac.fill.condition_label_by_evidence.v1`, yellow, a deduction; `bundle.LABEL_FILL_RULES` holds both label rules).
+  A history token whose number is bare (`after1500Cycling`) is asked because the token does not say mV or cycles. The
+  owner's rule asks only what is evenly split, so `labels.number_evidence` reads every other written form of that
+  number in the beamtime: another run's cycling token (with a unit: mV; `after100Cycles`: a count; bare: neither) and
+  each logbook note (a Data Quality Note's text: `n mV`/`V` beside cycling or a CV, as `cycling_number_index` reads it;
+  a count, "1500 cycles", "1500 CV cycles", "x1500", "1500x", "1500 times"; or bare, "After 1500 CV"). When every
+  such form writes it with mV and none as a count or bare, the history fills "<side> cycling up to <n> mV"; when every
+  one writes it as a count and none with mV or bare, "<side> <n> cycles" (`labels.history_by_evidence`). Mixed
+  evidence, a second bare form, or no other form at all: asked, as before. The run's own token (and the same token
+  in other names) is never its own evidence. The fill cites the token and those lines (file, locator, quote), its
+  derivation note and the review's reason say it in words ("Your file name says 'after1500Cycling', with no unit;
+  every other place this beamtime writes 1500 beside cycling writes it with mV (…), and none writes it as a number of
+  cycles, so it is read as cycling up to 1500 mV"), and the question (still found by id) proposes that wording, so a
+  confirm records it and any answer replaces it. `history_reading` (the asked question's words) is unchanged.
+- **Follows links** still need a confirmed sample id on both records: a link carries no colour of its own, so a
+  sample id filled by rule is no basis for one until the end review or an answer confirms it (`labels.follows_link`).
+- **Answer memory** never learns a label (unchanged): it learns no label path, and a review is no value decision.
+- **Format and rule set**: no new version and no new rule set (1.30.0 and rule set 10 are unreleased); both rule ids
+  are added to the enum, and `CHANGES_ADDED_IN["1.30.0"]` says them.
 
 ## 10. Exit codes (`isaac import` / `isaac bundle`)
 
@@ -2714,7 +2909,9 @@ added"; an inferred finding, the absorber and the facility hints are still never
   - A finding that cannot be placed is reported with its reason and never forced onto another
     field. Reasons include an unknown field, an unknown run label or a missing quote.
   - A finding about `context.electrochemistry.electrolyte` is offered, unsplit, on both
-    `electrolyte.name` and `electrolyte.concentration_M`. Splitting it is the scientist's step.
+    `electrolyte.name` and `electrolyte.concentration_M`. Since 1.30.0 a value that is one plain statement
+    (`0.1 M KOH`) is split by rule and fills both (§9 "What 1.30.0 added"); splitting anything else (two
+    solutes, a pH, a range, no unit) is the scientist's step.
   - A finding about `system.element` or `system.edge` (aliases `system.absorbing_element`,
     `system.absorption_edge`) has no record field. It is recorded on record GROUPS: every live
     group for `experiment`, every live group holding a named run for `runs` (the same unknown-label

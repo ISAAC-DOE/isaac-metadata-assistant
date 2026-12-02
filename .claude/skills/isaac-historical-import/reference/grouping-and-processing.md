@@ -300,9 +300,15 @@ The scientist's approve or reject always replaces the rule.
 **A curve whose only warnings are a QC `warn`, its QC reasons or a plain review flag goes in too** (1.27.0, DEC-106:
 `isaac.processing.warned_curve.v1`, yellow, its `warnings` on the taken block and shown in the review). A `fail`, no
 curve, an unusable curve, a flag a bulk approval refuses (no energy reference, spots that disagree), an open question,
-or a newer or approved result is still put to the scientist. A group's `taken_by_rule` may carry `common_sense` notes:
+or a newer or approved result is still put to the scientist. Scans left out on an INFERRED logbook note
+(`logbook_inferred_note_applied`) go in as a warned curve, said as "scans 1 and 2 left out on my reading of the logbook
+line '…' (file, line N)": say it with the warned curves; they leave it out, or keep a scan with `set_scan_decision`. A group's `taken_by_rule` may carry `common_sense` notes:
 a filter disagreement the measured count rate settles, two independent sources against one, a file number two
 differently named runs share, a logbook remark kept. Say each note in its own words ("I took filter 20: ...").
+A curve whose record carries a logbook remark is not approved by the end review's yes, unless the processing already
+did what the remark says (the scan rule dropped the scans its scan note names): then it goes in with the yes, the
+remark and "done: scan 1 left out" beside it. The others are asked once per remark in Step 10 (`remark_decisions`),
+never curve by curve.
 
 Page every result: `<isaac> bundle list <bundle> processing-results --state needs_review --limit 200`.
 Every result's kept and dropped scans, each drop with its reasons, in ONE call: add `--reasons` (no `show` per result).

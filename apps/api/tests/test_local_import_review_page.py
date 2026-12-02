@@ -134,7 +134,7 @@ def _result(b: dict, rid: str) -> dict:
 
 
 def test_the_format_is_1_23_0_with_two_taking_rules_and_the_fill_rule_set_unchanged():
-    assert B.FORMAT_VERSION == "1.29.0" == B._VERSION_ORDER[-1] and B.FILL_RULE_SET == 9  # 1.24.0 (DEC-102)
+    assert B.FORMAT_VERSION == "1.30.0" == B._VERSION_ORDER[-1] and B.FILL_RULE_SET == 10  # 1.24.0 (DEC-102)
     assert "1.23.0" in B.CHANGES_ADDED_IN and "DEC-101" in B.CHANGES_ADDED_IN["1.23.0"]
     # slice 5h (DEC-106): a third taking rule, the warned curve (yellow too)
     assert set(B.TAKEN_RULES) == {B.GROUP_CLEAN_RULE_ID, B.CURVE_CLEAN_RULE_ID, B.CURVE_WARNED_RULE_ID}
@@ -855,7 +855,8 @@ def test_5g_1_a_curve_with_a_hard_warning_is_still_said_once_not_as_series_or_ou
 
 def test_5g_1_a_taken_curve_with_a_logbook_remark_is_asked_one_by_one_never_by_the_one_yes(clean, monkeypatch):
     """1.27.0 (DEC-106, review.py ``curves_one_by_one``): a curve whose record carries a logbook remark that something
-    went wrong is approved on its own: one ask, the remark quoted; not in the end box."""
+    went wrong is not approved by the one yes: since 2 Dec 2026 (remark_review) it is ONE decision per remark, the
+    remark quoted; not in the end box."""
     bdir, gid = clean
     _add_curve(bdir, gid)
     R.build_records(bdir)
@@ -878,8 +879,8 @@ def test_5g_1_a_taken_curve_with_a_logbook_remark_is_asked_one_by_one_never_by_t
     page = RP.render_page(data)
     text = " ".join(RP.visible_text(page).split())
     head = text[text.index("Left for you"):text.index("What the records say")]
-    assert ("1 processed curve has a logbook remark that something went wrong: approve each on its own?") in head
-    assert "potentiostat jumped <b>" in head and "with its QC status in your words" in head
+    assert "1 record of" in head and "carries a logbook remark that something went wrong: keep it or leave it out?" in head
+    assert "potentiostat jumped <b>" in head and "with the QC status you give" in head
     assert "potentiostat jumped &lt;b&gt;" in page and "approves this processed curve" not in text
 
 

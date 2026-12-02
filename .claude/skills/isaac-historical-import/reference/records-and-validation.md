@@ -17,8 +17,8 @@ Read this at Step 8. The section "Reading summary.md" is for Step 2.
 **Then the review page.** `<isaac> bundle review <bundle> --html` writes ONE file (default `<bundle>/review/index.html`;
 `--out <path>` elsewhere) and prints where: open it for the scientist (`open <path>` on macOS). It works opened from
 disk, sends nothing, and prints. It opens with **"Left for you"**: a short numbered list of the decisions still open
-(each blocking question, a required value nobody stated, a grouping still asked, a curve with a warning or a logbook
-remark, records with no curve yet, an answer worth a check). Each item says what is asked in plain words, the evidence
+(each blocking question, a required value nobody stated, a grouping still asked, a curve with a warning, one item
+per logbook remark over all the records it is on, records with no curve yet, an answer worth a check). Each item says what is asked in plain words, the evidence
 to answer it (the quoted logbook or file line with its file and line, the values per measurement, what the other
 records already say, an earlier beamtime's answer) and **"To answer, say for example"**: a few words the scientist can
 say to you. Questions asking the same field are ONE item over all their measurements: record each question it
@@ -65,7 +65,9 @@ Open `validation/<group id>.json` only for a group those leave unexplained.
 **Record completeness** (`record_completeness`, gate `isaac.local.record_completeness.v1`) is a local gate beside the
 verdicts and never changes one. A condition grouping used to keep two records of one sample apart (the potential,
 the cycling history, the filter, which electrode) must be in the record or declined (`reject`) before `export` writes
-it; two records that would say the same thing are held too.
+it; two records that would say the same thing are held too. A condition label filled from the files (yellow, rules
+`isaac.fill.condition_label_proposed.v1` and `isaac.fill.condition_label_by_evidence.v1`) counts as in the record, like any fill: such records are not held for it,
+and the end review lists the label. A label still asked (a bare-number history no other line settles, a disagreement) keeps its record held.
 - `validate` gives `ready_to_export`, what is open and `answer_first`. `bundle questions` lists those questions right
   after the blocking ones (each has `completeness`).
 - `export` lists a held record under `refused` with `verdict: held_by_record_completeness` and
@@ -138,6 +140,20 @@ Read this at Step 10. The owner's direction: the scientist reviews the final rec
   they leave out is rejected (`decide --target <result_id> --decision reject`) before the yes; the yes keeps the rest,
   its QC note naming the warnings. Any other warning is asked on its own (Step 6.7). `logbook_remarks[]`: each remark a
   record keeps, quoted; say them. A grouping's `common_sense` notes: say each as it is.
+- **Logbook remarks on curves taken by rule** (2 Dec 2026). A remark the processing already carried out stays in the
+  yes: the curve has `remarks_done` (`text`, `where`, `done`, e.g. "done: scans 1 and 2 left out"). That holds only
+  when the remark is about scans, a scan note cites the same file and line in the same words, and the curve's scan
+  decisions dropped each scan it names for that note; a scan the scientist kept, a flag, or a remark that also says
+  something else stays a decision. Every other remark is in `remark_decisions[]`, ONE item per remark over all the
+  records it is on (the same logbook row, or the same words on the same sample), every remark it covers quoted with the records that carry it when not all do (`remark_records`): `ask` ("10 records of ZZ9 carry the
+  logbook remarks 'bad' and 'did not work!' (notes.txt, line 3): keep them (their curves approved, QC status in your
+  words) or leave them out?"), `remarks` (each quote with its file and line), `records`, `result_ids`, `group_ids`, and
+  `keep` / `leave_out` (`targets_file`, `targets`, `command`). Ask each once. Keep: write `keep.targets` (result ids)
+  one per line to `keep.targets_file` in `<bundle>-notes/`, then run `keep_command` with their QC status
+  (`valid|compromised|failed`) and their words as `--qc-note` (compromised and failed need one). Leave out: write
+  `leave_out.targets` (group ids) to its file and run `leave_out_command`: the record groups are rejected, so those
+  measurements are not records. Each command carries `--expected-version` with the listing's `bundle_version`: any write (the yes, another decision) makes it stale and it is refused, so run `bundle review --json` again before the next one. One of them differently: decide it on its own (`--target`). The yes never approves
+  these curves; `curves_one_by_one.result_ids` lists them all.
 - `reviewed_earlier`, `reviewed_changed_since`: values reviewed before, and reviewed values whose value, rule or
   evidence changed since: `listed_again` (filled again, in the listing), `filled_outside_records` (filled again, in no
   built record yet) and `now_asked` (no rule fills them any more: they are back among the questions). An old review
@@ -231,7 +247,8 @@ for exportable drafts only.
 - **Exporting again is safe.** An unchanged record keeps its id (`export: unchanged`; `evidence_refreshed` when only
   its evidence file was rewritten). A changed one gets a new id and the old one moves to `isaac-export/superseded/`
   (`export: replaced`). One whose group is no longer exportable moves to `isaac-export/withdrawn/`. Say which.
-- A confirmed follows label becomes a link in the later record. When the earlier record is not exported, the later
+- A confirmed follows label becomes a link in the later record, only when both records carry the same confirmed
+  sample id (a filled one counts once the end review confirms it). When the earlier record is not exported, the later
   one is written without the link and says so.
 - In the evidence file, a `#D` local clock time beside the UTC start has `relation: not_comparable` until the clock's
   zone is stated. It is never a contradiction.

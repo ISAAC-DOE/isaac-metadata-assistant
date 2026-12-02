@@ -101,6 +101,8 @@ def test_the_one_consolidation_finds_what_two_did(bdir):
     open_payload, answered = Q.consolidate(b), Q.consolidate(b, include_answered=True, explain_counter=False)
     old = {}
     for q in answered["questions"]:
+        if q["kind"] == "condition_label":
+            continue  # 1.30.0: a label the files settle is answered through its label slot (labels.take_slots), never --question
         for field in (sorted(q.get("fields") or ()) if q["kind"] == "optional_values" else [None]):
             ids = frozenset(Q.targets_for(answered, q["question_id"], None, field))
             if ids and not Q.targets_for(open_payload, q["question_id"], None, field):

@@ -131,7 +131,14 @@ START_KEY, START_PATH = "acquisition_epoch", "timestamps.acquired_start_utc"
 
 SLOT_LEAD = "A condition label ISAAC proposed from the files and a scientist answered (question "
 SLOT_REASON = SLOT_LEAD + "{question}, rule " + RULE_ID + "): {what}."
-_SLOT_QUESTION = re.compile(re.escape(SLOT_LEAD) + r"(Q-[0-9a-f]{10})")
+#: 1.30.0: the rule a label proposed from the files fills its slot by, yellow (``bundle.FILL_CONDITION_LABEL_RULE``), and
+#: the labels it fills (never the tag, a follows link or the electrode position: those are asked)
+FILL_RULE_ID = "isaac.fill.condition_label_proposed.v1"
+FILLED_LABEL_PATHS = (SAMPLE_ID_PATH, FILTER_PATH, HISTORY_PATH)
+#: 1.30.0: the reason of a slot a save adds to hold such a fill (:func:`take_slots`); a decision on it replaces the fill
+TAKEN_LEAD = "A condition label ISAAC proposed from the files, filled by rule until a scientist answers it (question "
+TAKEN_REASON = TAKEN_LEAD + "{question}, rule " + FILL_RULE_ID + "): {what}."
+_SLOT_QUESTION = re.compile("(?:" + re.escape(SLOT_LEAD) + "|" + re.escape(TAKEN_LEAD) + r")(Q-[0-9a-f]{10})")
 
 NOT_WRITTEN_FOLLOWS = "Written without its follows link: {why}."
 #: r8 recheck LOW 3: ISAAC's own stamp on a label decision, FIRST in its note (before any text of the scientist's):
@@ -165,7 +172,7 @@ NAMED = 12
 def is_label_slot(m: Mapping) -> bool:
     """A missing value this module added to hold one run's (or, for the tag and the electrode position, the
     beamtime's) label answer."""
-    return m.get("target_field_path") in LABEL_PATHS and str(m.get("reason") or "").startswith(SLOT_LEAD)
+    return m.get("target_field_path") in LABEL_PATHS and str(m.get("reason") or "").startswith((SLOT_LEAD, TAKEN_LEAD))
 
 
 def slot_question(m: Mapping) -> str | None:
@@ -222,13 +229,20 @@ def label_value_problem(path: str, value: Any) -> str | None:
 
 def slot_eligibility(state: str, m: Mapping, value: Any) -> dict:
     """A label slot's eligibility: :func:`bundle.eligibility_for_official_record`'s rule with this module's write
-    route and value check in place of the writable set."""
-    if state != B.STATE_SCIENTIST_CONFIRMED or value is None:
+    route and value check in place of the writable set. 1.30.0: a slot filled by :data:`FILL_RULE_ID` is eligible as a
+    fill is (yellow, reviewed at the end)."""
+    filled = state in B.FILL_STATES and m.get("target_field_path") in FILLED_LABEL_PATHS
+    if (state != B.STATE_SCIENTIST_CONFIRMED and not filled) or value is None:
         return B.eligibility_for_official_record(state, target_field_path=m.get("target_field_path"), value=value,
                                                  writable_paths=frozenset())
     problem = label_value_problem(m.get("target_field_path"), value)
     if problem is not None:
         return {"eligible": False, "reason": f"{B.UNFIT_REASON_PREFIX}{problem}"}
+    if filled:
+        return {"eligible": True,
+                "reason": (f"Filled by rule (yellow; {FILL_RULE_ID} or {EVIDENCE_RULE_ID}): a condition label ISAAC proposed from the files "
+                           f"({RULE_ID}). The scientist reviews it at the end, and any answer replaces it. It still "
+                           "becomes official only through a reviewed draft and `isaac export`.")}
     return {"eligible": True,
             "reason": ("Confirmed by a scientist: a condition label ISAAC proposed from the files "
                        f"({RULE_ID}). It still becomes official only through a reviewed draft and `isaac export`.")}
@@ -382,6 +396,126 @@ def history_reading(literal: str, index: Mapping[str, Mapping[int, Sequence[str]
                        f"({'; '.join(cycles_where[:2])}), so the number is left as written; say which.")
     return words, (f"It only splits the file-name token into words: nothing in this beamtime's files says whether {n} "
                    "is a potential limit or a number of cycles, so say which.")
+
+
+# --- 1.30.0: a bare number read by the beamtime's other written forms of it (one-sided evidence, yellow) -------------
+#
+# The owner's rule (DEC-106): resolve by common sense, yellow; ask only what is evenly split. A bare number
+# (``after1500Cycling``) is asked because the token does not say mV or cycles. When EVERY other written form of the same
+# number in this beamtime says which (another run's name ``after1500mVCycling``, a logbook note "After 1500mV CV") and
+# NONE says the other or writes it bare beside cycling, the evidence is one-sided, not split: the history fills, yellow,
+# with that reading (:data:`EVIDENCE_RULE_ID`), the token and the supporting lines as its witnesses. Mixed evidence, a
+# second bare form, or no supporting line at all: asked, as before. :func:`history_reading` (the question's words) is
+# unchanged.
+
+EVIDENCE_RULE_ID = "isaac.fill.condition_label_by_evidence.v1"
+#: a number written as a COUNT of cycles: "1500 cycles", "1500 CV cycles", "1500 x cycles", "x1500", "1500x", "1500 times"
+_COUNT_FORMS = re.compile(r"\b(?P<n>\d+)\s*(?:x\s*)?(?:CVs?\s*)?(?:cycles?|times)\b|\bx\s*(?P<n2>\d+)\b|\b(?P<n3>\d+)\s*x\b",
+                          re.IGNORECASE)
+#: a number written beside cycling or a CV with NO unit ("after 1500 CV", "1500 cycling"): it says neither
+#: cycling or a CV beside a count: the word itself, or a sweep rate ("x1500 at 50 mV/s" is 1500 CV sweeps)
+_CYCLING_NEAR = re.compile(r"(?i)cycl|\bCVs?\b|\bsweeps?\b|m?V\s*/\s*s\b|m?V\s*s\s*-\s*1\b")
+_NEAR_CHARS = 40
+_BARE_FORMS = re.compile(r"\b(?P<n>\d+)\s*(?:CVs?|cycl\w*)\b", re.IGNORECASE)
+_QUOTE_MAX = 300
+
+
+def number_evidence(bundle: Mapping) -> dict[int, dict[str, list[dict]]]:
+    """``{n: {"mV": [...], "count": [...], "bare": [...]}}``: every written form of a cycling number in this beamtime,
+    each ``{file, locator, quote, where, canon}``: a run's cycling token that writes ``n`` with its unit (mV), as cycles
+    (``after100Cycles``: a count) or bare (``canon`` its case-folded token, so a run's own token is never its own
+    evidence); a logbook note (a Data Quality Note's text) that writes ``n mV`` (or V) beside cycling or a CV
+    (:data:`_NOTE_MV`, as :func:`cycling_number_index` reads it), ``n`` as a count (:data:`_COUNT_FORMS`), or ``n``
+    bare beside cycling or a CV (:data:`_BARE_FORMS`)."""
+    from . import grouping as G
+
+    out: dict[int, dict[str, list[dict]]] = {}
+
+    def add(n: int | None, kind: str, row: dict) -> None:
+        if n is None:
+            return
+        rows = out.setdefault(n, {"mV": [], "count": [], "bare": []})[kind]
+        if all((r["file"], r["locator"], r["quote"]) != (row["file"], row["locator"], row["quote"]) for r in rows):
+            rows.append(row)
+
+    for r in bundle.get("runs") or ():
+        stem = PurePosixPath(str(r.get("stem") or "")).name
+        for t in G._stem_tokens(stem):
+            m = _HISTORY.fullmatch(t)
+            if not m:
+                continue
+            what = m.group("what").strip("_- ")
+            row = {"file": stem, "locator": "file name", "quote": t, "where": f"the file name token {t!r} ({stem})",
+                   "canon": t.casefold()}
+            u = _UNIT_IN_TOKEN.fullmatch(what)
+            if u:
+                add(_millivolts(u.group("n"), u.group("u")), "mV", row)
+            elif _BARE_NUMBER.fullmatch(what):
+                add(int(what), "count" if m.group("how").casefold() in ("cycles", "cycle") else "bare", row)
+    path_of = {s.get("source_id"): s.get("relative_path") for s in bundle.get("sources") or ()}
+    for n in bundle.get("data_quality_notes") or ():
+        text = str(n.get("text") or "")
+        flat = " ".join(text.split())
+        quote = flat if len(flat) <= _QUOTE_MAX else flat[:_QUOTE_MAX - 1] + "…"
+        short = flat if len(flat) <= 80 else flat[:79] + "…"
+        file = path_of.get(n.get("source_id")) or "(the logbook)"
+        row = {"file": file, "locator": n.get("locator"), "quote": quote, "canon": None,
+               "where": f"the logbook note {short!r} ({file}" + (f", {n.get('locator')})" if n.get("locator") else ")")}
+        for m in _NOTE_MV.finditer(text):
+            add(_millivolts(m.group("n") or m.group("n2"), m.group("u") or m.group("u2")), "mV", row)
+        counted = set()
+        for m in _COUNT_FORMS.finditer(text):
+            g = next(k for k in ("n", "n2", "n3") if m.group(k))
+            counted.add(m.start(g))
+            # review of loop 1: "500 times", "x500", "500x" count cycles only beside cycling or a CV ("scanned 500
+            # times" is no cycle count); "500 cycles" says so itself
+            if not re.search(r"(?i)cycle", m.group(0)) and not _CYCLING_NEAR.search(
+                    text[max(0, m.start() - _NEAR_CHARS):m.end() + _NEAR_CHARS]):
+                continue
+            add(int(m.group(g)), "count", row)
+        for m in _BARE_FORMS.finditer(text):
+            if m.start("n") not in counted:  # "1500 CV cycles" is a count, not also a bare form
+                add(int(m.group("n")), "bare", row)
+    return out
+
+
+def history_by_evidence(literal: str, evidence: Mapping[int, Mapping[str, Sequence[Mapping]]]) -> dict | None:
+    """``{wording, kind, why, lines}`` of a BARE-number cycling token that every other written form of its number in
+    this beamtime reads ONE way (:func:`number_evidence`): all with mV, none as a count and none bare -> "<side>
+    cycling up to <n> mV"; all as a count, none with mV and none bare -> "<side> <n> cycles". ``None`` otherwise: a
+    token that is no bare number (:func:`history_reading` words it), no other form at all, or forms that disagree."""
+    m = _HISTORY.fullmatch(str(literal or "").strip())
+    if m is None or not _BARE_NUMBER.fullmatch(m.group("what").strip("_- ")):
+        return None
+    n, side, canon = int(m.group("what").strip("_- ")), m.group("side").casefold(), str(literal).strip().casefold()
+    forms = evidence.get(n) or {}
+    mv = list(forms.get("mV") or ())
+    count = [r for r in forms.get("count") or () if r.get("canon") != canon]
+    bare = [r for r in forms.get("bare") or () if r.get("canon") != canon]
+    if bare or (mv and count) or not (mv or count):
+        return None
+    lines = (mv or count)[:NAMED]
+    where = "; ".join(r["where"] for r in lines[:3]) + (f"; and {len(lines) - 3} more" if len(lines) > 3 else "")
+    if mv:
+        return {"kind": "mV", "wording": f"{side} cycling up to {n} mV", "lines": lines,
+                "why": (f"Your file name says {literal!r}, with no unit; every other place this beamtime writes {n} "
+                        f"beside cycling writes it with mV ({where}), and none writes it as a number of cycles, so it "
+                        f"is read as cycling up to {n} mV ({EVIDENCE_RULE_ID}, yellow).")}
+    return {"kind": "cycles", "wording": f"{side} {n} cycles", "lines": lines,
+            "why": (f"Your file name says {literal!r}, with no unit; every other place this beamtime writes {n} beside "
+                    f"cycling writes it as a number of cycles ({where}), and none writes it with mV, so it is read as "
+                    f"{n} cycles ({EVIDENCE_RULE_ID}, yellow).")}
+
+
+def history_settled(literal: str) -> bool:
+    """1.30.0: whether the token settles its own wording, by :func:`history_reading`'s own test: every reading of a
+    token whose number is BARE (``after1500Cycling``) ends "say which" (mV or cycles is the scientist's call, whatever
+    another line writes), so it is asked, never filled; a stage word (``beforeCycling``, ``after1stCycling``) or a
+    number written with its unit (``after1500mVCycling``) is settled by the token itself."""
+    m = _HISTORY.fullmatch(str(literal or "").strip())
+    if m is None or history_words(literal) is None:
+        return False
+    return not _BARE_NUMBER.fullmatch(m.group("what").strip("_- "))
 
 
 def _own_name(e: Mapping, stem: str) -> bool:
@@ -1328,6 +1462,7 @@ def proposals(bundle: Mapping, groups: Sequence[Mapping] | None = None) -> list[
     by_history: dict[str, list[dict]] = {}
     held_h = []
     numbers = cycling_number_index(bundle)
+    forms = None  # 1.30.0: read once, only when a bare-number token is proposed
     for f in facts:
         if f.history is None:
             if f.why_not.get("history") != "the file names state no cycling history":
@@ -1338,6 +1473,14 @@ def proposals(bundle: Mapping, groups: Sequence[Mapping] | None = None) -> list[
             said["from_decisions"] = list(f.decided["history"])
         wording, why = history_reading(f.history, numbers)
         said["number"] = why
+        if history_reading(f.history) and not history_settled(f.history):
+            forms = number_evidence(bundle) if forms is None else forms
+            ev = history_by_evidence(f.history, forms)
+            if ev is not None:
+                # 1.30.0: one-sided evidence settles the number (yellow, EVIDENCE_RULE_ID); the question says so
+                wording, said["number"] = ev["wording"], ev["why"]
+                said["by_evidence"] = {"kind": ev["kind"], "lines": [{k: r[k] for k in ("file", "locator", "quote")}
+                                                                     for r in ev["lines"]]}
         by_history.setdefault(f.history_canon, []).append(
             {"group_id": f.gid, "run_ids": list(f.runs), "value": wording, "fill": {},
              "said": said, "first_file": f.stems[0]})
@@ -1386,10 +1529,40 @@ def proposals(bundle: Mapping, groups: Sequence[Mapping] | None = None) -> list[
         out.append({"label": "tag", "partition": None, "not_proposed": [],
                     "items": [{"group_id": None, "run_ids": [], "value": [tag], "fill": {}, "said": {"folder": beamtime},
                                "first_file": None}]})
+    # 1.30.0: which proposals fill their slots by rule, yellow (:data:`FILL_RULE_ID`)
+    naming_settled = B.fills_apply(bundle) and B.naming_check(bundle) in B.NAMING_SETTLED
     for p in out:
         p["path"] = LABELS[p["label"]]
         p["question_id"] = question_id(p["label"], p["partition"])
+        for i in p["items"]:
+            i["fills"] = _fills(ctx, p, i, naming_settled)
     return out
+
+
+#: 1.30.0: the readings each label that fills is proposed from (an open disagreement on one of them stops its fill)
+_FILL_KEYS = {"sample_id": (ELECTRODE_KEY,), "filter": ("filter",), "history": HISTORY_KEYS}
+
+
+def _fills(ctx: _Ctx, p: Mapping, item: Mapping, naming_settled: bool) -> bool:
+    """1.30.0: whether proposal ``item`` of ``p`` fills its slots by :data:`FILL_RULE_ID`: a sample id once the naming
+    is settled, never one another group's answer gave; a filter no standing rule took over a file name's; a history
+    whose token settles its own wording (:func:`history_settled`), never one worded from an answer; never with a
+    disagreement of the sources on a reading it rests on that the scientist did not settle, nor a value its field
+    refuses. The tag, a follows link and the electrode position never fill."""
+    label, said = p["label"], item.get("said") or {}
+    if p.get("path") not in FILLED_LABEL_PATHS or not item.get("run_ids"):
+        return False
+    if label == "sample_id" and (not naming_settled or said.get("as_given_for_this_electrode")):
+        return False
+    if label == "filter" and said.get("overruled"):
+        return False
+    if label == "history" and (said.get("wording_from_answer") or not (
+            history_settled(str(said.get("token") or "")) or said.get("by_evidence"))):
+        return False
+    if label_value_problem(p["path"], item.get("value")) is not None:
+        return False
+    return not any(ctx.choice(cf) is None for rid in item["run_ids"] for key in _FILL_KEYS[label]
+                   for cf in ctx.conflicts.get((rid, key), ()))
 
 
 def _stale_follows(ctx: _Ctx, facts: Sequence[_Facts], items: Sequence[Mapping], held: Sequence[Mapping]) -> list[dict]:
@@ -1707,6 +1880,14 @@ def label_questions(bundle: Mapping, *, decisions: Mapping | None = None, groups
                                           == item["value"]["follows_run_key"]) for d in ds)
         return all(_answered(slots.get((path, r)), decisions) is not None for r in _runs_of(path, item))
 
+    fills_on = B.fills_apply(bundle)
+
+    def filled(path: str, item: Mapping) -> bool:
+        # 1.30.0: a proposal that fills its slots by rule (FILL_RULE_ID), none of them decided: not asked
+        return bool(fills_on and item.get("fills")) and all(
+            (m := slots.get((path, r))) is not None and decisions.get(("missing_value", m["value_id"])) is None
+            for r in item["run_ids"])
+
     out = []
     for p in proposals(bundle, groups):
         path = p["path"]
@@ -1720,7 +1901,8 @@ def label_questions(bundle: Mapping, *, decisions: Mapping | None = None, groups
             out.append(_held_chains_question(p, include_answered))
             continue
         stale_text = _stale_text(p)
-        open_items = [i for i in p["items"] if not answered(path, i)]
+        by_rule = [i for i in p["items"] if not answered(path, i) and filled(path, i)]
+        open_items = [i for i in p["items"] if not answered(path, i) and i not in by_rule]
         open_held = [h for h in p["not_proposed"] if h.get("run_ids") and not answered(path, h)]
         is_open = bool(open_items) or (not p["items"] and bool(open_held))
         residual = bool(p["items"]) and p["label"] in ("sample_id", "filter") and any(h.get("run_ids") for h in p["not_proposed"])
@@ -1732,7 +1914,7 @@ def label_questions(bundle: Mapping, *, decisions: Mapping | None = None, groups
                 out.append(rq)
             continue
         shown = p["items"] if include_answered else open_items
-        done = len(p["items"]) - len(open_items)
+        done = len(p["items"]) - len(open_items) - len(by_rule)
         held = p["not_proposed"] if include_answered else [h for h in p["not_proposed"] if h not in shown]
         runs = [r for i in shown for r in i["run_ids"]]
         held_runs = [r for h in held for r in h.get("run_ids") or ()]
@@ -1748,6 +1930,10 @@ def label_questions(bundle: Mapping, *, decisions: Mapping | None = None, groups
                     "--value \"<value>\" (several --only in one call), or reject it.")
         if done and not include_answered:
             text += f" {done} group(s) hold an answer already and are not asked again."
+        if by_rule:
+            rules = " and ".join(sorted({fill_rule_of(i) for i in by_rule}))
+            text += (f" {len(by_rule)} group(s) are filled from the files by rule {rules} (yellow) and shown in "
+                     "the end review, not asked; an answer here replaces the fill.")
         text += stale_text
         if held:
             text += (f" Not proposed for {len(held)} " + ("set(s) of groups" if p["label"] == "follows" else "group(s)")
@@ -1767,8 +1953,8 @@ def label_questions(bundle: Mapping, *, decisions: Mapping | None = None, groups
             targets=targets,
             per_scope_targets=({"experiment": ["experiment"]} if path == TAGS_PATH else
                                {f"group:{i['group_id']}": list(i["run_ids"]) for i in (shown or held) if i.get("group_id")}),
-            proposals=[{k: i[k] for k in ("group_id", "run_ids", "value", "said", "first_file", "fill", "object")
-                        if k in i} for i in shown],
+            proposals=[{**{k: i[k] for k in ("group_id", "run_ids", "value", "said", "first_file", "fill", "object")
+                           if k in i}, **({"filled_by_rule": fill_rule_of(i)} if i in by_rule else {})} for i in shown],
             not_proposed=[dict(h) for h in held],
             hints=[{"kind": "label_proposal", "literal": i["value"] if not isinstance(i["value"], list) else i["value"][0],
                     "group_id": i["group_id"], "first_file": i["first_file"], "rule_id": RULE_ID}
@@ -1781,6 +1967,8 @@ def label_questions(bundle: Mapping, *, decisions: Mapping | None = None, groups
         if include_answered:
             q["answered"] = not is_open
             q["answered_groups"] = done
+        if by_rule:
+            q["filled_groups"] = len(by_rule)
         out.append(q)
         if rq is not None:
             out.append(rq)  # after the label's own question
@@ -2608,6 +2796,209 @@ def record_warnings(bundle: Mapping, fresh: Sequence[tuple[str, Mapping, Mapping
     return out
 
 
+# --- fills (1.30.0) -----------------------------------------------------------------------------
+#
+# A label this module PROPOSES that :func:`_fills` passes fills its slot, yellow, by :data:`FILL_RULE_ID`, through the
+# same machinery as every other fill: ``bundle.apply_derivations`` derives its state (``filled``) and the validator
+# re-derives it; ``records.compose_group`` writes it as ``inferred`` with its derivation entry and the file lines it was
+# read from; the end review lists it under the deductions and its yes binds it; the final check before an upload counts
+# it. A save adds the slot that holds it (:func:`take_slots`), since a label slot otherwise exists only to hold an
+# answer. Its question is then not asked for that group (:func:`label_questions`), and any decision on the slot (a
+# defer included) replaces the fill. Answer memory never learns a label.
+
+#: what each label's slot holds, in a slot's reason
+_SLOT_WHAT = {"sample_id": "the physical sample's id", "filter": "the filter setting", "history": "the sample's history",
+              "follows": "the record this run's record follows", "tag": "the beamtime's tag"}
+
+
+def taken(bundle: Mapping, groups: Sequence[Mapping] | None = None) -> dict[tuple[str, str], dict]:
+    """``{(path, run id): {value, label, question_id, group_id, said, first_file}}``: each run's label that fills by
+    :data:`FILL_RULE_ID` now (empty for a bundle this build does not fill)."""
+    if not B.fills_apply(bundle):
+        return {}
+    out: dict[tuple[str, str], dict] = {}
+    for p in proposals(bundle, groups):
+        for i in p["items"]:
+            if i.get("fills"):
+                for rid in i["run_ids"]:
+                    out[(p["path"], rid)] = {"value": i["value"], "label": p["label"], "question_id": p["question_id"],
+                                             "group_id": i["group_id"], "said": i.get("said") or {},
+                                             "first_file": i.get("first_file")}
+    return out
+
+
+def _taken_of(bundle: Mapping, ctx: Mapping) -> dict:
+    """:func:`taken`, read once per fill context (``bundle.fill_context``)."""
+    hit = ctx.get("_labels_taken") if isinstance(ctx, Mapping) else None
+    if hit is None:
+        hit = taken(bundle)
+        if isinstance(ctx, dict):
+            ctx["_labels_taken"] = hit
+    return hit
+
+
+def label_fill_for(bundle: Mapping, m: Mapping, decision: Mapping | None, ctx: Mapping) -> tuple | None:
+    """``(rule id, value, (), ())`` of :data:`FILL_RULE_ID` for label slot ``m``, else ``None``: never with any decision
+    on the slot (a defer included), never for a bundle this build does not fill."""
+    if not ctx.get("apply") or decision is not None or m.get("target_field_path") not in FILLED_LABEL_PATHS:
+        return None
+    hit = _taken_of(bundle, ctx).get((m.get("target_field_path"), m.get("run_id")))
+    if hit is None or label_value_problem(m["target_field_path"], hit["value"]) is not None:
+        return None
+    return fill_rule_of(hit), hit["value"], [], []
+
+
+def fill_rule_of(hit: Mapping) -> str:
+    """The rule a filled label fills by: :data:`EVIDENCE_RULE_ID` for a bare-number history the beamtime's other
+    written forms settle, else :data:`FILL_RULE_ID`."""
+    return EVIDENCE_RULE_ID if (hit.get("said") or {}).get("by_evidence") else FILL_RULE_ID
+
+
+def _run_candidates(bundle: Mapping, ctx: Mapping) -> dict[str, dict[str, list[Mapping]]]:
+    """``{run id: {statement key: [its own candidates]}}``, read once per fill context."""
+    hit = ctx.get("_labels_cands") if isinstance(ctx, Mapping) else None
+    if hit is None:
+        cands = {c["candidate_id"]: c for c in bundle.get("candidates") or ()}
+        hit = {}
+        for r in bundle.get("runs") or ():
+            mine = hit.setdefault(r["run_id"], {})
+            for cid in r.get("candidate_ids") or ():
+                c = cands.get(cid)
+                if c is not None and c.get("statement_key"):
+                    mine.setdefault(c["statement_key"], []).append(c)
+        if isinstance(ctx, dict):
+            ctx["_labels_cands"] = hit
+    return hit
+
+
+def _fill_lines(bundle: Mapping, m: Mapping, hit: Mapping, ctx: Mapping) -> list[dict]:
+    """The file lines a filled label of run ``m["run_id"]`` was read from, as the run's own candidates hold them: the
+    electrode number and the sample name of its file name (a sample id), the filter its file name or scan header states
+    (a filter), the cycling token of its file name (a history): one line per locator and literal (the run's first file
+    that states it), at most :data:`_FILL_LINES`."""
+    rid, label = m.get("run_id"), hit["label"]
+    own = _run_candidates(bundle, ctx).get(rid) or {}
+    keys = {"sample_id": (ELECTRODE_KEY, "sample_name"), "filter": ("filter",), "history": HISTORY_KEYS}[label]
+    number = filter_number(str(hit["value"])[len("filter"):]) if label == "filter" else None
+    token = str((hit.get("said") or {}).get("token") or "").casefold()
+    out: list[dict] = []
+    for key in keys:
+        for c in own.get(key, ()):
+            for e in c.get("evidence") or ():
+                lit = e.get("literal_value")
+                if e.get("relation") not in (None, "supports") or lit in (None, ""):
+                    continue
+                if label == "filter" and filter_number(lit) != number:
+                    continue  # a reading the recorded filter outranks is not where this one was read
+                if label == "history" and str(lit).casefold() != token:
+                    continue
+                if label == "sample_id" and not str(e.get("locator") or "").startswith("filename"):
+                    continue
+                row = {"source_file": e.get("relative_path") or "(unlocated)", "locator": e.get("locator"),
+                       "quote": str(lit), "method_id": e.get("method_id") or c.get("rule_id")}
+                if all((x["locator"], x["quote"]) != (row["locator"], row["quote"]) for x in out):
+                    out.append(row)
+                if len(out) >= _FILL_LINES:
+                    return out
+    # 1.30.0: a history the beamtime's other written forms settle cites them too (another name, a logbook note)
+    for r in ((hit.get("said") or {}).get("by_evidence") or {}).get("lines") or ():
+        row = {"source_file": r.get("file") or "(unlocated)", "locator": r.get("locator"), "quote": str(r.get("quote")),
+               "method_id": EVIDENCE_RULE_ID}
+        if all((x["source_file"], x["locator"], x["quote"]) != (row["source_file"], row["locator"], row["quote"])
+               for x in out):
+            out.append(row)
+    return out
+
+
+#: the most file lines one filled label cites per run
+_FILL_LINES = 4
+
+
+def _fill_reason(hit: Mapping) -> str:
+    """What a filled label rests on, in a sentence (the question's own reason for its proposal)."""
+    said, label = hit.get("said") or {}, hit["label"]
+    if label == "sample_id":
+        where = (f"the electrode position the scientist gave ({said['position_from']})" if said.get("position_from") else
+                 "the number the grouping takes as the electrode, read beside one sample name")
+        return (f"one id per electrode: electrode {said.get('electrode')} of sample {said.get('sample')}, file-name "
+                f"position {said.get('position')} ({where}), scoped to this beamtime folder ({SAMPLE_ID_CONVENTION})")
+    if label == "filter":
+        got = ", ".join(said.get("from") or ()) or "the files"
+        return f"{hit['value']}: every reading of the group states that filter ({got}; bl15.filenames.filter_count.v1)"
+    if said.get("by_evidence"):
+        return str(said.get("number") or "").rstrip(".")
+    return f"the file-name token {said.get('token')!r} in words. {said.get('number') or ''}".strip()
+
+
+def label_fill_witnesses(bundle: Mapping, m: Mapping, ctx: Mapping) -> tuple[list[dict], str | None]:
+    """``(witnesses, note)`` of a label slot :data:`FILL_RULE_ID` filled, as the composer cites it: each file line it was
+    read from (the deterministic reader's literal at its locator), and in ``note`` what it rests on. Re-derived, never
+    trusted from the bundle."""
+    hit = _taken_of(bundle, ctx).get((m.get("target_field_path"), m.get("run_id")))
+    if hit is None:
+        return [], None
+    out = [{"source_type": "document", "source_file": row["source_file"], "locator": row["locator"],
+            "quote": row["quote"], "method": "deterministic_parser", "method_id": row["method_id"],
+            "relation": "supports"} for row in _fill_lines(bundle, m, hit, ctx)]
+    return out, (f"A condition label proposed from the files (question {hit['question_id']}): {_fill_reason(hit)}. "
+                 "Any answer to that question replaces it.")
+
+
+def label_fill_basis(bundle: Mapping, m: Mapping, ctx: Mapping) -> dict:
+    """What the end review binds a filled label by (``bundle.fill_evidence_sha256``): its proposal's question, group and
+    readings, and the file lines it was read from. Any change to them returns a reviewed label to ``filled``."""
+    hit = _taken_of(bundle, ctx).get((m.get("target_field_path"), m.get("run_id")))
+    if hit is None:
+        return {}
+    return {"question_id": hit["question_id"], "group_id": hit["group_id"],
+            "said": json.loads(json.dumps(hit.get("said") or {}, sort_keys=True, default=str)),
+            "lines": [[r["source_file"], r["locator"], r["quote"]] for r in _fill_lines(bundle, m, hit, ctx)]}
+
+
+def fill_reason(bundle: Mapping, m: Mapping, ctx: Mapping) -> str | None:
+    """The plain reason a filled label rests on (the end review shows it), or ``None``."""
+    hit = _taken_of(bundle, ctx).get((m.get("target_field_path"), m.get("run_id")))
+    return f"proposed from the files: {_fill_reason(hit)}" if hit else None
+
+
+def take_slots(bundle: dict) -> bool:
+    """1.30.0, on a save: add the label slot each label that fills now needs (:func:`taken`, reason
+    :data:`TAKEN_REASON`), and remove each such slot that no longer fills and that nothing names (no decision, review,
+    exposure, question or reading): a slot exists only to hold a fill or an answer. A slot keeps its id while it is
+    needed. Returns whether ``missing_values`` changed."""
+    want = taken(bundle)
+    named = {str((e.get("target") or {}).get("id")) for key in ("scientist_decisions", "exposures", "questions",
+                                                                "ai_interpretations")
+             for e in bundle.get(key) or () if isinstance(e, Mapping) and (e.get("target") or {}).get("kind") == "missing_value"}
+    named |= {str((i.get("target") or {}).get("id")) for d in B.review_decisions(bundle)
+              for i in d.get(B.REVIEW_ITEMS_KEY) or () if isinstance(i, Mapping)}
+    before = list(bundle.get("missing_values") or ())
+    keep, have, changed = [], set(), False
+    for m in before:
+        if is_label_slot(m):
+            k = (m["target_field_path"], m.get("run_id"))
+            if str(m.get("reason") or "").startswith(TAKEN_LEAD) and k not in want and str(m["value_id"]) not in named:
+                changed = True
+                continue
+            have.add(k)
+        keep.append(m)
+    numbers = [int(m["value_id"].split("-", 1)[1]) for m in before if re.fullmatch(r"miss-\d+", str(m.get("value_id")))]
+    n = max(numbers, default=0)
+    for (path, rid), hit in want.items():
+        if (path, rid) in have:
+            continue
+        reason = TAKEN_REASON.format(question=hit["question_id"], what=_SLOT_WHAT[hit["label"]])
+        slot = B._missing(n, rid, path, "run", reason, {}, frozenset())
+        slot["eligibility_for_official_record"] = slot_eligibility(B.STATE_MISSING, slot, None)
+        keep.append(slot)
+        have.add((path, rid))
+        n += 1
+        changed = True
+    if changed:
+        bundle["missing_values"] = keep
+    return changed
+
+
 # --- records ------------------------------------------------------------------------------------
 
 
@@ -2677,12 +3068,18 @@ def follows_link(gid: str, draft: Mapping, composition: Mapping, *, run_group: M
     if target_gid not in minted:
         stem = str(f.get("follows_run_key") or "").split("@", 1)[0]
         return None, None, f"the record it follows ({stem}, group {target_gid}) was not exported"
-    mine = ((draft.get("fields") or {}).get(SAMPLE_ID_PATH) or {}).get("value")
-    theirs = (((drafts.get(target_gid) or {}).get("fields") or {}).get(SAMPLE_ID_PATH) or {}).get("value")
+    mine_env = (draft.get("fields") or {}).get(SAMPLE_ID_PATH) or {}
+    theirs_env = ((drafts.get(target_gid) or {}).get("fields") or {}).get(SAMPLE_ID_PATH) or {}
+    mine, theirs = mine_env.get("value"), theirs_env.get("value")
     if mine is None or theirs is None or mine != theirs:
         return None, None, ("the two records do not carry the same sample id (basis same_sample_id)"
                             if mine is not None and theirs is not None else
                             "both records need a confirmed sample id (basis same_sample_id)")
+    if "inferred" in (mine_env.get("status"), theirs_env.get("status")):
+        # 1.30.0: a link carries no colour of its own, so a sample id filled by rule (yellow) is no basis for one until
+        # the scientist confirms it (an answer, or the end review's yes)
+        return None, None, ("both records need a confirmed sample id (basis same_sample_id): a sample id filled from "
+                            "the file names is confirmed by the end review or an answer")
     basis_said = {"run_numbers": "the run numbers", "start_times": "the file-creation instants"}.get(
         f.get("order_basis"), "the run numbers")
     link = {"rel": FOLLOWS_REL, "target": minted[target_gid], "basis": FOLLOWS_BASIS,

@@ -207,7 +207,7 @@ def test_annotate_apply_stores_the_quote_check_and_a_deterministic_reading_pass_
     assert done["applied"] and done["interpretations"] == 1 and done["quote_check"]["failed"] == 0
     assert all("content_sha256" not in r and "lines" not in r for r in done["quote_check"]["results"])  # stored only
     b = M.load(bdir)
-    assert b["format_version"] == B.FORMAT_VERSION == "1.29.0" and b["fill_rule_set"] == B.FILL_RULE_SET == 9
+    assert b["format_version"] == B.FORMAT_VERSION == "1.30.0" and b["fill_rule_set"] == B.FILL_RULE_SET == 10
     assert B.validate_bundle(b) == []
     [i] = _readings_of(b, _value(b, ENV))
     qc = i["quote_check"]
@@ -547,7 +547,9 @@ def test_an_electrolyte_name_carrying_a_concentration_never_fills(bdir, src):
 
 def test_an_electrolyte_read_as_a_whole_is_offered_unsplit_and_never_fills(bdir, src):
     """A finding about the electrolyte as a whole is offered, unsplit, on its name and its concentration (§20): splitting
-    it is the scientist's step, so it fills neither. A finding naming the name itself does."""
+    it is the scientist's step, so it fills neither. A finding naming the name itself does. (1.30.0 splits only one plain
+    statement whose name is a formula: "SYN acid" is none, so this one is still unsplit;
+    ``test_local_import_electrolyte_split`` pins the split.)"""
     _apply(bdir, src, _finding("context.electrochemistry.electrolyte", "0.1 M SYN acid", 20))
     b = M.load(bdir)
     name = _value(b, "context.electrochemistry.electrolyte.name")
@@ -1062,7 +1064,7 @@ def test_the_rules_and_their_texts():
     assert set(schema["$defs"]["fill"]["properties"]["rule_id"]["enum"]) == set(B.FILL_RULES)
     qc = schema["$defs"]["ai_interpretation"]["properties"]["quote_check"]
     assert qc["properties"]["checker"]["enum"] == [B.QUOTE_CHECKER_ID] and "reading_sha256" in qc["required"]
-    assert B.FILL_RULE_SET == 9 and B.FORMAT_VERSION == "1.29.0" and "1.19.0" in B.CHANGES_ADDED_IN
+    assert B.FILL_RULE_SET == 10 and B.FORMAT_VERSION == "1.30.0" and "1.19.0" in B.CHANGES_ADDED_IN
     assert "inferred" in B.FILL_READING_STATED_RULE and ". " not in B.FILL_READING_STATED_RULE
 
 

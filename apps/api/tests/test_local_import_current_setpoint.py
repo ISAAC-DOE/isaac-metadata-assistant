@@ -82,7 +82,7 @@ def test_the_current_setpoint_is_a_run_scope_local_answer_field_new_in_1_7_0():
     assert CURRENT == "context.electrochemistry.current_setpoint_mA_cm2"
     assert B.LOCAL_ANSWER_FIELDS[CURRENT] == B.LOCAL_ANSWER_FIELDS[POT] == "run"
     assert CURRENT in B._writable_paths() and B.WRITABLE_ADDED_IN["1.7.0"] == frozenset({CURRENT})
-    assert B._VERSION_ORDER.index("1.7.0") == B._VERSION_ORDER.index(B.FORMAT_VERSION) - 22  # 1.29.0 answers worth a check, confirmed (DEC-109), 1.28.0 anchored knowledge (DEC-107), 1.27.0 common sense (DEC-106), 1.26.0 the counter deduced from a file sequence (DEC-105), 1.25.0 the skill-friction findings (DEC-103), 1.24.0 answers carry over (DEC-102), 1.23.0 groups and curves taken by rule (DEC-101), 1.22.0 guesses (DEC-100), 1.21.0 the end review (DEC-99), 1.20.0 the folder, people and held-potential fills (DEC-98), 1.19.0 the checked readings (DEC-97), 1.18.0 the filled state (DEC-96), 1.8.0 bounds, 1.9.0 `last`, 1.10.0 vocabulary requests, 1.11.0 quick merges, 1.12.0 scan notes, 1.13.0 MERGE-folder outputs: none writable, 1.14.0 audit import rules, 1.15.0 export-anyway decision, 1.16.0 second audit import rules, 1.17.0 consents and reads that write nothing
+    assert B._VERSION_ORDER.index("1.7.0") == B._VERSION_ORDER.index(B.FORMAT_VERSION) - 23  # 1.30.0 the electrolyte split, 1.29.0 answers worth a check, confirmed (DEC-109), 1.28.0 anchored knowledge (DEC-107), 1.27.0 common sense (DEC-106), 1.26.0 the counter deduced from a file sequence (DEC-105), 1.25.0 the skill-friction findings (DEC-103), 1.24.0 answers carry over (DEC-102), 1.23.0 groups and curves taken by rule (DEC-101), 1.22.0 guesses (DEC-100), 1.21.0 the end review (DEC-99), 1.20.0 the folder, people and held-potential fills (DEC-98), 1.19.0 the checked readings (DEC-97), 1.18.0 the filled state (DEC-96), 1.8.0 bounds, 1.9.0 `last`, 1.10.0 vocabulary requests, 1.11.0 quick merges, 1.12.0 scan notes, 1.13.0 MERGE-folder outputs: none writable, 1.14.0 audit import rules, 1.15.0 export-anyway decision, 1.16.0 second audit import rules, 1.17.0 consents and reads that write nothing
     assert B._added_since("1.6.0") == frozenset({CURRENT}) and B._added_since("1.7.0") == frozenset()
     assert not Q._is_shared(CURRENT)  # never asked once for the whole beamtime
     # DEC-92: no companion gate — the schema declares no reference for a current density
@@ -109,7 +109,10 @@ def test_every_run_has_a_missing_value_and_nothing_is_defaulted(grouped):
 
 
 def test_current_setpoint_value_ids_come_after_every_older_fields_ids(grouped):
-    ms = M.load(grouped)["missing_values"]
+    from isaac_api.local_import import labels as L
+
+    # 1.30.0: a condition label's slot is added by a save (labels.take_slots), after the import numbered every field
+    ms = [m for m in M.load(grouped)["missing_values"] if not L.is_label_slot(m)]
     nums = {m["target_field_path"]: [] for m in ms}
     for m in ms:
         nums[m["target_field_path"]].append(int(m["value_id"].split("-")[1]))

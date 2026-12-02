@@ -144,7 +144,9 @@ def test_consolidate_composes_each_live_group_once_and_reads_the_decision_log_a_
         Q.minimum_answers_for_one_group(payload, big, bundle_dir=grouped, reports=reports)
         assert counted.compose == live, "the minimum composed again what consolidate already had"
         reads[copies] = counted.log_reads
-    assert reads[1] == reads[10] <= 8, reads
+    # 1.30.0: 10, not 8: the condition labels the files settle (labels.taken) and the records' label fills each read
+    # the log once more; still a fixed count, the same at 1x and 10x
+    assert reads[1] == reads[10] <= 10, reads
 
 
 def test_the_minimum_composes_again_only_a_group_whose_approved_processing_it_reads(processed, monkeypatch):
