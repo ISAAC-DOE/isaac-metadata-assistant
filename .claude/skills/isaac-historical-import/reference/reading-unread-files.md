@@ -89,6 +89,13 @@ reference electrode, and which scans to leave out. A skim misses them. So:
 - **Curation notes are scan notes.** "Discard the first scan", "start from scan #5", "only scans 1-8
   usable", "ignore scan 8 (went to open circuit)", "the potentiostat jumped to 2.5 V": write each as a
   `scan_note` finding (below). Processing applies them when it decides which scans to keep.
+- **A remark runs on.** A Notes cell is often continued by free lines below it, outside the table: read on
+  from every remark until the section's next run row (its Step / File Number) or the next heading, and
+  write a finding for each line that says how a run went ("again the potentiostat changed to 1.8 V, I
+  cannot change it any longer … we continue with the following step"). Say which run it is about: a line
+  between two rows may concern the run above (what happened during it) and the run below (the state it
+  started in); write it for each run it names or implies, quoting the line itself. A remark question then
+  quotes every line, not only the cell.
 - **Scan headers and alignment files.** Read the SPEC files' `#C` comment lines and the alignment
   file's "mono reset" lines: they say when the energy or the sample changed.
 - **What fits no field** (a sample history, a beam dump, a changed detector setting): tell the scientist,

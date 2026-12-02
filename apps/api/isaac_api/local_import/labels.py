@@ -509,6 +509,144 @@ def history_by_evidence(literal: str, evidence: Mapping[int, Mapping[str, Sequen
                     f"{n} cycles ({EVIDENCE_RULE_ID}, yellow).")}
 
 
+# --- 1.32.0 (loop 3 of the 2 Dec 2026 audit): the history the run's OWN logbook step row words -------------------------
+#
+# Measured on a real beamtime: runs named ``after1stCycling_..._step05`` and ``after2ndCycling_..._step07`` whose sample's
+# logbook section has one row per step (Step 5 ... Step 12, File Number empty) saying "(after 1200mV cycling)" and
+# "(after 1500mV cycling)". The file name's stage word says which cycling only by its order; the row says what it was.
+# Where ONE row of the run's own sample section names the step its file name carries and states the cycling once with a
+# unit on the token's own side, the history is worded from the row (:data:`STEP_ROW_RULE_ID`, yellow), the row quoted
+# as its witness. Anything less certain (no such row, two rows, a row naming another run, two cyclings, another side,
+# no unit) leaves the history proposed and filled exactly as before.
+
+STEP_ROW_RULE_ID = "isaac.fill.condition_label_by_step_row.v1"
+_STEP_TOKEN = re.compile(r"(?i)step0*(\d+)")
+#: the cycling a row states WITH a unit, on its side: "after 1200mV cycling", "after 1.5 V CV", "after cycling up to 1500 mV"
+_ROW_CYCLING = re.compile(
+    r"(?i)\b(?P<side>before|after)\s+(?:(?P<n>\d+(?:\.\d+)?)\s*(?P<u>mV|V)\b[\s-]*(?:CVs?|cycl\w*)\b"
+    r"|(?:cycl\w*|CVs?)\s+(?:up\s+)?to\s+(?P<n2>\d+(?:\.\d+)?)\s*(?P<u2>mV|V)\b)")
+#: every side a row writes beside cycling or a CV, a unit or not ("before cycling", "after 1200mV cycling")
+_ROW_SIDES = re.compile(r"(?i)\b(before|after)\b[^()\n.;]{0,24}?(?:cycl\w*|\bCVs?\b)")
+
+
+def _row_cycling(text: str) -> tuple[str, int] | None:
+    """``(side, mV)`` of the ONE cycling a logbook row states with a unit, else ``None`` (none, two, or a side another
+    mention of cycling in the row contradicts)."""
+    got = set()
+    for m in _ROW_CYCLING.finditer(text):
+        mv = _millivolts(m.group("n") or m.group("n2"), m.group("u") or m.group("u2"))
+        if mv is None:
+            return None
+        got.add((m.group("side").casefold(), mv))
+    sides = {m.group(1).casefold() for m in _ROW_SIDES.finditer(text)}
+    if len(got) != 1 or sides != {next(iter(got))[0]}:
+        return None
+    return next(iter(got))
+
+
+def step_row_index(bundle: Mapping) -> dict[str, dict]:
+    """``{run id: {step, side, mv, row, heading}}``: the ONE logbook Step row (``experiment.logbook_step_rows``, 1.32.0)
+    of the run's own sample section that names the step its file name carries, where that row states the cycling once
+    with a unit (:func:`_row_cycling`). The run's section is the one heading, over every logbook of the bundle, whose
+    number is the run's sample number (its ``group_token``) and whose sample codes its file name carries, and every File
+    Number row there names runs of that sample only. Refused for the run (absent): no or several step tokens in its
+    name, no or several such sections, no or several rows of that step there, a row naming another run's file number,
+    another row naming the run's own, or a row that states no cycling, or two, with a unit."""
+    from . import grouping as G
+    from .reading_tie import heading_codes, label_key
+
+    exp = bundle.get("experiment") or {}
+    rows = [r for r in exp.get("logbook_step_rows") or () if isinstance(r, Mapping) and isinstance(r.get("step"), int)
+            and isinstance(r.get("line"), int)]
+    if not rows:
+        return {}
+    heads: list[tuple[Any, int, int | None, str]] = []  # (source, heading line, next heading line, text)
+    for sec in exp.get("logbook_sections") or ():
+        hs = sorted((h["line"], str(h.get("text") or "")) for h in sec.get("headings") or ()
+                    if isinstance(h, Mapping) and isinstance(h.get("line"), int))
+        for k, (line, text) in enumerate(hs):
+            heads.append((sec.get("source_id"), line, hs[k + 1][0] if k + 1 < len(hs) else None, text))
+
+    def section_of(r: Mapping):
+        for h in heads:
+            if h[0] == r.get("source_id") and h[1] < r["line"] and (h[2] is None or r["line"] < h[2]):
+                return h
+        return None
+
+    rows_in: dict[tuple, list[Mapping]] = {}
+    for r in rows:
+        h = section_of(r)
+        if h is not None:
+            rows_in.setdefault(h[:2], []).append(r)
+    runs = [r for r in bundle.get("runs") or () if isinstance(r, Mapping)]
+    sample_of_number: dict[int, set] = {}
+    for r in runs:
+        if isinstance(r.get("legacy_number"), int):
+            sample_of_number.setdefault(r["legacy_number"], set()).add(B.sample_token_number(r.get("group_token")))
+    out: dict[str, dict] = {}
+    for run in runs:
+        stem = PurePosixPath(str(run.get("stem") or "")).name
+        tokens = G._stem_tokens(stem)
+        steps = {int(m.group(1)) for t in tokens if (m := _STEP_TOKEN.fullmatch(t))}
+        number = B.sample_token_number(run.get("group_token"))
+        if len(steps) != 1 or len([t for t in tokens if _STEP_TOKEN.fullmatch(t)]) != 1 or number is None:
+            continue
+        step, codes = next(iter(steps)), {label_key(t) for t in tokens}
+        mine = [h for h in heads if B.heading_sample_number(h[3]) == number and heading_codes(h[3]) <= codes]
+        if len(mine) != 1:
+            continue
+        head = mine[0]
+        here = rows_in.get(head[:2]) or []
+        if any(r.get("file_number") is not None and sample_of_number.get(r["file_number"], {number}) != {number}
+               for r in here):
+            continue  # a row of this section names another sample's run: not this sample's section
+        named = [r for r in here if r["step"] == step]
+        legacy = run.get("legacy_number")
+        if len(named) != 1 or (named[0].get("file_number") is not None and named[0]["file_number"] != legacy):
+            continue
+        if isinstance(legacy, int) and any(r is not named[0] and r.get("file_number") == legacy for r in rows):
+            continue
+        said = _row_cycling(str(named[0].get("text") or ""))
+        if said is None:
+            continue
+        out[str(run.get("run_id"))] = {"step": step, "side": said[0], "mv": said[1], "row": dict(named[0]),
+                                       "heading": head[3]}
+    return out
+
+
+def history_by_step_row(literal: str, run_ids: Sequence[str], index: Mapping[str, Mapping]) -> dict | None:
+    """``{wording, why, line}`` of a cycling token whose every run reads ONE cycling from its own step row
+    (:func:`step_row_index`) on the token's side: a stage word (``after1stCycling``) or a bare number the row writes
+    with its unit (``after1200Cycling``, the row 1200 mV). ``None`` otherwise, and for a token that writes its unit."""
+    m = _HISTORY.fullmatch(str(literal or "").strip())
+    if m is None or history_words(literal) is None or not run_ids:
+        return None
+    what, side = m.group("what").strip("_- "), m.group("side").casefold()
+    if _UNIT_IN_TOKEN.fullmatch(what):
+        return None  # the token writes its unit itself: it settles its own wording
+    hits = [index.get(str(r)) for r in run_ids]
+    if any(h is None for h in hits) or len({(h["side"], h["mv"]) for h in hits}) != 1 or hits[0]["side"] != side:
+        return None
+    mv = hits[0]["mv"]
+    if _BARE_NUMBER.fullmatch(what) and int(what) != mv:
+        return None
+    row = hits[0]["row"]
+    # the quote is the cell that states the cycling, as written, at its own line (1.32.0 ``cells``); else the row's text
+    cell = next((c for c in row.get("cells") or () if isinstance(c, Mapping) and _ROW_CYCLING.search(str(c.get("text")))),
+                None)
+    text = str(cell["text"]) if cell else " ".join(str(row.get("text") or "").split())
+    quote = text if len(text) <= _QUOTE_MAX else text[:_QUOTE_MAX - 1] + "…"
+    at = cell.get("line") if cell and isinstance(cell.get("line"), int) else row.get("line")
+    locator = f"line {at} {row.get('locator')} (Step {hits[0]['step']})"
+    steps = sorted({h["step"] for h in hits})
+    wording = f"{side} cycling up to {mv} mV"
+    return {"wording": wording, "steps": steps, "heading": hits[0]["heading"],
+            "line": {"file": row.get("relative_path") or "(the logbook)", "locator": locator, "quote": quote},
+            "why": (f"Your file name says {literal!r} and step {', '.join(map(str, steps))}; the logbook row for that "
+                    f"step in {hits[0]['heading']!r} ({row.get('relative_path') or 'the logbook'}, {locator}) says "
+                    f"{quote!r}, so it is read as {wording} ({STEP_ROW_RULE_ID}, yellow).")}
+
+
 def history_settled(literal: str) -> bool:
     """1.30.0: whether the token settles its own wording, by :func:`history_reading`'s own test: every reading of a
     token whose number is BARE (``after1500Cycling``) ends "say which" (mV or cycles is the scientist's call, whatever
@@ -1555,6 +1693,27 @@ def proposals(bundle: Mapping, groups: Sequence[Mapping] | None = None) -> list[
         by_history.setdefault(f.history_canon, []).append(
             {"group_id": f.gid, "run_ids": list(f.runs), "value": wording, "fill": {},
              "said": said, "first_file": f.stems[0]})
+    # 1.32.0 (loop 3): a token whose every record reads ONE cycling from its runs' own logbook step rows is worded from
+    # them (STEP_ROW_RULE_ID); all or none of a token's records, and never two stage words of one sample read the same
+    steps = step_row_index(bundle) if by_history else {}
+    by_row: dict[str, dict] = {}
+    for canon, its in by_history.items() if steps else ():
+        got = [history_by_step_row(its[0]["said"]["token"], item["run_ids"], steps)
+               if not item["said"].get("by_evidence") else None for item in its]
+        if all(got) and len({g["wording"] for g in got}) == 1:
+            by_row[canon] = {"got": got, "samples": {B.sample_token_number(r.get("group_token"))
+                                                     for r in bundle.get("runs") or ()
+                                                     if r.get("run_id") in {x for i in its for x in i["run_ids"]}}}
+    worded: dict[tuple, set] = {}
+    for canon, hit in by_row.items():
+        for n in hit["samples"]:
+            worded.setdefault((n, hit["got"][0]["wording"]), set()).add(canon)
+    for canon, hit in by_row.items():
+        if any(len(worded[(n, hit["got"][0]["wording"])]) > 1 for n in hit["samples"]):
+            continue  # two stage words of one sample would read the same cycling: the names say they differ
+        for item, g in zip(by_history[canon], hit["got"]):
+            item["value"], item["said"]["number"] = g["wording"], g["why"]
+            item["said"]["by_step_row"] = {"steps": g["steps"], "heading": g["heading"], "line": g["line"]}
     for canon, its in by_history.items():
         # review minor (slice 5d, finding 12): ONE wording per question. When the scientist already worded this token
         # for some of its groups (an earlier proposal, a regroup since), the groups proposed now read the same: their
@@ -1628,7 +1787,7 @@ def _fills(ctx: _Ctx, p: Mapping, item: Mapping, naming_settled: bool) -> bool:
     if label == "filter" and said.get("overruled") and not said.get("by_rate"):
         return False  # 1.31.0 (loop 2): unless the I0 count rate settles it (FILTER_RATE_RULE_ID)
     if label == "history" and (said.get("wording_from_answer") or not (
-            history_settled(str(said.get("token") or "")) or said.get("by_evidence"))):
+            history_settled(str(said.get("token") or "")) or said.get("by_evidence") or said.get("by_step_row"))):
         return False
     if label_value_problem(p["path"], item.get("value")) is not None:
         return False
@@ -2926,6 +3085,8 @@ def fill_rule_of(hit: Mapping) -> str:
     said = hit.get("said") or {}
     if said.get("by_rate"):
         return FILTER_RATE_RULE_ID  # 1.31.0 (loop 2): the filter the I0 count rate settles
+    if said.get("by_step_row"):
+        return STEP_ROW_RULE_ID  # 1.32.0 (loop 3): the history the run's own logbook step row words
     return EVIDENCE_RULE_ID if said.get("by_evidence") else FILL_RULE_ID
 
 
@@ -2957,6 +3118,9 @@ def _fill_lines(bundle: Mapping, m: Mapping, hit: Mapping, ctx: Mapping) -> list
     number = filter_number(str(hit["value"])[len("filter"):]) if label == "filter" else None
     token = str((hit.get("said") or {}).get("token") or "").casefold()
     out: list[dict] = []
+    # 1.32.0 (loop 3): the step row a history is worded from is always cited, after the token
+    step_line = ((hit.get("said") or {}).get("by_step_row") or {}).get("line")
+    cap = _FILL_LINES - (1 if step_line else 0)
     for key in keys:
         for c in own.get(key, ()):
             for e in c.get("evidence") or ():
@@ -2973,8 +3137,18 @@ def _fill_lines(bundle: Mapping, m: Mapping, hit: Mapping, ctx: Mapping) -> list
                        "quote": str(lit), "method_id": e.get("method_id") or c.get("rule_id")}
                 if all((x["locator"], x["quote"]) != (row["locator"], row["quote"]) for x in out):
                     out.append(row)
-                if len(out) >= _FILL_LINES:
-                    return out
+                if len(out) >= cap:
+                    break
+            if len(out) >= cap:
+                break
+        if len(out) >= cap:
+            break
+    if step_line:
+        out.append({"source_file": step_line.get("file") or "(unlocated)", "locator": step_line.get("locator"),
+                    "quote": str(step_line.get("quote")), "method_id": STEP_ROW_RULE_ID})
+        return out
+    if len(out) >= _FILL_LINES:
+        return out
     # 1.30.0: a history the beamtime's other written forms settle cites them too (another name, a logbook note)
     for r in ((hit.get("said") or {}).get("by_evidence") or {}).get("lines") or ():
         row = {"source_file": r.get("file") or "(unlocated)", "locator": r.get("locator"), "quote": str(r.get("quote")),
@@ -3002,7 +3176,7 @@ def _fill_reason(hit: Mapping) -> str:
     if label == "filter":
         got = ", ".join(said.get("from") or ()) or "the files"
         return f"{hit['value']}: every reading of the group states that filter ({got}; bl15.filenames.filter_count.v1)"
-    if said.get("by_evidence"):
+    if said.get("by_evidence") or said.get("by_step_row"):
         return str(said.get("number") or "").rstrip(".")
     return f"the file-name token {said.get('token')!r} in words. {said.get('number') or ''}".strip()
 

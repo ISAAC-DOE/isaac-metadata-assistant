@@ -376,9 +376,11 @@ Ask: approve (with a QC status), reject, or needs changes.
 - One approved result per group. Approving a second is refused: withdraw the first (`reject` or `defer` on it), then approve the other.
 
 **Their quick beamtime merge** (block `scientist_quick_merges`, line `quick_merge_agreement`, in the normal
-`show processing-result` view, the `list processing-results` row and the review page's curve section): a ROUGH reference only.
-The scientists said those merges may not be rigorous. Say its verdict ("your quick merge at the beamline differs
-from ISAAC's by …"). Never call it the answer key, never say ISAAC's curve is wrong because it differs, never offer to approve it.
+`show processing-result` view, the `list processing-results` row and the review page's curve section): the scientist's
+own merges, the independent answer key ISAAC's curve is compared with. It is never truth for the record: it never goes
+into a record, is never approved in place of ISAAC's curve, and a difference alone makes neither curve wrong (the
+scientists said those merges may not be rigorous). Say its verdict ("your quick merge at the beamline differs from
+ISAAC's by …") and look at a difference with them; never offer to approve it.
 
 ### If evidence arrives after a curve was approved
 

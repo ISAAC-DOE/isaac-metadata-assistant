@@ -33,7 +33,7 @@ ISAAC's own code reads the files on this computer. You read only what code canno
 3. **A printed command with `<placeholders>` is a template.** Fill it from their answer; never run it as it is.
 4. **Resolve by common sense, yellow; ask only what nothing indicates or what is evenly split** (DEC-106): the scale when the logbook names none or two,
    the convention when the notes say both words, the dose question, an absorber with two edges, anything deferred. What a rule
-   filled, guessed, carried over or took is not asked: it goes to the review. Never default a temperature, a reaction, an electrolyte or a name.
+   filled, guessed, carried over or took is not asked: it goes to the review. An optional fact nobody stated (a cell type, a pH, a data owner) is never asked: it waits in the review page's "add if you know" block (Step 10). Never default a temperature, a reaction, an electrolyte or a name.
 5. **A reading is evidence; mark its strength honestly.** A stated reading whose quote checks fills its field green; an
    inferred one fills it as a yellow guess ("my reading of the files suggests", never "the files say"), shown apart in
    the review and before upload. Calling an inference `stated` makes a guess look certain. No reading settles a conflict.
@@ -124,7 +124,7 @@ Read `reference/reading-unread-files.md`. `<isaac> bundle list <bundle> unread -
 - A filled ISAAC metadata sheet in the folder: ask whether it is theirs and to use it (`reference/template-and-own-sheet.md`).
 - **What a logbook usually answers.** Look for each, and report what you found field by field:
   - the samples, and each sample's material and form · the electrolyte and its pH · cycling;
-  - the potentials and their scale (RHE, Ag/AgCl, …) · notes on which scans to use;
+  - the potentials and their scale (RHE, Ag/AgCl, …) · notes on which scans to use · every remark on how a run went, read on to the section's next run row or heading (reading-unread-files.md);
   - the environment: only what the logbook STATES. Never infer operando or in situ yourself: the code fills held runs (yellow);
   - who produced the data (the PI's full name, the group).
 - Write every finding to ONE findings file, naming only fields `<isaac> bundle fields <bundle>` lists. Strength `stated` only when the quote
@@ -171,7 +171,7 @@ Keep `reference/grouping-and-processing.md` open ("Processing"). Athena is never
 6. **The curves taken, in one message:** how many, a short table (sample and condition, scans kept and dropped with why, edge
    position), two or three plots opened with Read. Approve only if they ask (`--qc-status`: their word said back, never the verdict).
 7. **Then each curve that needs a look, with its plot.** Say the reason in the result's own sentence, the energy reference, and each dropped scan with why. Ask approve / reject / needs changes. A `warn` is theirs to accept.
-8. **Their quick beamtime merge** (`scientist_quick_merges`): a ROUGH reference only, never the answer key.
+8. **Their quick beamtime merge** (`scientist_quick_merges`): their own merges, the independent answer key ISAAC's curve is compared with; never a result for the record, never approved in its place (`reference/grouping-and-processing.md`).
 9. **A calibration shift** (`approve_calibration --element --edge`; legacy results only): before asking the element and edge,
    say how many scans show a reference edge and the shift it would apply; never ask when no reference is proposed. No answer, no shift.
 10. **Evidence that arrives after an approval** (a scan note, an override, a dose answer) does not change the approved curve. Tell the scientist, re-process the group, show the new curve, and approve it only on their yes.
@@ -182,8 +182,8 @@ Always say: **the processing protocol is a draft until the ISAAC processing revi
 
 Read `reference/questions-and-decisions.md` (including answers worth a check). Use `<isaac> bundle questions <bundle> --blocking-only --limit 10`, never the raw list.
 What a rule filled, guessed or carried over is not in it: it waits for the review (Step 10). Each question has `ask`, `answer` (its options),
-`suggested` (in plain words), the full `text`, `hints`, a `context` (the lines, values and plots to show with it; never
-the answer) and an `answer_command` template; the page has `minimum_for_one_group`, `groups_held` (each held group, the question that frees it) and the counts. Work from the JSON, not `--plain`.
+`suggested` (in plain words), the full `text`, `hints`, a `context` (the lines, values and plots to show with it;
+never the answer) and an `answer_command` template; the page has `minimum_for_one_group`, `groups_held` (each held group, the question that frees it) and the counts. Work from the JSON, not `--plain`.
 
 1. **What the records cannot go out without.** The blocking questions, numbered, one line each, as a yes/no or a pick.
    - Start from `minimum_for_one_group`: its `questions`, then its `unasked_required`, then its `plus_decisions`.
@@ -194,7 +194,7 @@ the answer) and an `answer_command` template; the page has `minimum_for_one_grou
    three set-points as the files write them and the checked quote that shows they were electrochemical. Record their
    word (operando, in_situ, or per_run when it differs): `--question <Q> --decision set_environment_convention --value <it>`.
 3. **Values still proposed, not filled** (an absorber, condition labels still asked, start times), in ONE message: ask "yes to all", or what to change. Labels the files settle are filled yellow and wait for the end review, never here: `reference/condition-labels.md`; start times: `reference/start-times-and-clock.md`.
-4. **The rest, only if they want it:** optional questions; the template for facts that differ from run to run.
+4. **Optional questions are not asked.** They wait in the review page's "add if you know" block (Step 10). The template for facts that differ from run to run only when they ask for it.
 
 - **Closed lists.** Map their words to one allowed value, say it back ("in situ → `in_situ`, right?"), record on their yes.
   **"I don't know" on a required field:** first say what it costs ("without it, these N records cannot be exported") and offer the template or a colleague who knows. If they still don't know: `defer`. Do not re-ask a deferred question.
@@ -214,7 +214,7 @@ of every record, green certain, yellow my guess or worked out, red needs you, gr
 - `nothing_validated`, or `review` (`--json` or `--html`, which still writes the page) exit 1 "built no record": no group is confirmed or taken yet (is the counter question open?): back to Step 5. Explain the verdicts from `by_reason`, `missing_required_by_field` and `not_exportable_first`, in plain words, with
   the exact fix. Then go back to the step that fixes it (a `processing_fix` means the curve needs approval: Step 6).
 - Say each kind of `warnings` item in words, with its count (only 5 warnings show by default; `validate --full` lists all).
-  A warning means the record goes out WITHOUT something. Ask the question it names (and the set-point when `also_needs` is set, with `also_command`).
+  A warning means the record goes out WITHOUT something. Ask only what tells records apart or what disagrees, when Step 7 did not already ask it: a potential and its scale (with the set-point when `also_needs` is set, `also_command`), two sources that disagree. An optional fact nobody stated (cell type, pH, data owner, a word waiting on the vocabulary) is never asked, even when the warning says "Ask the scientist": it is in the page's "add if you know" block (`optional_additions`), pointed to once at Step 10.
   Run a command only with their answer. Never edit a draft or relax a check.
 
 ## Step 9 · Export
@@ -233,9 +233,9 @@ Read `reference/records-and-validation.md` ("The end review"). After `build-reco
    it reached; the groupings and curves taken by rule (`groupings`, `curves`); the scans kept and dropped, with why. Show
    ALL of it in ONE message, by field, no ids, the page beside it. **Guesses first**, each with its quote.
 2. Ask: "Does all of this look right, or what should change? Your yes also approves these curves (QC status valid) and
-   these groupings." Say `warned_curves.ask` and each `common_sense` note and logbook remark as it is. A remark the processing already carried out (`remarks_done`, "done: scan 1 left out") is in the yes: say it, never ask it. Each other remark is ONE item of `remark_decisions` over all its records: ask its `ask` once; keep = write `keep.targets` to `keep.targets_file`, one per line, then `keep_command` with their QC status and words; leave out = the same with `leave_out`; each command carries the listing's version, so review again after each decision (`reference/records-and-validation.md`). The yes approves none of them.
+   these groupings." Say `warned_curves.ask` (curves the yes keeps with their warning), ask `curves_waiting.ask` once (curves a warning keeps out of their record: the page's "Left for you"), and say each `common_sense` note and logbook remark as it is. A remark the processing already carried out (`remarks_done`, "done: scan 1 left out") is in the yes: say it, never ask it. Each other remark is ONE item of `remark_decisions` over all its records: ask its `ask` once; keep = write `keep.targets` to `keep.targets_file`, one per line, then `keep_command` with their QC status and words; leave out = the same with `leave_out`; each command carries the listing's version, so review again after each decision (`reference/records-and-validation.md`). The yes approves none of them. Then say `optional_additions.ask` once (the page's "add if you know" block; it blocks nothing). Ask none of its items; record one they volunteer like any answer.
    On their yes: run its `next` command (`--accept --by "<name>" --listing <digest>`, a preview), then the same with `--apply`; it is refused if the values changed since you
-   showed them. Yes to some fields only: `bundle review --field <each>` (repeatable) and accept that listing. A value to change: `decide` it. A scan to
+   showed them. `next` covers only what the yes approves; `warned_curves`, `curves_waiting` and `next` must match the page, else run `bundle review` again before asking. Yes to some fields only: `bundle review --field <each>` (repeatable) and accept that listing. A value to change: `decide` it. A scan to
    keep or drop instead: Step 6.3 (`set_scan_decision`, re-process, approve the new curve on their yes).
 3. Then `build-records` (and `bundle review` again, `--html` too), `validate` and `export`, so the records carry it.
 4. **The final check.** `<isaac> bundle upload <records> --dry-run --bundle <bundle>`. It lists the guesses, deductions,

@@ -76,7 +76,7 @@ def _accept(bdir: Path, **kw) -> dict:
 
 
 def test_the_format_is_1_21_0_and_the_rule_set_is_unchanged():
-    assert B.FORMAT_VERSION == "1.31.0" == B._VERSION_ORDER[-1] and B.FILL_RULE_SET == 11  # 1.22.0: guesses (DEC-100)
+    assert B.FORMAT_VERSION == "1.32.0" == B._VERSION_ORDER[-1] and B.FILL_RULE_SET == 12  # 1.22.0: guesses (DEC-100)
     assert "1.21.0" in B.CHANGES_ADDED_IN and "review" in B.CHANGES_ADDED_IN["1.21.0"]
     assert B.REVIEW_DECISION in B.DECISIONS_BY_KIND["experiment"]
     # every registered rule has its plain words (1.23.0: the rules that take a group or a curve too, DEC-101)

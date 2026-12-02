@@ -100,7 +100,8 @@ Read `condition-labels.md` first.
 - The absorber needs a clear yes to the pair. "Probably" is not a yes.
 - A history label still asked: never say what its number means (mV or cycles). Offer the proposed wording; record theirs if they give one. (One the beamtime's other lines all read one way is filled yellow and waits for the end review.)
 
-**Message 4, only if they want it: the rest.** Optional questions; the template for facts that differ per run.
+**No message 4.** Optional questions are not asked: they wait in the review page's "add if you know" block
+(`optional_additions`, Step 10), pointed to once. The template for facts that differ per run only when they ask for it.
 
 - Conflicts with `affects_record: false` change no record. Give their count; do not ask them.
 - `informational` questions cannot reach a record. Mention their count once.
@@ -171,8 +172,8 @@ The context helps them answer. It is never the answer. Never record a value beca
   them to check it is the value held during that scan. A line that names no plain value is quoted with no value: ask for it.
 - **A beamtime-wide notes sentence** ("It is read only from a notes statement about the whole beamtime"): show the
   sentence and ask whether it applies to these runs. Answer all groups at once only if they say it applies to all.
-- **A cell named only in passing**: a notes line about something else gives no cell type. Show the line once and
-  ask "what cell was used?". Record `correct --value <their answer>`.
+- **A cell named only in passing**: a notes line about something else gives no cell type. A cell type is optional:
+  do not ask it; it waits in `optional_additions`. When the scientist names the cell, record `correct --value <their answer>`.
 - **A macro and a file name that state different set-points** (`macro_setpoint_disagrees`): read both aloud with the
   files. They say which is right: `confirm --value <one reading> --json`. Only this question settles it.
 - **No reading fits the field** (`readings_that_fit_the_field: 0`): `confirm` would be refused; the command is
