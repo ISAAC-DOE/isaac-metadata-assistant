@@ -446,7 +446,7 @@
         "logbook_sections": {
           "type": "array",
           "maxItems": 50,
-          "description": "1.28.0. Per logbook (beamtime_notes), the lines its `Sample N` headings are on: a reading whose quote is before the first heading (a protocol or general part) is about the whole beamtime even when scoped to runs, so a run cites its own section before it and never where its name or section contradicts it.",
+          "description": "1.28.0. Per logbook (beamtime_notes), the lines its `Sample N` headings are on: a reading whose quote is before the first heading (a protocol or general part) is about the whole beamtime even when scoped to runs, so a run cites its own section before it and never where its name or section contradicts it. 1.30.0: each heading's text too (headings).",
           "items": {
             "type": "object",
             "additionalProperties": false,
@@ -479,6 +479,29 @@
                 "items": {
                   "type": "integer",
                   "minimum": 1
+                }
+              },
+              "headings": {
+                "type": "array",
+                "maxItems": 2000,
+                "description": "1.30.0. Each Sample heading as written (its line and its text, at most 200 characters), so a section is known by the sample it names (a split electrolyte reading of a run's OWN section, isaac.fill.electrolyte_by_section.v1). A bundle imported before 1.30.0 keeps none.",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "line",
+                    "text"
+                  ],
+                  "properties": {
+                    "line": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "text": {
+                      "type": "string",
+                      "maxLength": 200
+                    }
+                  }
                 }
               }
             }
@@ -5017,6 +5040,10 @@
                   "where": {
                     "type": "string",
                     "maxLength": 600
+                  },
+                  "reading_sha256": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
                   }
                 }
               }

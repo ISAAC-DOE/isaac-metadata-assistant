@@ -2165,6 +2165,8 @@ MAX_REFERENCE_LINES = 500
 MAX_LOGBOOK_FILE_ROWS = 5000
 #: 1.28.0: the most logbooks, and sample headings per logbook, ``experiment.logbook_sections`` keeps
 MAX_LOGBOOK_SECTION_FILES, MAX_LOGBOOK_SECTIONS = 50, 2000
+#: 1.30.0: the longest heading text ``logbook_sections[].headings`` keeps
+MAX_HEADING_TEXT = 200
 
 
 def reference_scales(text: Any) -> set[str]:
@@ -2185,7 +2187,8 @@ def _logbook_lines(root: Path | None, manifest: Sequence[Mapping], sid_of: Mappi
 
     * 1.28.0 ``logbook_sections``: per logbook, the lines its ``Sample N`` headings are on, so a reading whose quote
       sits before the first heading (a protocol or general part) is known to be about the whole beamtime even when it
-      was scoped to runs (:func:`run_corroboration`).
+      was scoped to runs (:func:`run_corroboration`); 1.30.0 each heading's text too (``headings``), so a section is
+      known by the sample it names (:func:`own_section_reading`).
 
     ``(None, None, None)`` without ``root`` (nothing was read)."""
     if root is None:
@@ -2237,7 +2240,10 @@ def _logbook_lines(root: Path | None, manifest: Sequence[Mapping], sid_of: Mappi
         if kind == "beamtime_notes" and len(sections) < MAX_LOGBOOK_SECTION_FILES:
             sections.append({"source_id": sid_of.get(row["archive_path"]),
                              "relative_path": _safe_relative(row["archive_path"]),
-                             "heading_lines": headings[:MAX_LOGBOOK_SECTIONS]})
+                             "heading_lines": headings[:MAX_LOGBOOK_SECTIONS],
+                             # 1.30.0 (review I3): each heading as written, so a section is known by the sample it names
+                             "headings": [{"line": n, "text": lines[n - 1].strip()[:MAX_HEADING_TEXT]}
+                                          for n in headings[:MAX_LOGBOOK_SECTIONS]]})
         for number, line in enumerate(lines, start=1):
             scales = sorted(reference_scales(line))
             if (not scales and not VS_REFERENCE.search(line)) or len(out) >= MAX_REFERENCE_LINES:
@@ -3532,7 +3538,8 @@ def fill_context(bundle: Mapping, decision_of: Mapping | None = None) -> dict:
         **(_reading_context(bundle, source_of, labels_by_run) if apply else {"checked": {}, "checked_inferred": {}, "ai_field": {},
                                                              "run_sources": {}, "target_of": {}, "knowledge": {},
                                                              "knowledge_by_path": {}, "targets_at": {},
-                                                             "medium_words": {}, "heading_lines": {}}),
+                                                             "medium_words": {}, "heading_lines": {},
+                                                             "section_headings": {}, "finding_samples": {}}),
         "source_of": source_of,
         # D3 / D5: each run's own sample labels, and whether the beamtime has exactly one sample
         "sample_labels": labels_by_run if apply else {},
@@ -3742,9 +3749,23 @@ def _reading_context(bundle: Mapping, source_of: Mapping, labels_by_run: Mapping
             targets_at.setdefault((rid, path), []).append(key)
     heading_lines = {x.get("source_id"): [int(n) for n in x.get("heading_lines") or ()]
                      for x in (bundle.get("experiment") or {}).get("logbook_sections") or () if isinstance(x, Mapping)}
+    # 1.30.0 (review I3): each logbook's headings as written, and the samples each finding's runs belong to
+    section_headings = {x.get("source_id"): [(int(h.get("line")), str(h.get("text") or "")) for h in x.get("headings") or ()
+                                             if isinstance(h, Mapping) and isinstance(h.get("line"), int)]
+                        for x in (bundle.get("experiment") or {}).get("logbook_sections") or ()
+                        if isinstance(x, Mapping) and x.get("headings")}
+    sample_of = {r.get("run_id"): r.get("sample_id") for r in bundle.get("runs") or () if isinstance(r, Mapping)}
+    finding_samples: dict[tuple, set] = {}
+    for i in bundle.get("ai_interpretations") or ():
+        t = i.get("target") if isinstance(i, Mapping) else None
+        if isinstance(t, Mapping) and i.get("finding_id") and i.get("scope") == "runs":
+            rid = where.get((str(t.get("kind")), str(t.get("id"))), (None, None))[0]
+            if rid is not None:
+                finding_samples.setdefault(_finding_key(i), set()).add(sample_of.get(rid) or rid)
     return {"checked": checked, "checked_inferred": checked_inferred, "ai_field": ai_field, "run_sources": run_sources,
             "target_of": target_of, "knowledge": knowledge, "knowledge_by_path": knowledge_by_path,
-            "targets_at": targets_at, "medium_words": run_medium_words(bundle), "heading_lines": heading_lines}
+            "targets_at": targets_at, "medium_words": run_medium_words(bundle), "heading_lines": heading_lines,
+            "section_headings": section_headings, "finding_samples": finding_samples}
 
 
 def _readings_of(bundle: Mapping, decision_of: Mapping) -> dict[tuple[str | None, str], list[tuple[str, Any]]]:
@@ -4192,30 +4213,28 @@ def split_problem(i: Mapping, obj: Mapping, path: str, ctx: Mapping) -> str | No
 
 
 def split_tolerates(c: Mapping, split_value: Any) -> bool:
-    """1.30.0 (the coordinator's real-beamtime finding, 2 Dec 2026): whether the BEAMTIME parser candidate ``c`` does not
-    stand against a RUNS-scoped split electrolyte reading of ``split_value``. Narrow: ``c`` is beamtime-scoped (no run),
-    has no value and the engine marks it not proposable (a sentence it records but reads no value from, e.g. "In ALL
-    experiments we used 0.1 M KOH …"), and every electrolyte its observed literals name agrees with the reading: each
-    plain statement written in them (:func:`reading_tie.statements_in`) is the reading's name and concentration, and no
-    formula of the acid / base lists other than the reading's name is a word of them. Literals that name no
-    electrolyte at all tolerate it too. Literals naming a different electrolyte still dissent. Every other field's open
-    file reading, and every other candidate, is unchanged (the generic gate, :func:`_field_dissents`)."""
-    from .reading_tie import electrolyte_split, statements_in
+    """1.30.0 (the coordinator's real-beamtime finding, 2 Dec 2026; review C1): whether the BEAMTIME parser candidate
+    ``c`` does not stand against a RUNS-scoped split electrolyte reading of ``split_value``, ON POSITIVE AGREEMENT
+    ONLY. ``c`` is beamtime-scoped (no run), has no value and the engine marks it not proposable (a sentence it records
+    but reads no value from, e.g. "In ALL experiments we used 0.1 M KOH …"); its observed literals state at least one
+    concentration with a word (:func:`reading_tie.statement_mentions`: ``0.1 M KOH``, ``0.5 M sulfuric acid``, ``KOH
+    0.1 M``), EVERY such statement is the reading's name (without case) and concentration, and no word of them is
+    another formula of the acid / base lists (without case). Anything it cannot read so — no statement, a word that is
+    not the reading's name, ``KOH (1 M)`` — still dissents. Every other candidate and field is unchanged."""
+    from .reading_tie import electrolyte_split, mention_agrees, statement_mentions
 
     got = electrolyte_split(split_value)
     if got is None or c.get("run_id") is not None or c.get("value") is not None:
         return False
     if (c.get("state_basis") or {}).get("proposable") is not False:
         return False
+    listed = {n.casefold() for n in CLEAR_ACID_ELECTROLYTES | CLEAR_BASE_ELECTROLYTES} - {got["name"].casefold()}
+    mentions = []
     for literal in c.get("observed_literals") or ():
-        for st in statements_in(literal):
-            if st["name"] != got["name"] or not _same_fill_value(ELECTROLYTE_MEMBERS[1], st["concentration_M"],
-                                                                 got["concentration_M"]):
-                return False
-        words = set(re.findall(r"[A-Za-z][A-Za-z0-9()]*", str(literal)))
-        if (words & (CLEAR_ACID_ELECTROLYTES | CLEAR_BASE_ELECTROLYTES)) - {got["name"]}:
+        mentions += statement_mentions(literal)
+        if {w.casefold() for w in re.findall(r"[A-Za-z][A-Za-z0-9()]*", str(literal))} & listed:
             return False
-    return True
+    return bool(mentions) and all(mention_agrees(m, got) for m in mentions)
 
 
 def electrolyte_class(name: Any) -> str | None:
@@ -4388,23 +4407,62 @@ def _pair_usable(bundle: Mapping, kind: str, obj: Mapping, path: str, ctx: Mappi
 
 
 def _quote_line(i: Mapping) -> tuple[Any, int | None, str]:
-    """``(source id, first line, file)`` of a checked reading's quote, from its stored quote check."""
+    """``(source id, first line, file)`` of a checked reading's quote, from its stored quote check (its first file)."""
+    places = _quote_places(i)
+    if not places:
+        return None, None, str(i.get("source_path") or "")
+    sid, first, _last, file = places[0]
+    return sid, first, file
+
+
+def _quote_places(i: Mapping) -> list[tuple[Any, int | None, int | None, str]]:
+    """1.30.0 (review M3): ``[(source id, first line, last line, file)]`` for EVERY file a reading's quote check found
+    the quote in."""
     qc = i.get("quote_check") if isinstance(i.get("quote_check"), Mapping) else {}
-    f = next(iter(qc.get("files") or ()), {}) if isinstance(qc, Mapping) else {}
-    lines = (f or {}).get("lines") or ()
-    first = int(lines[0]) if lines and isinstance(lines[0], int) else None
-    return (f or {}).get("source_id"), first, str((f or {}).get("path") or i.get("source_path") or "")
+    out = []
+    for f in (qc.get("files") or ()) if isinstance(qc, Mapping) else ():
+        if not isinstance(f, Mapping):
+            continue
+        lines = [int(n) for n in f.get("lines") or () if isinstance(n, int)]
+        out.append((f.get("source_id"), min(lines) if lines else None, max(lines) if lines else None,
+                    str(f.get("path") or i.get("source_path") or "")))
+    return out
 
 
-def own_section_reading(i: Mapping, ctx: Mapping) -> bool:
-    """1.30.0 (DEC-107's own-section test, as :func:`_quotes_general_line` draws it): a CHECKED runs-scoped reading
-    whose quote is in a logbook that has sample sections, on a line after its first ``Sample N`` heading — the run's own
-    section, never a general line written before any section."""
+def own_section_reading(i: Mapping, ctx: Mapping, rid: Any = None) -> bool:
+    """1.30.0 (DEC-107's own-section test; review I3, M3): whether a CHECKED runs-scoped reading quotes run ``rid``'s
+    OWN section of a logbook: every file its quote check found the quote in is a logbook with sample sections whose
+    heading texts the import kept (``logbook_sections[].headings``), the quote's lines all sit inside ONE section (after
+    its heading, before the next), that section's heading names one of the run's own sample labels
+    (:func:`sample_labels`: its file-name sample token, sample id, heading code), and the finding names runs of ONE
+    sample only. A line before the first heading is never a section; a bundle imported before 1.30.0 keeps no heading
+    text, so no reading of it is a section until it is imported again."""
+    from .reading_tie import heading_codes, label_key
+
     if i.get("scope") != "runs" or reading_quote_problem(i, ctx.get("source_of") or {}) is not None:
         return False
-    sid, first, _ = _quote_line(i)
-    heads = (ctx.get("heading_lines") or {}).get(sid) or ()
-    return bool(heads) and first is not None and first > min(heads)
+    places = _quote_places(i)
+    labels = sample_labels(rid, ctx) if rid is not None else set()
+    if not places or not labels:
+        return False
+    if len((ctx.get("finding_samples") or {}).get(_finding_key(i)) or ()) > 1:
+        return False  # one finding about runs of several samples is no one sample's section
+    for sid, first, last, _file in places:
+        heads = sorted((ctx.get("section_headings") or {}).get(sid) or ())
+        if not heads or first is None or last is None:
+            return False
+        above = [h for h in heads if h[0] < first]
+        if not above:
+            return False  # before the first heading: a general line
+        line, text = above[-1]
+        nxt = next((h[0] for h in heads if h[0] > line), None)
+        if nxt is not None and last >= nxt:
+            return False  # the quote runs into the next section
+        words = {label_key(w) for w in re.findall(r"[A-Za-z0-9][A-Za-z0-9_.-]*", text)}
+        named = heading_codes(text) | {w for w in words if len(w) >= 3 and any(ch.isalpha() for ch in w)}
+        if not named & labels:
+            return False
+    return True
 
 
 def beamtime_wide_reading(i: Mapping, ctx: Mapping) -> bool:
@@ -4458,7 +4516,7 @@ def weighed_split_fill_for(bundle: Mapping, kind: str, obj: Mapping, ctx: Mappin
         return None
     key = (kind, str(obj.get("candidate_id") if kind == "candidate" else obj.get("value_id")))
     own = [i for i in (ctx.get("checked") or {}).get(key) or () if reading_split(i) is not None
-           and own_section_reading(i, ctx)]
+           and own_section_reading(i, ctx, obj.get("run_id"))]
     if not own or len({json.dumps(reading_split(i), sort_keys=True) for i in own}) != 1:
         return None
     w = weighed_context(bundle, ctx)
@@ -4504,7 +4562,10 @@ def weighed_against(bundle: Mapping, obj: Mapping, path: str, own: Mapping, ctx:
         sid, first, file = _quote_line(i)
         out.append({"kind": "reading", "id": str(i.get("interpretation_id")),
                     "said": str(i.get("quote") or i.get("proposed_value"))[:300],
-                    "where": f"{file}, line {first}" if first is not None else (file or "the files")})
+                    "where": f"{file}, line {first}" if first is not None else (file or "the files"),
+                    # review M4: the set-aside reading as it was checked, so a later edit of it shows
+                    **({"reading_sha256": (i.get("quote_check") or {}).get("reading_sha256")}
+                       if (i.get("quote_check") or {}).get("reading_sha256") else {})})
     for member in ELECTROLYTE_MEMBERS:
         for cid, _v in (ctx.get("readings_of") or {}).get((None, member), ()):
             c = where_of.get(("candidate", str(cid))) or {}
@@ -4928,6 +4989,10 @@ def guess_refusal(bundle: Mapping, kind: str, obj: Mapping, ctx: Mapping) -> str
         return "readings of this value disagree"
     if not any(reading_scope_problem(i, obj, path, ctx) is None for i in readings):
         return "no reading names this target in a scope that reaches it"
+    if path in ELECTROLYTE_MEMBERS and all(reading_split(i) is not None for i in readings) and not any(
+            reading_ties(i, path) and reading_scope_problem(i, obj, path, ctx) is None for i in readings):
+        # 1.30.0 (review I2): a guess of a split electrolyte rests only on a quote that states both parts word for word
+        return "its quote does not state the electrolyte (both its name and its concentration) word for word"
     if fill_value_problem(path, value, obj.get("run_id"), ctx, [str(i.get("quote")) for i in readings]):
         return "a sample's own label or code is not its material"
     scoped = [i for i in readings if reading_scope_problem(i, obj, path, ctx) is None]
@@ -4949,7 +5014,8 @@ def reading_inferred_fill_for(bundle: Mapping, kind: str, obj: Mapping,
         return None
     key = (kind, str(obj.get("candidate_id") if kind == "candidate" else obj.get("value_id")))
     path = str(obj.get("target_field_path"))
-    usable = [i for i in ctx["checked_inferred"][key] if reading_scope_problem(i, obj, path, ctx) is None]
+    usable = [i for i in ctx["checked_inferred"][key] if reading_scope_problem(i, obj, path, ctx) is None
+              and (reading_split(i) is None or reading_ties(i, path))]  # 1.30.0 (review I2): a split guess ties
     usable = _pair_usable(bundle, kind, obj, path, ctx, usable)  # 1.30.0: one statement, both members
     if not usable:
         return None

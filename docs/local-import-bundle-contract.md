@@ -2278,9 +2278,14 @@ invented, and a conflict is never settled by a reading.
   single-field reading (the stored quote check on the bundle's own bytes, the scope rules of DEC-69 and D6, the
   naming gate, every dissent). What a split reading STATES for a member is its part (`bundle.reading_value`), in
   every comparison: a fill, a dissent, a beamtime finding's dissenting target.
-- **Word for word.** Both parts must be in the checked quote (`reading_tie.split_tie_problem`): the name as a whole
-  token in its own case, the concentration as the number written in the value followed by the same unit. A reading
-  whose quote states only one part fills neither.
+- **Word for word, one statement.** Both parts must be in the checked quote (`reading_tie.split_tie_problem`): the
+  name as a whole token in its own case, the concentration as the number written in the value followed by the same
+  unit, and the quote must state THIS statement (`reading_tie.statement_mentions`: every `<number> <molar unit>
+  <word>` it writes, and `<formula> <number> <unit>`) and no other: "0.1 M NaOH was later replaced by 1 M KOH", "0.1 M
+  KOH + 0.1 M KCl" or "0,1 M KOH" (a number glued to a comma, a sign or a letter is no statement's) never ties. A
+  reading whose quote states only one part fills neither, and an INFERRED split ties the same way before it may guess.
+  The grammar is the template's (`template.electrolyte_statement`; only `mol L-1`, `mol·L⁻¹` and `mol/l` are read beyond
+  it), and NO, H2O, H2O2, CH3OH and C2H5OH are no electrolyte names.
 - **One statement, both members.** A split reading fills NEITHER member while the other member of the same run (or
   the beamtime) is read otherwise by any reading (an unsplit value, another split, a reading of the member itself),
   given otherwise by a file, or answered otherwise by the scientist (`bundle.split_problem`). So "0.1 M KOH" stated
@@ -2297,16 +2302,17 @@ invented, and a conflict is never settled by a reading.
   candidate of the name with no value, marked not proposable, its observed literal the logbook's own words, e.g. "In
   ALL experiments we used 0.1 M KOH …") is an open file reading of the field for every run, and an open file reading
   stops a reading fill (the generic gate, `_field_dissents`). For a RUNS-scoped split reading only, such a candidate
-  is no dissent when every electrolyte its literals name agrees with the reading (the same plain statement, found in
-  the sentence by `reading_tie.statements_in`, and no other formula of the acid / base lists) or its literals name no
-  electrolyte at all (`bundle.split_tolerates`); naming another electrolyte or concentration, it still stops the
-  fill. Nothing else about the gate moved: a proposable or valued beamtime candidate, any run's own candidate, and
+  is no dissent ON POSITIVE AGREEMENT ONLY (`bundle.split_tolerates`): its literals state at least one concentration
+  with a word, every one is the reading's name (without case) and concentration, and no word of them is another formula
+  of the acid / base lists. A literal it cannot read so ("0.5 M sulfuric acid", "KOH (1 M)", a sentence naming no
+  electrolyte) still stops the fill. Nothing else about the gate moved: a proposable or valued beamtime candidate, any run's own candidate, and
   every other field keep it as before.
 - **The run's own section weighed over a beamtime-wide line** (`isaac.fill.electrolyte_by_section.v1`, YELLOW, a
   deduction; the owner's standing rule, resolve by common sense with the disagreement shown, and DEC-106 / DEC-107: a
   run's own section is cited before a beamtime-wide line). A stated, runs-scoped split reading whose checked quote is
-  in the run's OWN section of a logbook (after a `Sample N` heading, never a line before the first one,
-  `bundle.own_section_reading`), which the stated rule does not fill because of beamtime-wide things naming another
+  in the run's OWN section of a logbook (`bundle.own_section_reading`: every line of every file the quote was found in
+  sits inside one section, after its heading and before the next, that section's heading names one of the run's own
+  sample labels, and the finding names runs of one sample only; never a line before the first heading), which the stated rule does not fill because of beamtime-wide things naming another
   electrolyte (a beamtime-scoped reading, a reading of a general line, `bundle.beamtime_wide_reading`; a beamtime
   candidate the engine reads no value from, `bundle.beamtime_wide_candidate`), fills both members when every gate
   holds with those set aside (`bundle.weighed_context`, built once per derivation). Both members are weighed (never one
@@ -2334,6 +2340,9 @@ invented, and a conflict is never settled by a reading.
   quote; `after_loading.by_field` counts `split_from_the_whole`. A value a Claude reading filled is witnessed by the
   reading's own quote in the review (never by a shorter file line of the same target that says another thing).
 - **A decision always wins**, on either member; an answer that differs from one part stops the other part's fill.
+- **Heading texts.** `experiment.logbook_sections[].headings` (1.30.0, optional) keeps each `Sample N` heading as
+  written (`{line, text}`, at most 200 characters), so a section is known by the sample it names; a bundle imported
+  before keeps none, and no reading of it counts as a run's own section until it is imported again.
 - **Format and rule set.** A 1.29.0 validator refuses the `split` key, hence the version. `FILL_RULE_SET` 10: a rule
   set 9 bundle holding such a reading is STALE where a value moves, and its next write fills it — no reading need be
   loaded again (`format_upgrades` notes "1.30.0: an electrolyte read as a whole …"). Schema changes, all additive:

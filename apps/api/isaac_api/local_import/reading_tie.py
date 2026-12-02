@@ -275,8 +275,11 @@ SPLIT_PARTS: Mapping[str, str] = {ELECTROLYTE_NAME_PATH: "name", ELECTROLYTE_CON
 _SPLIT_NUMBER = r"(?P<num>\d+(?:\.\d+)?|\.\d+)"
 _SPLIT_UNIT = r"(?P<unit>mM|M|mol\s*/\s*[Ll]|mol\s*[·⋅]?\s*[Ll]\s*(?:-|−|⁻)\s*(?:1|¹))"
 _SPLIT_CONCENTRATION = _SPLIT_NUMBER + r"\s?" + _SPLIT_UNIT
-_SPLIT_STATEMENTS = (re.compile(_SPLIT_CONCENTRATION + r"\s+(?P<name>\S+)"),
-                     re.compile(r"(?P<name>\S+)\s+" + _SPLIT_CONCENTRATION))
+#: The units only this rule reads beyond the template's grammar (``template.electrolyte_statement``: M, mM, mol/L):
+#: ``mol/l``, ``mol L-1`` and ``mol·L⁻¹``, in the same statement shapes.
+_EXTRA_UNIT = r"(?P<unit>mol\s*/\s*l|mol\s*[·⋅]?\s*[Ll]\s*(?:-|−|⁻)\s*(?:1|¹))"
+_EXTRA_STATEMENTS = (re.compile(_SPLIT_NUMBER + r"\s?" + _EXTRA_UNIT + r"\s+(?P<name>\S+)"),
+                     re.compile(r"(?P<name>\S+)\s+" + _SPLIT_NUMBER + r"\s?" + _EXTRA_UNIT))
 
 
 def _unit_key(unit: str) -> str:
@@ -287,19 +290,29 @@ def _unit_key(unit: str) -> str:
 
 def electrolyte_split(value: Any) -> dict | None:
     """``{"name", "concentration_M", "number", "unit"}`` of an electrolyte value that is, AS A WHOLE, one plain
-    statement ``<number> <unit> <formula>`` or ``<formula> <number> <unit>``, else ``None``. The number is a positive
-    plain decimal; the unit ``M``, ``mol/L``, ``mol L-1`` or ``mol·L⁻¹`` (as is) or ``mM`` (divided by 1000); the name
-    one electrolyte FORMULA as the template's grammar takes it (``template.electrolyte_formula``: real element
-    symbols, two elements or more, never a gas or an acronym), kept verbatim. Two solutes, a pH, a range, no unit,
-    a %wt, a word that is not a formula (``phosphate buffer``) or anything written around the statement: ``None``."""
+    statement ``<number> <unit> <formula>`` or ``<formula> <number> <unit>``, else ``None``. ONE grammar with the
+    template (review M1): ``template.electrolyte_statement`` reads it first (the number a plain decimal, the unit M, mM
+    or mol/L, the name one formula ``template.electrolyte_formula`` takes: real element symbols, two elements or more,
+    never a gas, a solvent or an acronym); only the units it does not read (``mol L-1``, ``mol·L⁻¹``, ``mol/l``) are read
+    here, in the same shapes. The number must be positive; mM is divided by 1000; the name is kept verbatim. Two
+    solutes, a pH, a range, no unit, a %wt, a word that is not a formula or anything written around it: ``None``."""
     from decimal import Decimal, InvalidOperation
 
-    from .template import electrolyte_formula  # local: template imports bundle, which imports this module lazily
+    from .template import electrolyte_formula, electrolyte_statement  # local: template imports bundle
 
     if not isinstance(value, str):
         return None
     text = " ".join(value.split())
-    for pattern in _SPLIT_STATEMENTS:
+    got = electrolyte_statement(text)
+    if got is not None:
+        try:
+            if Decimal(got["number"]) <= 0:
+                return None
+        except InvalidOperation:
+            return None
+        return {"name": got["name"], "concentration_M": float(got["concentration_M"]), "number": got["number"],
+                "unit": got["unit"]}
+    for pattern in _EXTRA_STATEMENTS:
         m = pattern.fullmatch(text)
         if m is None or not electrolyte_formula(m.group("name")):
             continue
@@ -309,28 +322,65 @@ def electrolyte_split(value: Any) -> dict | None:
             return None
         if number <= 0:
             return None
-        molar = number / 1000 if m.group("unit") == "mM" else number
-        return {"name": m.group("name"), "concentration_M": float(molar), "number": m.group("num"),
+        return {"name": m.group("name"), "concentration_M": float(number), "number": m.group("num"),
                 "unit": m.group("unit")}
     return None
 
 
-_SPLIT_SEARCH = (re.compile(r"(?<![\w.])" + _SPLIT_CONCENTRATION + r"\s+(?P<name>[A-Z][A-Za-z0-9()]*)"),
-                 re.compile(r"(?<![\w(])(?P<name>[A-Z][A-Za-z0-9()]*)\s+" + _SPLIT_CONCENTRATION + r"(?![A-Za-z0-9])"))
+#: review I1: a number is a statement's only when nothing glues it to what is before it (``0,1``, ``-0.1``, ``x0.1``)
+_LOOSE_NUMBER = r"(?<![\w.,+\-])(?P<num>\d+(?:\.\d+)?|\.\d+)"
+_LOOSE_UNIT = r"(?P<unit>mM|M|mol\s*/\s*[Ll]|mol\s*[·⋅]?\s*[Ll]\s*-\s*1)"
+_LOOSE_FORWARD = re.compile(_LOOSE_NUMBER + r"\s?" + _LOOSE_UNIT + r"\s+(?P<word>[A-Za-z][A-Za-z0-9()]*)")
+_LOOSE_REVERSE = re.compile(r"(?<![\w(])(?P<word>[A-Za-z][A-Za-z0-9()]*)\s+" + _LOOSE_NUMBER + r"\s?" + _LOOSE_UNIT
+                            + r"(?![A-Za-z0-9])")
+
+
+def statement_mentions(text: Any) -> list[dict]:
+    """1.30.0 (review C1, I1): EVERY concentration-and-word a text writes, ``[{word, concentration_M, number, unit}]``:
+    ``<number> <molar unit> <word>`` whatever the word (``0.5 M sulfuric acid`` gives ``sulfuric``), and
+    ``<formula> <number> <unit>`` (the formula first). What a quote or a literal SAYS the electrolyte is, so a second
+    statement, or one that is not a formula, is seen rather than skipped."""
+    from decimal import Decimal, InvalidOperation
+
+    from .template import electrolyte_formula
+
+    plain = " ".join(_plain(text).split())
+    out: list[dict] = []
+    taken: list[tuple[int, int]] = []
+    for pattern in (_LOOSE_FORWARD, _LOOSE_REVERSE):
+        for m in pattern.finditer(plain):
+            span = m.span("num")
+            if pattern is _LOOSE_REVERSE and (any(a <= span[0] < b for a, b in taken)
+                                              or not electrolyte_formula(m.group("word"))):
+                continue
+            try:
+                number = Decimal(m.group("num"))
+            except InvalidOperation:
+                continue
+            taken.append(span)
+            item = {"word": m.group("word"), "number": m.group("num"), "unit": m.group("unit"),
+                    "concentration_M": float(number / 1000 if m.group("unit") == "mM" else number)}
+            if item not in out:
+                out.append(item)
+    return out
 
 
 def statements_in(text: Any) -> list[dict]:
-    """1.30.0: every plain electrolyte statement written INSIDE ``text`` (a sentence of a logbook), each as
+    """1.30.0: every plain electrolyte statement written INSIDE ``text`` whose name is a formula, each as
     :func:`electrolyte_split` reads it: ``"In ALL experiments we used 0.1 M KOH from …"`` -> ``[{name: KOH, …}]``."""
     out: list[dict] = []
-    plain = " ".join(_plain(text).split())
-    for pattern in _SPLIT_SEARCH:
-        for m in pattern.finditer(plain):
-            unit = m.group("unit")
-            got = electrolyte_split(f"{m.group('num')} {unit} {m.group('name')}")
-            if got is not None and got not in out:
-                out.append(got)
+    for mention in statement_mentions(text):
+        got = electrolyte_split(f"{mention['number']} {mention['unit']} {mention['word']}")
+        if got is not None and got not in out:
+            out.append(got)
     return out
+
+
+def mention_agrees(mention: Mapping, got: Mapping) -> bool:
+    """Whether one :func:`statement_mentions` item says the split ``got``: the same name (without case) and the same
+    concentration in mol/L."""
+    return (str(mention.get("word")).casefold() == str(got.get("name")).casefold()
+            and _same_number(float(mention.get("concentration_M")), float(got.get("concentration_M"))))
 
 
 def split_part(value: Any, path: str) -> Any:
@@ -349,6 +399,14 @@ def split_tie_problem(value: Any, path: str, quote: Any) -> str | None:
         return "not one plain electrolyte statement"
     if not isinstance(quote, str) or not quote.strip():
         return "the reading keeps no quote"
+    # review I1: the quote states THIS statement, and no other (a second solute, a replacement, another concentration)
+    mentions = statement_mentions(quote)
+    if not any(m["word"] == got["name"] and mention_agrees(m, got) for m in mentions):
+        return "the quote does not state this electrolyte as one statement"
+    others = [m for m in mentions if not mention_agrees(m, got)]
+    if others:
+        return (f"the quote states another electrolyte too ({others[0]['number']} {others[0]['unit']} "
+                f"{others[0]['word']}): a reading of it is never split")
     text = _plain(quote)
     if SPLIT_PARTS[path] == "name":
         name = _plain(got["name"])
@@ -356,7 +414,7 @@ def split_tie_problem(value: Any, path: str, quote: Any) -> str | None:
             return "the quote does not name this electrolyte word for word"
         return None
     want = _unit_key(_plain(got["unit"]))
-    pattern = re.compile(rf"(?<![\w.]){re.escape(got['number'])}\s?(?P<unit>mM|M|mol\s*/\s*[Ll]|mol\s*[·⋅]?\s*[Ll]\s*-\s*1)"
+    pattern = re.compile(rf"(?<![\w.,+\-]){re.escape(got['number'])}\s?(?P<unit>mM|M|mol\s*/\s*[Ll]|mol\s*[·⋅]?\s*[Ll]\s*-\s*1)"
                          r"(?![A-Za-z0-9])")
     if any(_unit_key(m.group("unit")) == want for m in pattern.finditer(text)):
         return None

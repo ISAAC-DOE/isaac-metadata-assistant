@@ -225,6 +225,13 @@ def test_the_parts_must_be_word_for_word_in_the_quote():
     assert T.split_tie_problem("0.1 M KOH", NAME, "0.1 M KOHX")  # never inside a longer token
     assert T.split_tie_problem("0.1 M KOH", CONC, "10.1 M KOH")  # never inside a longer number
     assert T.split_tie_problem("0.1 M KOH + KCl", NAME, MEMO_LINES[9])  # not a split value at all
+    # review I1: the quote states THIS one statement, and no other
+    for member in (NAME, CONC):
+        assert T.split_tie_problem("0.1 M KOH", member, "0.1 M NaOH was later replaced by 1 M KOH")
+        assert T.split_tie_problem("1 M KOH", member, "0,1 M KOH")
+        assert T.split_tie_problem("1 M KOH", member, "in -1 M KOH")
+        assert T.split_tie_problem("0.1 M KOH", member, MEMO_LINES[9])  # 0.1 M KOH + 0.1 M KCl: never split
+        assert T.split_tie_problem("0.1 M KOH", member, "0.1 M KOH, later 0.1 M KOH again") is None  # all agree
 
 
 # --- the registration --------------------------------------------------------------------------------------------------
@@ -722,8 +729,12 @@ def test_a_valueless_not_proposable_beamtime_candidate_stating_the_same_electrol
     ("the synthetic electrolyte was 0.5 M H2SO4 throughout", False),        # another electrolyte: nothing fills
     ("electrolyte H2SO4 in every synthetic cell", False),                    # a listed formula that is not the reading's
     ("In ALL synthetic experiments we used 0.1 M koh from one batch", True),  # the same words, another case
-    ("the synthetic electrolyte was prepared fresh each morning", True),     # names no electrolyte
+    # review C1: tolerated only on POSITIVE agreement; anything it cannot read as the same statement still dissents
+    ("the synthetic electrolyte was prepared fresh each morning", False),    # states no electrolyte at all
     ("In ALL synthetic experiments we used 0.2 M KOH", False),              # the same name, another concentration
+    ("All in 0.5 M sulfuric acid", False),                                  # a word that is not the reading's name
+    ("electrolyte: KOH (1 M)", False),                                      # a shape it does not read
+    ("In ALL synthetic experiments we used 0.1 M KOH and HCl", False),      # a listed formula of another kind too
 ])
 def test_the_beamtime_candidate_stands_against_the_split_only_when_it_names_another_electrolyte(bdir, src, literal, fills):
     _apply(bdir, src, _finding("0.1 M KOH", 3))
@@ -733,6 +744,19 @@ def test_the_beamtime_candidate_stands_against_the_split_only_when_it_names_anot
         assert _green(name, "KOH") and _green(conc, 0.1)
     else:
         assert _unfilled(name) and _unfilled(conc)
+
+
+@pytest.mark.parametrize("literal, reading", [
+    ("All in 0.5 M sulfuric acid", "0.1 M KOH"),
+    ("1 M potassium hydroxide", "0.1 M NaOH"),
+    ("electrolyte: KOH (1 M)", "0.1 M KOH"),
+    ("we used 1 M naoh", "0.1 M NaOH"),
+    ("the electrolyte was prepared each morning", "0.1 M KOH"),
+])
+def test_a_literal_it_cannot_read_as_the_same_statement_is_never_tolerated(literal, reading):
+    """Review C1, the reviewer's cases: each of these would have filled GREEN and hidden the disagreement."""
+    cand = {"run_id": None, "value": None, "state_basis": {"proposable": False}, "observed_literals": [literal]}
+    assert not B.split_tolerates(cand, reading)
 
 
 def test_the_exemption_is_narrow(bdir, src):
@@ -748,6 +772,26 @@ def test_the_exemption_is_narrow(bdir, src):
     assert T.statements_in(ALL_KOH) == [T.electrolyte_split("0.1 M KOH")]
 
 
+def test_a_two_solute_quote_never_splits(bdir, src):
+    """Review I1 (the reviewer's probe): a reading "0.1 M KOH" quoting "0.1 M KOH + 0.1 M KCl" filled KOH / 0.1 green,
+    silently dropping the KCl. Now nothing fills and the bundle stays valid."""
+    _apply(bdir, src, _finding("0.1 M KOH", 9))
+    b = M.load(bdir)
+    assert _unfilled(_value(b, NAME)) and _unfilled(_value(b, CONC))
+    assert B.validate_bundle(b) == []
+
+
+def test_an_inferred_split_whose_quote_does_not_state_it_is_no_guess(bdir, src):
+    """Review I2: an inferred "0.1 M KOH" quoting a line that says another electrolyte filled a yellow 0.1 no file
+    states. A guess of a split now ties too."""
+    _apply(bdir, src, _finding("0.1 M KOH", 19, strength="inferred"))  # the line says 0.1 M NaOH
+    b = M.load(bdir)
+    for path in (NAME, CONC):
+        o = _value(b, path)
+        assert _unfilled(o)
+        assert "word for word" in str(B.guess_refusal(b, _kind(o), o, B.fill_context(b)))
+
+
 # --- the acid / base safety check -------------------------------------------------------------------------------------
 
 
@@ -757,6 +801,14 @@ def test_the_lists_are_small_explicit_and_in_one_place():
     assert not B.CLEAR_ACID_ELECTROLYTES & B.CLEAR_BASE_ELECTROLYTES
     assert len(B.CLEAR_ACID_ELECTROLYTES) <= 10 and len(B.CLEAR_BASE_ELECTROLYTES) <= 15
     assert B.FILE_NAME_ACID_WORDS == {"acid", "acidic"} and {"base", "alkaline"} <= B.FILE_NAME_BASE_WORDS
+    for solvent in ("NO", "H2O", "H2O2", "CH3OH", "C2H5OH"):  # review M1: a solvent or gas is no electrolyte name
+        assert T.electrolyte_split(f"0.1 M {solvent}") is None
+    # review M1: one grammar: what the template reads, this reads the same
+    from isaac_api.local_import import template as TP
+
+    for text in ("0.5 M H2SO4", "KOH 100 mM", "0.1 mol/L KOH", "1M KOH"):
+        got, tp = T.electrolyte_split(text), TP.electrolyte_statement(text)
+        assert (got["name"], got["concentration_M"]) == (tp["name"], tp["concentration_M"])
     for name in ("KHCO3", "KCl", "Na2SO4", "K2HPO4"):  # not clearly one or the other: never checked
         assert B.electrolyte_class(name) is None
     # every listed name is one the split can give
@@ -987,6 +1039,9 @@ def test_a_beamtime_scoped_reading_of_the_general_line_is_weighed_the_same(sdir,
     assert _weighed(name, "NaOH") and _weighed(conc, 0.1)
     against = name["fill"][B.WEIGHED_KEY]["against"]
     assert against and all(a["kind"] == "reading" and a["said"] == GENERAL_KOH for a in against)
+    # review M4: each set-aside reading as it was checked
+    shas = {i["interpretation_id"]: i["quote_check"]["reading_sha256"] for i in b["ai_interpretations"]}
+    assert all(a["reading_sha256"] == shas[a["id"]] for a in against)
     assert B.validate_bundle(b) == []
     # the beamtime line fills no other run either: it is contradicted (D6), so it is asked there
     assert _unfilled(_value(b, NAME, "run-007")) and _unfilled(_value(b, CONC, "run-007"))
@@ -997,6 +1052,47 @@ def test_a_runs_scoped_reading_of_the_general_line_is_beamtime_wide_too(sdir, se
     _apply(sdir, sec_src, _sec_finding(sec_src, "0.1 M KOH", GENERAL_KOH), _sec_finding(sec_src, "0.1 M NaOH", SECTION_NAOH))
     b = M.load(sdir)
     assert _weighed(_value(b, NAME), "NaOH") and _weighed(_value(b, CONC), 0.1)
+
+
+def test_a_section_line_scoped_to_another_samples_run_is_not_its_own_section(sdir, sec_src):
+    """Review I3 (the reviewer's probe): Sample 2's section line, scoped by the reader to a Sample 3 run (run-007),
+    filled run-007. Its section names ZZ2, not run-007's sample: not weighed, nothing fills."""
+    _apply(sdir, sec_src, _sec_finding(sec_src, "0.1 M NaOH", SECTION_NAOH, runs=(RUN_K,)))
+    once = B.apply_derivations(_with_general_candidate(M.load(sdir), sec_src))
+    for path in (NAME, CONC):
+        assert _unfilled(_value(once, path, "run-007"))
+
+
+def test_a_finding_over_runs_of_several_samples_is_no_ones_section(sdir, sec_src):
+    _apply(sdir, sec_src, _sec_finding(sec_src, "0.1 M NaOH", SECTION_NAOH, runs=(RUN_B, RUN_K)))
+    once = B.apply_derivations(_with_general_candidate(M.load(sdir), sec_src))
+    for rid in ("run-004", "run-007"):
+        assert _unfilled(_value(once, NAME, rid)) and _unfilled(_value(once, CONC, rid))
+
+
+def test_the_import_keeps_each_headings_text(sec_grouped):
+    b = M.load(sec_grouped)
+    [section] = b["experiment"]["logbook_sections"]
+    assert [h["text"] for h in section["headings"]][:2] == ["Sample 1 ZZ1 in acid", "Sample 2 ZZ2 in base"]
+    assert [h["line"] for h in section["headings"]] == section["heading_lines"]
+
+
+def test_a_quote_must_sit_inside_one_section_in_every_file(sdir, sec_src, monkeypatch):
+    """Review M3: every file and line a quote check names must pass, and a quote running into the next section does
+    not; a bundle with no heading texts has no own section."""
+    _apply(sdir, sec_src, _sec_finding(sec_src, "0.1 M NaOH", SECTION_NAOH))
+    b = M.load(sdir)
+    ctx = B.fill_context(b)
+    [i] = _readings_of(b, _value(b, NAME))
+    assert B.own_section_reading(i, ctx, "run-004") and not B.own_section_reading(i, ctx, "run-007")
+    monkeypatch.setattr(B, "reading_quote_problem", lambda *_a, **_k: None)  # the lines below are edited by hand
+    heads = sorted(h["line"] for h in b["experiment"]["logbook_sections"][0]["headings"])
+    f = dict(i["quote_check"]["files"][0])
+    across = {**i, "quote_check": {**i["quote_check"], "files": [{**f, "lines": [heads[1] + 2, heads[2] + 1]}]}}
+    assert not B.own_section_reading(across, ctx, "run-004")
+    twice = {**i, "quote_check": {**i["quote_check"], "files": [f, {**f, "lines": [heads[0] + 2, heads[0] + 2]}]}}
+    assert not B.own_section_reading(twice, ctx, "run-004")  # a second place, in Sample 1's section
+    assert not B.own_section_reading(i, {**ctx, "section_headings": {}}, "run-004")
 
 
 def test_a_reading_not_from_the_runs_own_section_keeps_being_blocked(sdir, sec_src):
