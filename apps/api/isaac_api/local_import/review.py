@@ -519,6 +519,14 @@ def _listing(bundle_dir: Path, bundle: Mapping, *, fields: Sequence[str] | None)
                         reasons = row.setdefault("reasons", {})
                         said = B.weighed_words(weighed)
                         reasons[said] = reasons.get(said, 0) + 1
+                    if rule == B.FILL_CONDITION_LABEL_RULE_ID:
+                        # 1.30.0: a condition label proposed from the files, with what it rests on
+                        from . import labels as LB
+
+                        said = LB.fill_reason(bundle, obj, ctx)
+                        if said:
+                            reasons = row.setdefault("reasons", {})
+                            reasons[said] = reasons.get(said, 0) + 1
                     split = (obj.get("fill") or {}).get(B.SPLIT_KEY)
                     if split:
                         # 1.30.0: a part of a reading of the electrolyte as a whole, split by rule: said with the whole

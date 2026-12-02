@@ -243,6 +243,10 @@ FORMAT_ID = "isaac.local-import-bundle"
 #: single-field reading has, a disagreement on either member stopping both (:func:`split_problem`). The fill block names
 #: the split (:data:`SPLIT_KEY`). A 1.29.0 validator refuses the block key, hence the version; :data:`FILL_RULE_SET` 10:
 #: a rule set 9 bundle holding such a reading is STALE, and its next write fills it (no reading need be loaded again).
+#: Also 1.30.0: A CONDITION LABEL PROPOSED FROM THE FILES FILLS, YELLOW (:data:`FILL_CONDITION_LABEL_RULE_ID`, DEC-106):
+#: the sample id per electrode, the filter every reading states and a cycling history whose token settles its wording
+#: fill a label slot a save adds for them (``labels.take_slots``) and are not asked; a bare cycling number (mV or
+#: cycles) and a disagreement are still asked. The schema's rule enum gains the id (same version, same rule set).
 FORMAT_VERSION = "1.30.0"
 #: The electrochemical control mode. Its allowed values are the official schema's enum (read at
 #: runtime by :func:`value_problem`); the schema's conditional rules key the set-point a record
@@ -343,7 +347,8 @@ CHANGES_ADDED_IN: Mapping[str, str] = {
     "1.28.0": "1.28.0: anchored knowledge, yellow: the group, organization or facility long name, a formula's name (DEC-107)",
     "1.29.0": "1.29.0: confirm_doubts, the scientist's yes that an answer worth a check stands (DEC-109)",
     "1.30.0": ("1.30.0: an electrolyte read as a whole, one plain statement, is split into name and concentration "
-               "(isaac.fill.electrolyte_split.v1) and fills both as its reading would"),
+               "(isaac.fill.electrolyte_split.v1) and fills both as its reading would; a condition label proposed "
+               "from the files fills yellow, not asked (isaac.fill.condition_label_proposed.v1)"),
 }
 #: A field composed into a draft only beside another of the SAME run (interim decision for the
 #: set-point, pending domain-owner review; ``records.compose_group`` applies it). The CURRENT
@@ -934,6 +939,31 @@ COMMON_SENSE_NOTE_RULES: Mapping[str, str] = {CONDITION_WEIGHT_RULE_ID: CONDITIO
 COMMON_SENSE_KEY = "common_sense"
 WARNINGS_KEY = "warnings"
 
+# --- condition labels proposed from the files, as yellow (1.30.0, DEC-106; the derivation is in ``labels.py``) --------
+#
+# THE OWNER'S STANDING RULES (2026-11-29, DEC-106): values worked out by a rule fill yellow and go to the end review;
+# the scientist's one yes confirms them and any answer replaces them; ask only what cannot be inferred or is evenly
+# split. A condition label ``labels.py`` PROPOSES from the files (one sample id per electrode, the filter every reading
+# states, a cycling history whose wording the token itself settles) was asked anyway, one confirm per label, and every
+# record held by the completeness gate until then. Such a label fills its slot instead, yellow, its file-name token or
+# header line as its witness; a label whose readings disagree, that the files do not settle, or whose wording is a
+# genuine question (a bare number: mV or cycles) is still asked.
+
+#: 1.30.0: a condition label ``labels.proposals`` proposes and no reading disputes (``labels.label_fill_for``).
+FILL_CONDITION_LABEL_RULE_ID = "isaac.fill.condition_label_proposed.v1"
+FILL_CONDITION_LABEL_RULE = (
+    f"{FILL_CONDITION_LABEL_RULE_ID}: a condition label ISAAC proposes from the files (isaac.labels.condition_labels.v1) "
+    "fills its record field, yellow, for every run of the group it is proposed for: sample.sample_id, once the file "
+    "naming is settled, one id per electrode from the file-name number the grouping takes as the electrode (each such "
+    "number read beside one sample name); system.configuration.beam_attenuator, filter<n> where every reading of the "
+    "group states one number and no standing rule outranked a file name's; context.electrochemistry.notes, the "
+    "cycling token in words where the token itself settles them (a stage word, or a number written with its unit); "
+    "never where the readings disagree or a disagreement is open, a label ISAAC could not propose, a bare number the "
+    "token writes with no unit (mV or cycles is the scientist's call: asked), a wording taken from an answer, the tag "
+    "or a follows link (asked), and never over any decision on the slot; the label's question is not asked for it and "
+    "any answer to it replaces the fill."
+)
+
 #: THE REGISTERED FILL RULES, ``rule id -> rule text``. A stored ``fill.rule_id`` outside it is refused by the schema.
 FILL_RULES: Mapping[str, str] = {
     FILL_PARSER_EXACT_RULE_ID: FILL_PARSER_EXACT_RULE,
@@ -956,6 +986,7 @@ FILL_RULES: Mapping[str, str] = {
     FILL_KNOWLEDGE_RULE_ID: FILL_KNOWLEDGE_RULE,
     FILL_ELECTROLYTE_SECTION_RULE_ID: FILL_ELECTROLYTE_SECTION_RULE,  # 1.30.0
     FILL_ELECTROLYTE_FILE_WORD_RULE_ID: FILL_ELECTROLYTE_FILE_WORD_RULE,  # 1.30.0
+    FILL_CONDITION_LABEL_RULE_ID: FILL_CONDITION_LABEL_RULE,
 }
 
 # --- one colour for every value (1.22.0, DEC-100) ----------------------------------------------------------------
@@ -1004,6 +1035,9 @@ FILL_RULE_COLOURS: Mapping[str, str] = {
     FILL_ELECTROLYTE_SECTION_RULE_ID: COLOUR_YELLOW,
     # 1.30.0: the run's own file names' acid / base word weighed between two readings: a deduction, yellow
     FILL_ELECTROLYTE_FILE_WORD_RULE_ID: COLOUR_YELLOW,
+    # 1.30.0: a condition label proposed from the files is a deduction (which number names the electrode, the label's
+    # wording), never read word for word: yellow
+    FILL_CONDITION_LABEL_RULE_ID: COLOUR_YELLOW,
 }
 #: The rules whose fill is yellow because the rule DEDUCES the value (not a guess, not a read).
 DEDUCTION_RULES = frozenset(r for r, c in FILL_RULE_COLOURS.items() if c == COLOUR_YELLOW) - GUESS_RULES
@@ -7328,6 +7362,11 @@ def fill_evidence_sha256(bundle: Mapping, kind: str, obj: Mapping, ctx: Mapping)
         # 1.28.0: the anchors the knowledge rests on (each reading's sha above covers its anchor too)
         payload["basis"] = sorted(json.dumps({k: ((readings.get(r) or {}).get("anchor") or {}).get(k) for k in ANCHOR_KEYS},
                                              sort_keys=True, default=str) for r in fill.get("readings") or ())
+    elif rule == FILL_CONDITION_LABEL_RULE_ID:
+        # 1.30.0: what the label rests on (the proposal's readings and the file lines it was read from)
+        from .labels import label_fill_basis
+
+        payload["basis"] = label_fill_basis(bundle, obj, ctx)
     elif rule in COMMON_SENSE_FILL_RULES:
         # 1.27.0: what the common-sense rule rests on (its set-points, corroboration, words, scales, reactions)
         basis = common_sense_basis(bundle, obj, ctx) or {}
@@ -7414,8 +7453,8 @@ REVIEW_RULES_BY_KIND: Mapping[str, frozenset] = {
                             FILL_READING_INFERRED_RULE_ID, FILL_SETPOINT_NAME_RULE_ID, FILL_CONTROL_MODE_RULE_ID,
                             FILL_OPERANDO_RULE_ID, FILL_KNOWLEDGE_RULE_ID} | ELECTROLYTE_WEIGHT_RULES | CARRY_RULES),
     "missing_value": frozenset({FILL_DOMAIN_RULE_ID, FILL_READING_STATED_RULE_ID, FILL_READING_INFERRED_RULE_ID,
-                                FILL_CONTROL_MODE_RULE_ID, FILL_KNOWLEDGE_RULE_ID} | ELECTROLYTE_WEIGHT_RULES
-                               | FOLDER_FILL_RULES | CARRY_RULES | COMMON_SENSE_FILL_RULES),
+                                FILL_CONTROL_MODE_RULE_ID, FILL_KNOWLEDGE_RULE_ID, FILL_CONDITION_LABEL_RULE_ID}
+                               | ELECTROLYTE_WEIGHT_RULES | FOLDER_FILL_RULES | CARRY_RULES | COMMON_SENSE_FILL_RULES),
 }
 REVIEW_RULE_PATHS: Mapping[str, frozenset] = {
     FILL_DOMAIN_RULE_ID: frozenset({DOMAIN_PATH}),
@@ -7437,6 +7476,9 @@ REVIEW_RULE_PATHS: Mapping[str, frozenset] = {
     FILL_KNOWLEDGE_RULE_ID: frozenset(KNOWLEDGE_FIELDS),
     FILL_ELECTROLYTE_SECTION_RULE_ID: frozenset(ELECTROLYTE_MEMBERS),  # 1.30.0
     FILL_ELECTROLYTE_FILE_WORD_RULE_ID: frozenset(ELECTROLYTE_MEMBERS),  # 1.30.0
+    # 1.30.0: a proposed condition label fills only the three label fields (labels.FILLED_LABEL_PATHS)
+    FILL_CONDITION_LABEL_RULE_ID: frozenset({"sample.sample_id", "system.configuration.beam_attenuator",
+                                             "context.electrochemistry.notes"}),
 }
 
 
@@ -8826,12 +8868,14 @@ def apply_derivations(bundle: dict) -> dict:
             if problem is not None:
                 c["eligibility_for_official_record"] = {"eligible": False, "reason": problem}
         eligible += c["eligibility_for_official_record"]["eligible"]
-    from .labels import is_label_slot, slot_eligibility
+    from .labels import is_label_slot, label_fill_for, slot_eligibility
 
     for m in bundle["missing_values"]:
         key = ("missing_value", m["value_id"])
         d = decision_of.get(key)
-        fill = None if is_label_slot(m) else fill_rule_for(bundle, "missing_value", m, d, fill_ctx)
+        # 1.30.0: a condition label's slot fills only by its own rule (a label proposed from the files)
+        fill = (label_fill_for(bundle, m, d, fill_ctx) if is_label_slot(m)
+                else fill_rule_for(bundle, "missing_value", m, d, fill_ctx))
         review_d = _reviewed("missing_value", m, fill) if fill and d is None else None
         state = derive_value_state(STATE_MISSING, decision=d, interpreted=key in interpreted,
                                    fill_rule=fill[0] if fill else None, reviewed=review_d is not None)
@@ -8841,7 +8885,7 @@ def apply_derivations(bundle: dict) -> dict:
         _set_review(m, review_d if by_fill and state == STATE_SCIENTIST_CONFIRMED else None)
         if is_label_slot(m):
             # a condition label's slot (labels.py): its own write route and value check, never the writable set
-            m["eligibility_for_official_record"] = slot_eligibility(state, m, final_value(None, d))
+            m["eligibility_for_official_record"] = slot_eligibility(state, m, fill[1] if by_fill else final_value(None, d))
         else:
             m["eligibility_for_official_record"] = eligibility_for_official_record(
                 state,

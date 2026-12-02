@@ -612,6 +612,13 @@ def _prepare_save(bundle_dir: Path, bundle: dict, stored_of) -> tuple[list, bool
 
     if B.fills_apply(bundle) and refresh_earlier_answers(bundle):
         B.apply_derivations(bundle)
+    # 1.30.0: the slots of the condition labels proposed from the files that fill by rule (labels.take_slots), read from
+    # the derived groups; a change re-derives, so each new slot is filled by the same derivation the validator runs
+    from . import labels as L
+
+    if B.fills_apply(bundle) and L.take_slots(bundle):
+        B.refresh_questions(bundle)
+        B.apply_derivations(bundle)
     # A HOLD OF A VALUE THE STORED FILE GIVES AS EXTRACTED IS NEVER SILENT (M2, c6-r): each is logged in
     # `eligibility_rederived`, read from the bundle AS STORED (under the caller's lock), and one line goes to stderr
     # once the write succeeds. Read only when this bundle holds such a value (a fresh import's are held already:
