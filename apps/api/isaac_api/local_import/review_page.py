@@ -1368,6 +1368,31 @@ def _condition_answer(words: str) -> str:
     return f"give {words} for each record, or say to leave it out on purpose"
 
 
+def _held_summary(data: Mapping) -> dict:
+    """1 Dec 2026: the records the completeness check would still hold back, for the page's first lines, or ``{}``
+    when nothing is held: ``then`` follows "then" in the lede and the status line, ``alone`` is the lede's clause when
+    nothing else is left, ``noun`` names it as a thing, ``li`` is the status line. The detail and what to answer are in
+    "Left for you" (``_decisions_section``): with no later question it says to tell Claude in the chat."""
+    held = int(data.get("completeness_held") or 0)
+    if not held:
+        return {}
+    cp = data.get("completeness") or {}
+    later = int(cp.get("questions") or 0)
+    recs = int(cp.get("held_records", held) or 0)
+    what = "what tells records of the same sample apart"
+    if later:
+        then = noun = f"{_plural(later, 'question')} on {what}"
+        alone = f"nothing to answer now, then {then}"
+    else:  # review I1: nothing asks it later, so the scientist tells Claude
+        then, noun = f"you tell Claude {what}", f"telling Claude {what}"
+        alone = f"what is left is to tell Claude {what}"
+    before = f", before {_plural(recs, 'record')} {'is' if recs == 1 else 'are'} ready" if recs else ""
+    li = (f'<li><span class="mark mark-red"><span class="dot" aria-hidden="true"></span>Then</span> '
+          f'{_e(then)}{_e(before)}. <a href="#left">What to answer</a></li>')
+    return {"then": then, "alone": alone, "noun": noun, "li": li, "records": recs, "groupings": held - recs,
+            "later": later}
+
+
 def _doubt_note(r: Mapping) -> str:
     """A value's "worth a check" note (feat/answer-doubts: ``row["doubt"]``), shown beside it."""
     d = r.get("doubt")
@@ -1730,11 +1755,13 @@ def _legend() -> str:
             f'<ul class="legend">{lis}</ul></details>')
 
 
-def _next_box(example: str) -> str:
-    """What happens next, and how to change something."""
+def _next_box(example: str, *, held: bool = False) -> str:
+    """What happens next, and how to change something (``held``: records the completeness check still holds back)."""
     return ('<section class="box how"><h2>What happens next</h2><ol class="steps">'
             "<li>Answer the items under “Left for you” in the chat. Claude records each answer and builds the "
             "records again; then open this page again.</li>"
+            + ("<li>Then tell Claude what tells records of the same sample apart, as “Left for you” says. Those "
+               "records are held back until you do; “looks right” does not stand in for it.</li>" if held else "") +
             "<li>For everything else, say “looks right”. A yellow value you leave as it is goes in as it is.</li>"
             "<li>Before anything is sent, Claude runs a final check and asks you once about every yellow value still "
             "left.</li><li>You upload the records yourself, through the ISAAC portal.</li></ol>"
@@ -1766,17 +1793,21 @@ def render_page(data: Mapping) -> str:
     yellow = sum(1 for k in ("same", "differ") for x in filled.get(k) or () for v in x["values"]
                  if v["colour"] == B.COLOUR_YELLOW)
     from_runs = f" from {_plural(runs, 'run')}" if runs else ""
+    hs = _held_summary(data)
     left = (f"{_plural(len(ds), 'thing')} {'is' if len(ds) == 1 else 'are'} left for you" if ds else
             "nothing is left for you to answer")
+    if hs:  # 1 Dec 2026: never "everything else is filled" above records still held back for a condition
+        left = f"{left}, then {hs['then']}" if ds else hs["alone"]
     if unread:  # review I1: never "nothing left" when the questions could not be read
-        left = ((f"at least {left}" if ds else "what is left for you is not known yet")
+        left = ((f"at least {left}" if ds else "what is left for you is not known yet"
+                 + (f", beyond {hs['noun']}" if hs else ""))
                 + " (the questions could not be read just now, so there may be more)")
     parts = [f'<h1>Review: {_e(data.get("beamtime"))}</h1>',
              f'<p class="lede">{_plural(n_rec, "record")}{from_runs}: {left}. Everything else is filled, and each '
              "value says where it came from.</p>",
              '<ul class="status">'
              f'<li><span class="mark mark-red"><span class="dot" aria-hidden="true"></span>To answer</span> '
-             f'{"at least " if unread else ""}{_plural(len(ds), "item")}, listed first</li>'
+             f'{"at least " if unread else ""}{_plural(len(ds), "item")}, listed first</li>' + hs.get("li", "") +
              f'<li><span class="mark mark-yellow"><span class="dot" aria-hidden="true"></span>To glance at</span> '
              f'{_plural(yellow, "value")}, taken in by your one “looks right”</li>'
              f'<li>{_plural(len(filled.get("same") or ()) + len(filled.get("differ") or ()), "field")} filled</li></ul>',
@@ -1803,7 +1834,7 @@ def render_page(data: Mapping) -> str:
     parts += _more_section(data, methods)
     example = next((r["title"]["sample"] for r in records if r["title"].get("sample")), None) or next(
         (str(r["title"]["files_say"]).split(",")[0] for r in records if r["title"].get("files_say")), None) or "X"
-    parts.append(_next_box(example))
+    parts.append(_next_box(example, held=bool(hs)))
     return ("<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">"
             "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
             f"<title>Record review</title><style>{CSS}</style></head><body><main>"
@@ -1821,8 +1852,26 @@ def write_page(bundle_dir: Path, out: Path | None = None) -> dict:
     _atomic_write(target, render_page(data).encode("utf-8"))
     return {"page": str(target), "records": len(data["records"]), "totals": data["totals"],
             "needs_you": len(data["decisions"]), "questions_unread": bool(data.get("questions_unread")),
+            # 1 Dec 2026: the records still held back for a distinguishing condition, and the questions asked next
+            **{f"held_back_{k}": (_held_summary(data) or {}).get(k, 0) for k in ("records", "groupings")},
+            "held_back_questions": (_held_summary(data) or {}).get("later", 0),
             "statement": (f"The review page is written: {target}. Open it for the scientist (on a Mac: open "
-                          f"{json.dumps(str(target))}).")}
+                          f"{json.dumps(str(target))})." + _held_statement(data))}
+
+
+def _held_statement(data: Mapping) -> str:
+    """1 Dec 2026: the write's statement names the records still held back, so a chat summary does not stop at the
+    items "Left for you" lists first."""
+    hs = _held_summary(data)
+    if not hs:
+        return ""
+    asked = (f"Claude asks {_plural(hs['later'], 'question')} on it next" if hs["later"] else
+             "the scientist tells Claude in the chat")
+    who = " and ".join(x for x in ((_plural(hs["records"], "record") if hs["records"] else ""),
+                                    (_plural(hs["groupings"], "grouping") if hs["groupings"] else "")) if x)
+    one = hs["records"] + hs["groupings"] == 1
+    return (f" {who} {'is' if one else 'are'} still held back until it is known what tells records of the same "
+            f"sample apart; {asked}.")
 
 
 def visible_text(page: str) -> str:
