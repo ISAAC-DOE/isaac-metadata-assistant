@@ -293,6 +293,12 @@ def witness(rule: str | None, path: str, value: Any, evidence: Sequence[Mapping]
         if folder is not None and line is not None:
             out["also"] = _quoted(line)
         return out
+    if rule in B.READING_FILL_RULES:
+        # 1.30.0: a value a Claude reading filled is witnessed by that reading's own quote, never by a shorter file line
+        # of the same target that states another thing (a file name's "acid" beside a logbook's "0.1 M KOH")
+        read = _shortest([e for e in quoted if e.get("method") == "ai_interpretation" and e.get("quote")])
+        if read is not None:
+            return _quoted(read)
     for e in quoted:
         phrase = _header_phrase(e, path, value)
         if phrase:
@@ -502,6 +508,12 @@ def _listing(bundle_dir: Path, bundle: Mapping, *, fields: Sequence[str] | None)
                         if basis.get("reason"):
                             reasons = row.setdefault("reasons", {})
                             reasons[basis["reason"]] = reasons.get(basis["reason"], 0) + 1
+                    split = (obj.get("fill") or {}).get(B.SPLIT_KEY)
+                    if split:
+                        # 1.30.0: a part of a reading of the electrolyte as a whole, split by rule: said with the whole
+                        reasons = row.setdefault("reasons", {})
+                        said = R.split_words(split)
+                        reasons[said] = reasons.get(said, 0) + 1
                     if rule == B.FILL_KNOWLEDGE_RULE_ID:
                         # 1.28.0 (DEC-107): "from Claude's general knowledge, anchored on '<token>' in <where>"
                         for iid in (obj.get("fill") or {}).get("readings") or ():

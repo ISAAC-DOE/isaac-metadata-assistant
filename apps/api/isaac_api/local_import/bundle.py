@@ -236,7 +236,14 @@ FORMAT_ID = "isaac.local-import-bundle"
 #: and value key (:func:`doubt_confirmation_errors`). It changes no value, colour or fill, and stops applying the moment
 #: the answer's value changes. A 1.28.0 validator refuses the decision kind, hence the version; an older bundle holds
 #: none, so it reads as having no confirmations. No fill rule changed (:data:`FILL_RULE_SET` 9).
-FORMAT_VERSION = "1.29.0"
+#: 1.30.0: THE ELECTROLYTE READ AS A WHOLE, SPLIT BY RULE. A Claude reading of ``context.electrochemistry.electrolyte``
+#: (offered unsplit on its name and concentration since 1.19.0, and never filled) whose value is one plain statement
+#: (``0.1 M KOH``, ``1 mM NaOH``, ``0.1 mol L-1 KOH``) is split by :data:`FILL_ELECTROLYTE_SPLIT_RULE_ID` and each part
+#: fills its member under the reading's own rule, green when stated, yellow (a guess) when inferred, under every gate a
+#: single-field reading has, a disagreement on either member stopping both (:func:`split_problem`). The fill block names
+#: the split (:data:`SPLIT_KEY`). A 1.29.0 validator refuses the block key, hence the version; :data:`FILL_RULE_SET` 10:
+#: a rule set 9 bundle holding such a reading is STALE, and its next write fills it (no reading need be loaded again).
+FORMAT_VERSION = "1.30.0"
 #: The electrochemical control mode. Its allowed values are the official schema's enum (read at
 #: runtime by :func:`value_problem`); the schema's conditional rules key the set-point a record
 #: requires on it (:func:`required_record_paths`). Never defaulted, never derived.
@@ -262,7 +269,7 @@ VALUE_IDS_APPEND_FROM = "1.5.0"
 IMPORT_RULES_ADDED_IN: Mapping[str, tuple] = {
     "1.4.0": (("generic:ssrl_xdc_v1", "ssrl_xdc_scan_start_v1"),),
 }
-_VERSION_ORDER = ("1.0.0", "1.1.0", "1.2.0", "1.3.0", "1.4.0", "1.5.0", "1.6.0", "1.7.0", "1.8.0", "1.9.0", "1.10.0", "1.11.0", "1.12.0", "1.13.0", "1.14.0", "1.15.0", "1.16.0", "1.17.0", "1.18.0", "1.19.0", "1.20.0", "1.21.0", "1.22.0", "1.23.0", "1.24.0", "1.25.0", "1.26.0", "1.27.0", "1.28.0", "1.29.0")
+_VERSION_ORDER = ("1.0.0", "1.1.0", "1.2.0", "1.3.0", "1.4.0", "1.5.0", "1.6.0", "1.7.0", "1.8.0", "1.9.0", "1.10.0", "1.11.0", "1.12.0", "1.13.0", "1.14.0", "1.15.0", "1.16.0", "1.17.0", "1.18.0", "1.19.0", "1.20.0", "1.21.0", "1.22.0", "1.23.0", "1.24.0", "1.25.0", "1.26.0", "1.27.0", "1.28.0", "1.29.0", "1.30.0")
 #: A change a format version made that moves no eligibility and adds no import rule, but that the
 #: first save by a newer build still DISCLOSES in its ``format_upgrades`` entry (never silently).
 CHANGES_ADDED_IN: Mapping[str, str] = {
@@ -335,6 +342,8 @@ CHANGES_ADDED_IN: Mapping[str, str] = {
     "1.27.0": "1.27.0: common sense, yellow: operando, the logbook's one scale, reaction kind, weighed conditions (DEC-106)",
     "1.28.0": "1.28.0: anchored knowledge, yellow: the group, organization or facility long name, a formula's name (DEC-107)",
     "1.29.0": "1.29.0: confirm_doubts, the scientist's yes that an answer worth a check stands (DEC-109)",
+    "1.30.0": ("1.30.0: an electrolyte read as a whole, one plain statement, is split into name and concentration "
+               "(isaac.fill.electrolyte_split.v1) and fills both as its reading would"),
 }
 #: A field composed into a draft only beside another of the SAME run (interim decision for the
 #: set-point, pending domain-owner review; ``records.compose_group`` applies it). The CURRENT
@@ -622,6 +631,29 @@ FILL_READING_INFERRED_RULE = (
 #: taken as material names, and "in situ" from indirect lines); 1.22.0 (DEC-100) fills it as a GUESS, yellow, with those
 #: classes refused by rule (:func:`reading_inferred_fill_for`).
 READING_FILL_RULES = frozenset({FILL_READING_STATED_RULE_ID, FILL_READING_INFERRED_RULE_ID})
+#: 1.30.0: the electrolyte AS A WHOLE, the object the schema splits into two required members. A Claude reading of it is
+#: kept on each member unsplit (``finding_field_path``, ``suggestions.FIELD_EXPANSIONS``); since 1.30.0 a value that is
+#: one plain statement is split by :data:`FILL_ELECTROLYTE_SPLIT_RULE` and each part fills its member.
+ELECTROLYTE_PATH = "context.electrochemistry.electrolyte"
+ELECTROLYTE_MEMBERS = ("context.electrochemistry.electrolyte.name",
+                       "context.electrochemistry.electrolyte.concentration_M")
+#: 1.30.0: the rule that SPLITS such a reading. It is no fill rule of its own: the part fills under the reading's own
+#: rule (a stated reading green, isaac.fill.reading_stated.v1; an inferred one yellow, as a guess,
+#: isaac.fill.reading_inferred.v1), and the fill block names the split in :data:`SPLIT_KEY`.
+FILL_ELECTROLYTE_SPLIT_RULE_ID = "isaac.fill.electrolyte_split.v1"
+FILL_ELECTROLYTE_SPLIT_RULE = (
+    f"{FILL_ELECTROLYTE_SPLIT_RULE_ID}: a Claude reading of the electrolyte as a whole whose value is, as a whole, one "
+    "plain statement (a positive plain decimal, a molar unit M, mM, mol/L, mol L-1 or mol·L⁻¹, and one electrolyte "
+    "formula of real element symbols, in either order) is split into the name (the formula as written) and the "
+    "concentration in mol/L (mM divided by 1000), and each part fills its member under the reading's own rule only when "
+    "it is word for word in the checked quote and no reading, file value or answer of either member for that run (or "
+    "the beamtime) says otherwise; never two solutes, a pH, a range, a value with no unit, a word that is not a formula "
+    "or anything written around the statement, which stay asked for the scientist to split."
+)
+#: 1.30.0: the fill block's key naming the split a reading fill rests on ``{rule_id, field_path, value, member}``.
+SPLIT_KEY = "split"
+#: 1.30.0: why a reading of the electrolyte as a whole that is not one plain statement never fills (unchanged since 1.19.0)
+UNSPLIT_REFUSAL = "offered unsplit on several fields (the scientist splits it)"
 #: 1.22.0 (fix round, the real-beamtime replay R2): a run's set-point from ONE potential token of its own file name, read by
 #: the file-name reader, which leaves it for review (see :data:`FILL_SETPOINT_NAME_RULE`). A deduction: yellow.
 FILL_SETPOINT_NAME_RULE_ID = "isaac.fill.setpoint_from_file_name.v1"
@@ -1483,7 +1515,9 @@ def _derive_taken(bundle: dict, status_of: Mapping, state_of: Mapping) -> None:
 #: logbook names, the reaction kind of a held electrochemical run; ``common_sense.py``).
 #: 9: slice 5i (DEC-107, format 1.28.0): anchored knowledge, yellow (:data:`FILL_KNOWLEDGE_RULE_ID`), and a run's own
 #: section cited before a beamtime-wide line about the same fact (:func:`run_corroboration`).
-FILL_RULE_SET = 9
+#: 10: format 1.30.0: a reading of the electrolyte as a whole that is one plain statement is split
+#: (:data:`FILL_ELECTROLYTE_SPLIT_RULE_ID`) and fills both members, and its parts are what it states in every dissent.
+FILL_RULE_SET = 10
 #: The format a bundle STORES fills at. A 1.2.0-1.17.0 bundle (one the next save raises to this build's version) is
 #: derived with fills too, so its stored states disagree with this build's: STALE, not INVALID (:func:`stale_eligibility`).
 FILLS_FROM_FORMAT = "1.18.0"
@@ -3462,7 +3496,8 @@ def fill_context(bundle: Mapping, decision_of: Mapping | None = None) -> dict:
                 continue  # 1.28.0 (DEC-107): knowledge never stops what the files give (its own rule weighs it)
             # slice 5d (finding 3): a reading that says the parser's locator does not support the value dissents
             # from that value (``None`` states no value: it blocks the fill, ``_ai_disagrees``)
-            ai.setdefault(key, []).append(None if i.get("strength") == CONTRADICTS_LOCATOR else i.get("proposed_value"))
+            # 1.30.0: a split electrolyte reading states its PART for the member it reached (reading_value)
+            ai.setdefault(key, []).append(None if i.get("strength") == CONTRADICTS_LOCATOR else reading_value(i, path))
     apply = fills_apply(bundle)
     source_of = {src.get("source_id"): src for src in bundle.get("sources") or () if isinstance(src, Mapping)}
     ctx = {
@@ -3481,7 +3516,7 @@ def fill_context(bundle: Mapping, decision_of: Mapping | None = None) -> dict:
         # 1.19.0 (DEC-97): the readings a reading fill may rest on, and every reading of a field for a run
         **(_reading_context(bundle, source_of, labels_by_run) if apply else {"checked": {}, "checked_inferred": {}, "ai_field": {},
                                                              "run_sources": {}, "target_of": {}, "knowledge": {},
-                                                             "knowledge_by_path": {}}),
+                                                             "knowledge_by_path": {}, "targets_at": {}}),
         "source_of": source_of,
         # D3 / D5: each run's own sample labels, and whether the beamtime has exactly one sample
         "sample_labels": labels_by_run if apply else {},
@@ -3651,7 +3686,7 @@ def _reading_context(bundle: Mapping, source_of: Mapping, labels_by_run: Mapping
         # slice 5d (finding 2, review I4): the name token's label read as such is no dissent (it stays in the checked
         # pools, where fill_value_problem refuses it and says why); a label read from anywhere else still dissents
         if path and not label_reading_no_dissent(i, path, rid, labels_by_run):
-            ai_field.setdefault((rid, path), []).append((key, i.get("proposed_value")))
+            ai_field.setdefault((rid, path), []).append((key, reading_value(i, path)))  # 1.30.0: a split part
         if i.get("strength") == "stated" and reading_quote_problem(i, source_of) is None:
             checked.setdefault(key, []).append(i)
         elif i.get("strength") == "inferred" and reading_quote_problem(i, source_of) is None:
@@ -3659,8 +3694,14 @@ def _reading_context(bundle: Mapping, source_of: Mapping, labels_by_run: Mapping
     run_sources = {r.get("run_id"): {x for x in [r.get("acquisition_source_id"),
                                                  *(sc.get("source_id") for sc in r.get("scans") or ())] if x}
                    for r in bundle.get("runs") or ()}
+    # 1.30.0: every target of a field for a run (or the beamtime), for a split reading's other member (split_problem)
+    targets_at: dict[tuple, list] = {}
+    for key, (rid, path) in where.items():
+        if path in ELECTROLYTE_MEMBERS:
+            targets_at.setdefault((rid, path), []).append(key)
     return {"checked": checked, "checked_inferred": checked_inferred, "ai_field": ai_field, "run_sources": run_sources,
-            "target_of": target_of, "knowledge": knowledge, "knowledge_by_path": knowledge_by_path}
+            "target_of": target_of, "knowledge": knowledge, "knowledge_by_path": knowledge_by_path,
+            "targets_at": targets_at}
 
 
 def _readings_of(bundle: Mapping, decision_of: Mapping) -> dict[tuple[str | None, str], list[tuple[str, Any]]]:
@@ -4016,12 +4057,15 @@ def reading_scope_problem(i: Mapping, obj: Mapping, path: str, ctx: Mapping) -> 
     (the reader matched "sample 3" to the names it took the sample number from): as with a logbook section bound only
     by the name's sample number (:func:`_bound_by_name_number`), it fills only once the naming is settled
     (:func:`naming_check`). A quote in the run's own acquisition file needs no name to reach it. A reading with no scope
-    recorded (written before 1.19.0) never fills, nor one offered unsplit on several fields."""
+    recorded (written before 1.19.0) never fills, nor one offered unsplit on several fields unless 1.30.0's split rule
+    splits it (:func:`split_problem`)."""
     scope = i.get("scope")
     if scope not in ("experiment", "runs"):
         return "no scope recorded"
     if i.get("finding_field_path"):
-        return "offered unsplit on several fields (the scientist splits it)"
+        problem = split_problem(i, obj, path, ctx)  # 1.30.0: one plain statement is split by rule; anything else is not
+        if problem is not None:
+            return problem
     run_level = reading_run_level(path, ctx)
     rid = obj.get("run_id")
     if run_level and (scope == "experiment" or rid is None):
@@ -4035,6 +4079,82 @@ def reading_scope_problem(i: Mapping, obj: Mapping, path: str, ctx: Mapping) -> 
         if not ctx["naming_settled"] and not files <= ctx["run_sources"].get(rid, set()):
             return "bound to its run by the run's name, before the naming is settled"
     return None
+
+
+def reading_split(i: Mapping) -> dict | None:
+    """1.30.0: the split (:func:`reading_tie.electrolyte_split`) of a reading offered unsplit on the electrolyte's
+    members, else ``None`` (any other reading, or a value that is not one plain statement)."""
+    if not isinstance(i, Mapping) or i.get("finding_field_path") != ELECTROLYTE_PATH:
+        return None
+    from .reading_tie import electrolyte_split
+
+    return electrolyte_split(i.get("proposed_value"))
+
+
+def reading_value(i: Mapping, path: str | None) -> Any:
+    """1.30.0: what the reading ``i`` says for the member ``path`` it reached: the part of a split electrolyte reading
+    (:data:`FILL_ELECTROLYTE_SPLIT_RULE`), else its ``proposed_value`` as it is. Every comparison of a reading with a
+    value (a fill, a dissent) reads it through this."""
+    v = i.get("proposed_value") if isinstance(i, Mapping) else None
+    if path in ELECTROLYTE_MEMBERS and isinstance(i, Mapping) and i.get("finding_field_path") == ELECTROLYTE_PATH:
+        from .reading_tie import split_part
+
+        part = split_part(v, str(path))
+        if part is not None:
+            return part
+    return v
+
+
+def split_problem(i: Mapping, obj: Mapping, path: str, ctx: Mapping) -> str | None:
+    """1.30.0: why the reading ``i``, offered unsplit on several fields, may not fill its member ``path`` of ``obj``,
+    else ``None``. Only a reading of the electrolyte as a whole whose value is one plain statement is split
+    (:data:`FILL_ELECTROLYTE_SPLIT_RULE`); anything else keeps :data:`UNSPLIT_REFUSAL`. A split reading is ONE
+    statement about both members, so it fills neither while the OTHER member of the same run (or the beamtime) is read,
+    given or answered otherwise: a conflict is never settled by a reading, half of it included."""
+    got = reading_split(i)
+    if got is None or path not in ELECTROLYTE_MEMBERS:
+        return UNSPLIT_REFUSAL
+    from .reading_tie import split_part
+
+    rid = obj.get("run_id")
+    value = i.get("proposed_value")
+    decision_of = ctx.get("decision_of") or {}
+    bundle = ctx.get("_bundle")
+    for other in ELECTROLYTE_MEMBERS:
+        if other == path:
+            continue
+        part = split_part(value, other)
+        said = f"the electrolyte's {other.rsplit('.', 1)[-1].replace('_', ' ')}"
+        pools = [(rid, other)] + ([(None, other)] if rid is not None else [])
+        for p in pools:
+            if any(v is None or not _same_fill_value(other, v, part) for _, v in (ctx.get("ai_field") or {}).get(p, ())):
+                return f"{said} is read otherwise for this run: one statement, so neither part fills"
+            if any(v is not None and not _same_fill_value(other, v, part) for _, v in (ctx.get("readings_of") or {}).get(p, ())):
+                return f"{said} is given otherwise by a file for this run: one statement, so neither part fills"
+            for key in (ctx.get("targets_at") or {}).get(p, ()):
+                o = (ctx.get("target_of") or {}).get(key)
+                if o is None:
+                    continue
+                d = (candidate_decision(bundle, o, decision_of, ctx.get("conflict_ids_of")) if key[0] == "candidate"
+                     and bundle is not None else decision_of.get(key))
+                if d is None or d.get("decision") in NEUTRAL_DECISIONS:
+                    continue
+                final = final_value(o.get("value") if key[0] == "candidate" else None, d, o.get("readings"))
+                if d.get("decision") == "reject" or final is None or not _same_fill_value(other, final, part):
+                    return f"{said} was answered otherwise for this run: one statement, so neither part fills"
+    return None
+
+
+def split_block(readings: Sequence[Mapping], path: str | None) -> dict | None:
+    """1.30.0: the fill block's :data:`SPLIT_KEY` entry when a reading fill of member ``path`` rests on a split reading
+    (the first such reading by id): its rule, the field the reading named, the whole value and the member filled."""
+    if path not in ELECTROLYTE_MEMBERS:
+        return None
+    split = sorted((i for i in readings if reading_split(i) is not None), key=lambda i: str(i.get("interpretation_id")))
+    if not split:
+        return None
+    return {"rule_id": FILL_ELECTROLYTE_SPLIT_RULE_ID, "field_path": ELECTROLYTE_PATH,
+            "value": str(split[0].get("proposed_value"))[:300], "member": str(path).rsplit(".", 1)[-1]}
 
 
 def _finding_key(i: Mapping) -> tuple:
@@ -4192,8 +4312,12 @@ def fill_value_problem(path: str | None, value: Any, run_id: str | None, ctx: Ma
 
 def reading_ties(i: Mapping, path: str) -> bool:
     """D2: the reading's quote, AS STORED (possibly truncated), states its value (:func:`reading_tie.tie_problem`)."""
-    from .reading_tie import tie_problem
+    from .reading_tie import split_tie_problem, tie_problem
 
+    if reading_split(i) is not None and path in ELECTROLYTE_MEMBERS:
+        # 1.30.0: EVERY part is word for word in the quote (isaac.fill.electrolyte_split.v1): one statement, so a
+        # reading whose concentration the quote does not state fills its name neither
+        return all(split_tie_problem(i.get("proposed_value"), m, i.get("quote")) is None for m in ELECTROLYTE_MEMBERS)
     return tie_problem(path, i.get("proposed_value"), i.get("quote"), allowed_values(path)) is None
 
 
@@ -4266,7 +4390,7 @@ def _dissented_findings(bundle: Mapping, ctx: Mapping, decision_of: Mapping) -> 
         for i in readings:
             if i.get("scope") != "experiment" or _finding_key(i) in out:
                 continue
-            if _target_dissents(bundle, key, obj, i.get("proposed_value"), ctx, decision):
+            if _target_dissents(bundle, key, obj, reading_value(i, obj.get("target_field_path")), ctx, decision):
                 out.add(_finding_key(i))
     return out
 
@@ -4285,7 +4409,7 @@ def reading_fill_for(bundle: Mapping, kind: str, obj: Mapping, ctx: Mapping) -> 
     path = obj.get("target_field_path")
     if not readings or not path or "[]" in path or path not in ctx["writable"] or reading_never_fills(path):
         return None
-    value = readings[0].get("proposed_value")
+    value = reading_value(readings[0], path)  # 1.30.0: a split electrolyte reading's part for this member
     if value is None or value_problem(path, value) is not None or _ai_disagrees(ctx, key, path, value):
         return None
     usable = [i for i in readings if reading_ties(i, path) and reading_scope_problem(i, obj, path, ctx) is None]
@@ -4293,7 +4417,7 @@ def reading_fill_for(bundle: Mapping, kind: str, obj: Mapping, ctx: Mapping) -> 
         return None
     if not _reading_target_open(bundle, kind, key, obj, value, ctx):
         return None
-    return FILL_READING_STATED_RULE_ID, value, usable
+    return FILL_READING_STATED_RULE_ID, value, usable, split_block(usable, path)
 
 
 def _reading_target_open(bundle: Mapping, kind: str, key: tuple[str, str], obj: Mapping, value: Any,
@@ -4348,7 +4472,7 @@ def guess_refusal(bundle: Mapping, kind: str, obj: Mapping, ctx: Mapping) -> str
         return "not a field this build writes"
     if guess_never_fills(path):
         return "a field no guess fills (the environment convention question, a time, the scale or the control mode)"
-    value = readings[0].get("proposed_value")
+    value = reading_value(readings[0], path)  # 1.30.0: a split electrolyte reading's part for this member
     if value is None:
         return "the reading gives no value"
     allowed = allowed_values(path)
@@ -4374,7 +4498,7 @@ def reading_inferred_fill_for(bundle: Mapping, kind: str, obj: Mapping,
     key = (kind, str(obj.get("candidate_id") if kind == "candidate" else obj.get("value_id")))
     path = str(obj.get("target_field_path"))
     usable = [i for i in ctx["checked_inferred"][key] if reading_scope_problem(i, obj, path, ctx) is None]
-    return FILL_READING_INFERRED_RULE_ID, usable[0].get("proposed_value"), usable
+    return FILL_READING_INFERRED_RULE_ID, reading_value(usable[0], path), usable, split_block(usable, path)
 
 
 def _agreeing_readings(kind: str, obj: Mapping, value: Any, ctx: Mapping) -> list[Mapping]:
@@ -4383,14 +4507,16 @@ def _agreeing_readings(kind: str, obj: Mapping, value: Any, ctx: Mapping) -> lis
     key = (kind, str(obj.get("candidate_id") if kind == "candidate" else obj.get("value_id")))
     path = obj.get("target_field_path")
     return [i for i in ctx["checked"].get(key) or ()
-            if _same_fill_value(path, i.get("proposed_value"), value) and reading_ties(i, str(path))]
+            if _same_fill_value(path, reading_value(i, path), value) and reading_ties(i, str(path))]
 
 
-def _with_readings(rule_id: str, value: Any, readings: Sequence[Mapping]) -> tuple:
+def _with_readings(rule_id: str, value: Any, readings: Sequence[Mapping], split: Mapping | None = None) -> tuple:
     """``(rule id, value, reading ids, reading-pass ids)``: what :func:`_set_fill` stores (sorted, at most
-    :data:`MAX_FILL_READINGS` of each)."""
+    :data:`MAX_FILL_READINGS` of each). 1.30.0: with a reading rule's :data:`SPLIT_KEY` block as the sixth item."""
     ids = sorted({str(i.get("interpretation_id")) for i in readings})[:MAX_FILL_READINGS]
     passes = sorted({str((i.get("quote_check") or {}).get("reading_pass_id")) for i in readings})[:MAX_FILL_READINGS]
+    if split and rule_id in READING_FILL_RULES:
+        return rule_id, value, ids, passes, None, dict(split)
     return rule_id, value, ids, passes
 
 
@@ -7957,6 +8083,9 @@ def _set_fill(obj: dict, fill: tuple | None) -> None:
     if len(fill) > 4 and fill[4]:
         # 1.24.0 (DEC-102): a carried value names where it came from (carry_over.py)
         obj["fill"][CARRIED_FROM_KEY] = dict(fill[4])
+    if len(fill) > 5 and fill[5]:
+        # 1.30.0: a part of a split electrolyte reading names the split (isaac.fill.electrolyte_split.v1)
+        obj["fill"][SPLIT_KEY] = dict(fill[5])
 
 
 def apply_derivations(bundle: dict) -> dict:

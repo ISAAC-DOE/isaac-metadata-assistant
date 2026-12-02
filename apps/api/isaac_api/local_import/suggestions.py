@@ -415,11 +415,12 @@ FIELD_ALIASES = {
 #: recorded on record GROUPS, where the absorber question asks them, ``path -> half``.
 ABSORBER_FIELDS = B.ABSORBER_READING_FIELDS
 #: A finding about a whole OBJECT the schema splits into members: the reading is offered on
-#: each member, unsplit, with a note. Splitting "0.1 M KOH" into a name and a number is the
-#: scientist's step, never this module's.
+#: each member, unsplit, with a note; this module never rewrites the value. 1.30.0: a value that
+#: is ONE plain statement ("0.1 M KOH") is split by the registered rule
+#: ``bundle.FILL_ELECTROLYTE_SPLIT_RULE_ID`` when the fills are derived, and each part fills its
+#: member; anything else (two solutes, a pH, no unit) is still the scientist's to split.
 FIELD_EXPANSIONS = {
-    "context.electrochemistry.electrolyte": ("context.electrochemistry.electrolyte.name",
-                                             "context.electrochemistry.electrolyte.concentration_M"),
+    B.ELECTROLYTE_PATH: B.ELECTROLYTE_MEMBERS,
 }
 
 
@@ -646,7 +647,10 @@ def loadable_fields(bundle: Mapping) -> dict:
         held = [m for m in members if m in paths]
         if held:
             out.append({"field_path": whole, "name": field_label(whole), "lands_on": held,
-                        "note": "give the whole statement; it is offered on each part, for the scientist to split"})
+                        "note": ("give the whole statement as the file writes it; one plain statement (e.g. 0.1 M KOH, "
+                                 "1 mM NaOH: a number, a molar unit, one formula) is split by rule and fills each part; "
+                                 "anything else (two solutes, a pH, no unit) is offered on each part for the scientist "
+                                 "to split, so give a pH as its own finding")})
     for p, half in ABSORBER_FIELDS.items():
         out.append({"field_path": p, "name": f"absorbing {half}", "lands_on": "record groups",
                     "note": "recorded on the record groups holding the named runs (load again after `bundle group`)"})
@@ -828,7 +832,15 @@ def readings_to_interpretations(bundle: Mapping, findings: Mapping, *, model_id:
         else:
             members = [p for p in FIELD_EXPANSIONS.get(path, (path,)) if p in paths]
             if path in FIELD_EXPANSIONS and members:
-                path_note = f"The file states the {path.rsplit('.', 1)[-1]} as a whole; split it into {', '.join(m.rsplit('.', 1)[-1] for m in members)} when you confirm. "
+                from .reading_tie import electrolyte_split
+
+                got = electrolyte_split(f.get("value")) if path == B.ELECTROLYTE_PATH else None
+                path_note = (
+                    f"The file states the {path.rsplit('.', 1)[-1]} as a whole; it is one plain statement, read as "
+                    f"name {got['name']} and concentration {got['concentration_M']:g} M "
+                    f"({B.FILL_ELECTROLYTE_SPLIT_RULE_ID}). " if got is not None else
+                    f"The file states the {path.rsplit('.', 1)[-1]} as a whole; split it into "
+                    f"{', '.join(m.rsplit('.', 1)[-1] for m in members)} when you confirm. ")
             else:
                 members = [path]
             if path not in paths and members == [path]:
@@ -1030,7 +1042,8 @@ def readings_to_interpretations(bundle: Mapping, findings: Mapping, *, model_id:
             # A beamtime-scoped reading never fills a run-level field (DEC-69, bundle.reading_scope_problem)
             "scope": scope,
             # 1.19.0: the field the finding named, when it was offered unsplit on several fields (the electrolyte as a
-            # whole on its name and its concentration): splitting it is the scientist's step, so it never fills
+            # whole on its name and its concentration). 1.30.0: one plain statement is split by rule when the fills are
+            # derived (bundle.split_problem); anything else is still the scientist's to split, so it never fills
             "finding_field_path": path if (not absorber and path in FIELD_EXPANSIONS and members != [path]) else None,
             "model": {"model_id": model_id},
         }

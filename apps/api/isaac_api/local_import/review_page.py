@@ -105,7 +105,18 @@ def _quote_of(entries: Sequence[Mapping]) -> Mapping | None:
 def field_source(entries: Sequence[Mapping], colour: str) -> tuple[str, dict]:
     """``(label key, source)`` of ONE field from its evidence: ``source`` is ``{"text", "quote"?, "where"?}``, the
     words that say where the value came from (a quote with its file and line, the rule in plain words, "your answer on
-    <date>")."""
+    <date>"). 1.30.0: a part split from a reading of the electrolyte as a whole says so, with the whole."""
+    label, out = _field_source(entries, colour)
+    split = next((d.get(B.SPLIT_KEY) for d in entries or () if isinstance(d, Mapping)
+                  and d.get("source_type") == "derivation" and isinstance(d.get(B.SPLIT_KEY), Mapping)), None)
+    if split is not None and label in ("read", "guess", "worked"):
+        from .records import split_words
+
+        out = {**out, "text": f"{out.get('text')}. {split_words(split)}"}
+    return label, out
+
+
+def _field_source(entries: Sequence[Mapping], colour: str) -> tuple[str, dict]:
     entries = [e for e in entries or () if isinstance(e, Mapping)]
     derivations = [e for e in entries if e.get("source_type") == "derivation"]
     answers = [e for e in entries if e.get("source_type") == "user_confirmation"]

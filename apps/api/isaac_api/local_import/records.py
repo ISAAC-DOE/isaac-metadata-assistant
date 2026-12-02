@@ -667,9 +667,22 @@ def fill_derivation(obj: Mapping, id_key: str, note: str | None = None, index: M
             lines = f.get("lines")
             if isinstance(lines, list) and lines:
                 entry["lines"] = lines[:5]
+    if fill.get(B.SPLIT_KEY):
+        # 1.30.0: the value is one part of a reading of the electrolyte as a whole, split by rule: said, with the whole
+        split = dict(fill[B.SPLIT_KEY])
+        entry[B.SPLIT_KEY] = {**split, "rule_text": B.FILL_ELECTROLYTE_SPLIT_RULE}
+        said = split_words(split)
+        note = f"{note} {said}" if note else said
     if note:
         entry["note"] = note
     return entry
+
+
+def split_words(split: Mapping) -> str:
+    """1.30.0: the plain words for a value split from a reading of the electrolyte as a whole."""
+    part = "name" if split.get("member") == "name" else "concentration (mol/L)"
+    return (f"The file gives the electrolyte as a whole, '{split.get('value')}'; the {part} was split from it "
+            f"({split.get('rule_id')}).")
 
 
 def reading_witnesses(obj: Mapping, index: Mapping) -> list[dict]:

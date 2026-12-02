@@ -1374,16 +1374,17 @@ def _why_reading_not_filled(bundle: Mapping, ctx: Mapping, kind: str, obj: Mappi
             return WAITS_ON_COUNTER
         if scope:
             return scope
-    values = {json.dumps(r.get("proposed_value"), sort_keys=True, default=str) for r in readings}
+    # 1.30.0: a split electrolyte reading is compared by the part it states for this member (bundle.reading_value)
+    values = {json.dumps(B.reading_value(r, path), sort_keys=True, default=str) for r in readings}
     if len(values) > 1:
         return "two readings of it differ: asked with both"
-    if kind == "candidate" and obj.get("value") is not None and not B._same_fill_value(
-            path, obj.get("value"), stated[0].get("proposed_value")):
+    mine = B.reading_value(stated[0], path)
+    if kind == "candidate" and obj.get("value") is not None and not B._same_fill_value(path, obj.get("value"), mine):
         return "the reading differs from the value the parser read: asked with both"
-    problem = B.fill_value_problem(path, stated[0].get("proposed_value"), rid, ctx)
+    problem = B.fill_value_problem(path, mine, rid, ctx)
     if problem:
         return problem
-    problem = B.value_problem(path, stated[0].get("proposed_value")) if path else None
+    problem = B.value_problem(path, mine) if path else None
     if problem:
         return problem
     return "its quote does not itself state the value (a stated reading fills only what its quote says word for word)"
@@ -1447,6 +1448,9 @@ def after_loading(bundle: Mapping, target_ids: Sequence[str]) -> dict:
             row = by_field.setdefault(path, {"filled_from_reading": 0, "guessed": 0, "filled_by_another_rule": 0,
                                              "asked": 0})
             rule = (o.get("fill") or {}).get("rule_id")
+            if (o.get("fill") or {}).get(B.SPLIT_KEY):
+                # 1.30.0: a part split from a reading of the electrolyte as a whole (isaac.fill.electrolyte_split.v1)
+                row["split_from_the_whole"] = row.get("split_from_the_whole", 0) + 1
             if rule == B.FILL_READING_STATED_RULE_ID:
                 row["filled_from_reading"] += 1
             elif o.get("value_state") == B.STATE_GUESSED:
