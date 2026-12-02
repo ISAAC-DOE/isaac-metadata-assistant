@@ -109,7 +109,10 @@ def test_every_run_has_a_missing_value_and_nothing_is_defaulted(grouped):
 
 
 def test_current_setpoint_value_ids_come_after_every_older_fields_ids(grouped):
-    ms = M.load(grouped)["missing_values"]
+    from isaac_api.local_import import labels as L
+
+    # 1.30.0: a condition label's slot is added by a save (labels.take_slots), after the import numbered every field
+    ms = [m for m in M.load(grouped)["missing_values"] if not L.is_label_slot(m)]
     nums = {m["target_field_path"]: [] for m in ms}
     for m in ms:
         nums[m["target_field_path"]].append(int(m["value_id"].split("-")[1]))
