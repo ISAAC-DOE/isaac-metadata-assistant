@@ -618,6 +618,68 @@ def test_a_consistent_acid_fills_the_acid_runs_candidate_shape(bdir, src):
     assert _green(_value(b, NAME, "run-001"), "H2SO4") and _green(_value(b, CONC, "run-001"), 0.5)
 
 
+def _strip_fills(b: dict) -> dict:
+    """``b`` as a build that never filled the electrolyte left it: no fill on either member, their parser states."""
+    out = json.loads(json.dumps(b))
+    for o in [*out["candidates"], *out["missing_values"]]:
+        if o.get("target_field_path") in (NAME, CONC):
+            o.pop("fill", None)
+            o.pop("review", None)
+            o["value_state"] = o["extracted_state"] if "candidate_id" in o else B.STATE_MISSING
+    return out
+
+
+def test_one_fresh_derivation_fills_both_members_whatever_order_they_are_judged_in(bdir, src):
+    """The coordinator's real-beamtime finding (2 Dec 2026): a pairing that asks each member whether the OTHER is already
+    filled fills neither on a fresh derivation. The pair is decided from the inputs: ONE derivation of a bundle with no
+    fill on either member fills both, and judging the members in either order, each with a fresh context, agrees."""
+    _apply(bdir, src, _finding("0.1 M KOH", 3))
+    fresh = _strip_fills(M.load(bdir))
+    for path in (NAME, CONC):
+        assert "fill" not in _value(fresh, path)
+    once = B.apply_derivations(json.loads(json.dumps(fresh)))
+    assert _green(_value(once, NAME), "KOH") and _green(_value(once, CONC), 0.1)
+    assert B.validate_bundle(once) == []
+    for order in ((NAME, CONC), (CONC, NAME)):
+        ctx = B.fill_context(fresh)
+        got = {}
+        for path in order:
+            o = _value(fresh, path)
+            got[path] = B.fill_rule_for(fresh, _kind(o), o, None, ctx)
+        assert got[NAME][:2] == (B.FILL_READING_STATED_RULE_ID, "KOH") and got[CONC][:2] == (B.FILL_READING_STATED_RULE_ID, 0.1)
+        # a member judged ALONE, with a fresh context and no pairing state, also fills
+        for path in order:
+            o = _value(fresh, path)
+            assert B.fill_rule_for(fresh, _kind(o), o, None, B.fill_context(fresh))[1] == ("KOH" if path == NAME else 0.1)
+
+
+def test_after_bundle_group_the_fills_appear_without_loading_the_findings_again(ungrouped, src):
+    """Before the grouping, a runs-scoped logbook reading waits on the file-name counter question (expected); the write
+    `bundle group` makes re-derives every fill, so both members fill then, the findings loaded once."""
+    done = _apply(ungrouped, src, _finding("0.1 M KOH", 3))
+    b = M.load(ungrouped)
+    assert _unfilled(_value(b, NAME)) and _unfilled(_value(b, CONC))
+    assert any(M.WAITS_ON_COUNTER in (row.get("why_not_filled") or {}) for row in done["after_loading"]["by_field"].values())
+    loaded = len(b["ai_interpretations"])
+    M.group(ungrouped)
+    b = M.load(ungrouped)
+    assert B.naming_check(b) in B.NAMING_SETTLED and len(b["ai_interpretations"]) == loaded
+    assert _green(_value(b, NAME), "KOH") and _green(_value(b, CONC), 0.1)
+
+
+def test_a_refused_pair_names_the_members_own_reason(bdir, src):
+    """When one member cannot fill, the other's refusal says WHY that member cannot (so a run's refusal can be read)."""
+    b = M.load(bdir)
+    M.decide(bdir, target_ids=[_id(_value(b, CONC))], decision="defer", value=None, **BY)
+    _apply(bdir, src, _finding("0.1 M KOH", 3))
+    b = M.load(bdir)
+    o = _value(b, NAME)
+    problem = B.split_pair_problem(b, _kind(o), o, NAME, B.fill_context(b))
+    assert "concentration" in problem and "deferred" in problem
+    by = M.after_loading(b, [_id(o)])["by_field"][NAME]
+    assert any("deferred" in why for why in by["why_not_filled"])
+
+
 # --- the acid / base safety check -------------------------------------------------------------------------------------
 
 
@@ -730,6 +792,13 @@ def test_an_open_second_name_reading_of_the_run_stops_the_concentration(bdir, sr
     got = B.apply_derivations(json.loads(json.dumps(b)))
     assert _unfilled(next(c for c in got["candidates"] if c["candidate_id"] == name["candidate_id"]))
     assert _unfilled(_value(got, CONC))
+    # each says the reason: the name its own (the open second reading), the concentration the name's
+    ctx = B.fill_context(got)
+    conc = _value(got, CONC)
+    problem = B.split_pair_problem(got, "missing_value", conc, CONC, ctx)
+    assert "name" in problem and "cand-9999" in problem and "open" in problem
+    own = M._why_reading_not_filled(got, ctx, "candidate", name, _readings_of(got, name))
+    assert "cand-9999" in own and "open" in own
 
 
 def test_both_fill_when_nothing_stops_either(bdir, src):

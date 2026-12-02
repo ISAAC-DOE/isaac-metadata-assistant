@@ -2288,7 +2288,11 @@ invented, and a conflict is never settled by a reading.
   NaOH" fills not even the concentration they agree on. And a part fills only when the OTHER member's own target for
   the run (a candidate or a missing value, whichever the run has) ends up holding the agreeing part, filled by any
   rule or answered with it (`bundle.split_pair_problem`): whatever keeps one member from filling (a deferral, a
-  conflict of the sources, another open reading of the field, a gate of its own) keeps the other unfilled too. On a
+  conflict of the sources, another open reading of the field, a gate of its own) keeps the other unfilled too. The
+  pair is decided TOGETHER from the inputs: the other member is judged by its own gates with this pairing switched off,
+  never by its stored or derived fill, so one derivation of a bundle with no fill on either member fills both (or
+  neither), in any order. The refusal names the other member's own reason (`bundle.reading_fill_refusal`,
+  `bundle.reading_target_refusal`), and so does `after_loading.by_field.<path>.why_not_filled`. On a
   real beamtime the name slot is often a parser CANDIDATE with no value, its file-name literal only `acid` or `base`
   (`electrolyte_or_medium`, needs_review), beside a concentration MISSING VALUE; both fill, or neither does.
 - **The acid / base safety check** (one small table in `bundle.py`: `FILE_NAME_ACID_WORDS`, `FILE_NAME_BASE_WORDS`,

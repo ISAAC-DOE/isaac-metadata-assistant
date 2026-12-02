@@ -1391,6 +1391,10 @@ def _why_reading_not_filled(bundle: Mapping, ctx: Mapping, kind: str, obj: Mappi
     problem = B.value_problem(path, mine) if path else None
     if problem:
         return problem
+    # 1.30.0: the gate that refused it, when one did (a file reading of the field open for the run, a conflict, ...)
+    own = B.reading_fill_refusal(bundle, kind, obj, ctx)
+    if own and own != "no checked stated reading":
+        return own
     return "its quote does not itself state the value (a stated reading fills only what its quote says word for word)"
 
 

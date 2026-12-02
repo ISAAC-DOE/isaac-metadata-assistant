@@ -4235,18 +4235,19 @@ def electrolyte_disagreements(bundle: Mapping) -> dict[str, list[str]]:
 
 
 def split_pair_problem(bundle: Mapping, kind: str, obj: Mapping, path: str, ctx: Mapping) -> str | None:
-    """1.30.0: ONE STATEMENT, BOTH MEMBERS. Why a part of a split electrolyte reading may not fill member ``path`` of
-    ``obj`` because of the OTHER member, else ``None``: the other member's own target for the same run (a candidate or
-    a missing value, whichever the run has) must end up holding the agreeing part — filled by any rule
-    (:func:`fill_rule_for`) or answered with it by the scientist. Whatever stops one member (a conflict, another reading,
-    a file value, a gate of its own) therefore stops both. Evaluated once per target per derivation (memoised in
-    ``ctx``); the other member's own check is not re-entered while this one runs."""
+    """1.30.0: ONE STATEMENT, BOTH MEMBERS, decided TOGETHER from the inputs. Why a part of a split electrolyte reading
+    may not fill member ``path`` of ``obj`` because of the OTHER member, else ``None``. The other member's own target(s)
+    for the same run (a candidate or a missing value, whichever the run has) are judged by their OWN gates only — what
+    :func:`fill_rule_for` gives them with this pairing switched off (``ctx["_split_nopair"]``), never their stored or
+    derived fill — and the scientist's decision on them: one must end up holding the agreeing part. So the pair fills
+    both or neither on the first derivation, whatever the order, and whatever keeps one member from filling (a conflict,
+    another reading, a deferral, a gate of its own) keeps the other unfilled too; the refusal names that reason.
+    Memoised per target in ``ctx`` (the answer depends on the inputs only)."""
+    if ctx.get("_split_nopair"):
+        return None
     from .reading_tie import split_part
 
     key = (kind, str(obj.get("candidate_id") if kind == "candidate" else obj.get("value_id")))
-    guard = ctx.setdefault("_split_guard", set())
-    if key in guard:
-        return None  # the outer evaluation of this very target decides
     cache = ctx.setdefault("_split_pair", {})
     if key in cache:
         return cache[key]
@@ -4258,35 +4259,57 @@ def split_pair_problem(bundle: Mapping, kind: str, obj: Mapping, path: str, ctx:
     rid = obj.get("run_id")
     decision_of = ctx.get("decision_of") or {}
     problem = None
-    guard.add(key)
-    try:
-        for other in ELECTROLYTE_MEMBERS:
-            if other == path:
+    for other in ELECTROLYTE_MEMBERS:
+        if other == path:
+            continue
+        part = split_part(value, other)
+        said = f"the electrolyte's {other.rsplit('.', 1)[-1].replace('_', ' ')}"
+        held, why = False, None
+        targets = (ctx.get("targets_at") or {}).get((rid, other), ())
+        for skey in targets:
+            o = (ctx.get("target_of") or {}).get(skey)
+            if o is None:
                 continue
-            part = split_part(value, other)
-            said = f"the electrolyte's {other.rsplit('.', 1)[-1].replace('_', ' ')}"
-            held = False
-            for skey in (ctx.get("targets_at") or {}).get((rid, other), ()):
-                o = (ctx.get("target_of") or {}).get(skey)
-                if o is None:
-                    continue
-                d = (candidate_decision(bundle, o, decision_of, ctx.get("conflict_ids_of")) if skey[0] == "candidate"
-                     else decision_of.get(skey))
-                if d is not None:
-                    final = final_value(o.get("value") if skey[0] == "candidate" else None, d, o.get("readings"))
-                    held = held or (d.get("decision") not in NEUTRAL_DECISIONS and final is not None
-                                    and _same_fill_value(other, final, part))
-                    continue
+            d = (candidate_decision(bundle, o, decision_of, ctx.get("conflict_ids_of")) if skey[0] == "candidate"
+                 else decision_of.get(skey))
+            if d is not None:
+                final = final_value(o.get("value") if skey[0] == "candidate" else None, d, o.get("readings"))
+                if d.get("decision") not in NEUTRAL_DECISIONS and final is not None and _same_fill_value(other, final, part):
+                    held = True
+                else:
+                    why = why or ("the scientist deferred it" if d.get("decision") in NEUTRAL_DECISIONS
+                                  else "the scientist answered it otherwise")
+                continue
+            ctx["_split_nopair"] = True  # its OWN gates: never this pairing, never its derived state
+            try:
                 got = fill_rule_for(bundle, skey[0], o, None, ctx)
-                held = held or (got is not None and _same_fill_value(other, got[1], part))
-            if not held:
-                problem = (f"{said} of the same statement cannot be filled for this run (it is asked, or there is no "
-                           "place for it): one statement, so neither part fills")
-                break
-    finally:
-        guard.discard(key)
+                if got is not None and _same_fill_value(other, got[1], part):
+                    held = True
+                elif got is not None:
+                    why = why or f"another rule fills it with {got[1]!r}"
+                else:
+                    why = why or own_fill_refusal(bundle, skey[0], o, ctx)
+            finally:
+                ctx["_split_nopair"] = False
+        if not targets:
+            why = "the run has no place for it"
+        if not held:
+            problem = f"{said} of the same statement cannot fill for this run ({why}): one statement, so neither part fills"
+            break
     cache[key] = problem
     return problem
+
+
+def own_fill_refusal(bundle: Mapping, kind: str, obj: Mapping, ctx: Mapping) -> str:
+    """1.30.0: why no reading fills ``obj`` (its stated readings' gate, else its inferred readings', else that it has
+    none), for a split pair's refusal to name."""
+    key = (kind, str(obj.get("candidate_id") if kind == "candidate" else obj.get("value_id")))
+    if (ctx.get("checked") or {}).get(key):
+        if (why := reading_fill_refusal(bundle, kind, obj, ctx)) is not None:
+            return why
+    if (ctx.get("checked_inferred") or {}).get(key):
+        return guess_refusal(bundle, kind, obj, ctx) or "it is not filled"
+    return "no checked reading of it"
 
 
 def _pair_usable(bundle: Mapping, kind: str, obj: Mapping, path: str, ctx: Mapping,
@@ -4481,27 +4504,34 @@ def _reading_candidate_ok(bundle: Mapping, c: Mapping, ctx: Mapping, value: Any)
     convention of another beamtime resolved, a disagreement or a held value, a local clock time, a candidate with a
     contradicting witness or a cell named in passing, one a conflict names, one whose file value is a position-read
     name number before the naming is settled, and never against the candidate's own file value."""
+    return _reading_candidate_refusal(bundle, c, ctx, value) is None
+
+
+def _reading_candidate_refusal(bundle: Mapping, c: Mapping, ctx: Mapping, value: Any) -> str | None:
+    """:func:`_reading_candidate_ok`'s reason (1.30.0: said, so a refused fill names its gate), else ``None``."""
     sb = c.get("state_basis") or {}
     if sb.get("review_status") == "resolved" or sb.get("resolved_by_rule") is not None or c.get("standing_resolution"):
-        return False
+        return "a stored resolution or another beamtime's convention settled its value"
     if sb.get("unresolved_reason") is not None or sb.get("not_proposable_reason") in HELD_REASONS:
-        return False
+        return "its sources are held for review (" + str(sb.get("unresolved_reason") or sb.get("not_proposable_reason"))[:120] + ")"
     if c.get("extracted_state") not in _FILLABLE or c.get("kind") != "field":
-        return False
+        return f"its parser state is {c.get('extracted_state')} ({c.get('kind')})"
     if is_local_clock_start(c) or c.get("local_clock") or any(
             isinstance(n, Mapping) and n.get("step") in (LOCAL_CLOCK_READ_STEP, LOCAL_CLOCK_CONVERT_STEP)
             for e in c.get("evidence") or () for n in e.get("normalization") or ()):
-        return False
+        return "it is a time on the instrument's local clock"
     witnesses = [e for e in c.get("evidence") or () if e.get("method") != "ai_interpretation"]
     if any(e.get("relation") == "contradicts" for e in witnesses) or any(
             passing_witness_term(c, e) is not None for e in witnesses):
-        return False
-    if ctx.get("real_conflict_ids_of", ctx["conflict_ids_of"]).get(c.get("candidate_id")):
-        return False
+        return "a file contradicts it, or names it only in passing"
+    if (ids := ctx.get("real_conflict_ids_of", ctx["conflict_ids_of"]).get(c.get("candidate_id"))):
+        return f"a disagreement of the sources names it ({', '.join(map(str, ids[:3]))})"
     if not ctx["naming_settled"] and any(_position_dependent(e) or _bound_by_name_number(e)
                                          for e in witnesses if e.get("relation") == "supports"):
-        return False
-    return c.get("value") is None or _same_fill_value(c.get("target_field_path"), c.get("value"), value)
+        return "its file value is read from a position in the run's name, before the naming is settled"
+    if c.get("value") is None or _same_fill_value(c.get("target_field_path"), c.get("value"), value):
+        return None
+    return f"the parser read {c.get('value')!r}, not the reading's {value!r}"
 
 
 def _target_dissents(bundle: Mapping, key: tuple[str, str], obj: Mapping, value: Any, ctx: Mapping,
@@ -4562,23 +4592,42 @@ def reading_fill_for(bundle: Mapping, kind: str, obj: Mapping, ctx: Mapping) -> 
     field for the run (or the beamtime), a file value, or an AI reading of another target of the field for the run (or
     the beamtime), open or differing, means no fill; nor where the sources disagree. An INFERRED reading never fills
     under this rule; 1.22.0 (DEC-100): it may fill as a GUESS (:func:`reading_inferred_fill_for`)."""
+    if reading_fill_refusal(bundle, kind, obj, ctx) is not None:
+        return None
     key = (kind, str(obj.get("candidate_id") if kind == "candidate" else obj.get("value_id")))
     readings = ctx["checked"].get(key) or []
-    path = obj.get("target_field_path")
-    if not readings or not path or "[]" in path or path not in ctx["writable"] or reading_never_fills(path):
-        return None
+    path = str(obj.get("target_field_path"))
     value = reading_value(readings[0], path)  # 1.30.0: a split electrolyte reading's part for this member
-    if value is None or value_problem(path, value) is not None or _ai_disagrees(ctx, key, path, value):
-        return None
     usable = [i for i in readings if reading_ties(i, path) and reading_scope_problem(i, obj, path, ctx) is None]
-    if not usable or fill_value_problem(path, value, obj.get("run_id"), ctx, [str(i.get("quote")) for i in readings]):
-        return None
-    if not _reading_target_open(bundle, kind, key, obj, value, ctx):
-        return None
     usable = _pair_usable(bundle, kind, obj, path, ctx, usable)  # 1.30.0: one statement, both members
     if not usable:
         return None
     return FILL_READING_STATED_RULE_ID, value, usable, split_block(usable, path)
+
+
+def reading_fill_refusal(bundle: Mapping, kind: str, obj: Mapping, ctx: Mapping) -> str | None:
+    """1.30.0: why :data:`FILL_READING_STATED_RULE` does not fill ``obj`` from its checked stated readings, in plain
+    words, else ``None`` (THE gate list of :func:`reading_fill_for`, which reads it; the pairing of a split electrolyte
+    reading's two members is decided after it, :func:`split_pair_problem`)."""
+    key = (kind, str(obj.get("candidate_id") if kind == "candidate" else obj.get("value_id")))
+    readings = ctx["checked"].get(key) or []
+    path = obj.get("target_field_path")
+    if not readings:
+        return "no checked stated reading"
+    if not path or "[]" in path or path not in ctx["writable"] or reading_never_fills(path):
+        return "a field no reading fills"
+    value = reading_value(readings[0], path)
+    if value is None or value_problem(path, value) is not None:
+        return "the field does not take the reading's value"
+    if _ai_disagrees(ctx, key, path, value):
+        return "another reading of this target says otherwise"
+    usable = [i for i in readings if reading_ties(i, path) and reading_scope_problem(i, obj, path, ctx) is None]
+    if not usable:
+        scope = next((p for i in readings if (p := reading_scope_problem(i, obj, path, ctx))), None)
+        return scope or "its quote does not itself state the value"
+    if (why := fill_value_problem(path, value, obj.get("run_id"), ctx, [str(i.get("quote")) for i in readings])):
+        return why
+    return reading_target_refusal(bundle, kind, key, obj, value, ctx)
 
 
 def _reading_target_open(bundle: Mapping, kind: str, key: tuple[str, str], obj: Mapping, value: Any,
@@ -4588,25 +4637,40 @@ def _reading_target_open(bundle: Mapping, kind: str, key: tuple[str, str], obj: 
     run (or the beamtime) open or differing, no candidate of the same field for its run carrying the value already, no
     AI reading of another target of the field for its run (or the beamtime) disagreeing, and no disagreement of the
     sources about it."""
+    return reading_target_refusal(bundle, kind, key, obj, value, ctx) is None
+
+
+def reading_target_refusal(bundle: Mapping, kind: str, key: tuple[str, str], obj: Mapping, value: Any,
+                           ctx: Mapping) -> str | None:
+    """:func:`_reading_target_open`'s reason, in plain words naming what stands against the fill (1.30.0), else
+    ``None``."""
     path = obj.get("target_field_path")
     rid = obj.get("run_id")
     own = obj.get("candidate_id") if kind == "candidate" else None
     if kind == "candidate":
-        if not _reading_candidate_ok(bundle, obj, ctx, value):
-            return False
+        if (why := _reading_candidate_refusal(bundle, obj, ctx, value)) is not None:
+            return why
     elif obj.get("extracted_state", STATE_MISSING) != STATE_MISSING:
-        return False
+        return f"it is no longer missing ({obj.get('extracted_state')})"
     if _field_dissents(rid, path, own, value, ctx):
-        return False
+        readings = ctx["readings_of"]
+        pools = [readings.get((None, path), [])] if rid is None else [readings.get((rid, path), []),
+                                                                      readings.get((None, path), [])]
+        other = next(((cid, v) for pool in pools for cid, v in pool
+                      if cid != own and (v is None or not _same_fill_value(path, v, value))), (None, None))
+        return (f"another file reading of this field for this run (or the beamtime), {other[0]}, "
+                + ("is open (no value)" if other[1] is None else f"reads {other[1]!r}"))
     if kind == "missing_value" and any(ctx["readings_of"].get((rid, path), ())):
-        return False  # a candidate of the same field for this run carries the value (and its fill), never two fills
+        return "a candidate of the same field for this run carries it"  # never two fills
     pools = [(rid, path)] + ([(None, path)] if rid is not None else [])
-    if any(t != key and not _same_fill_value(path, v, value) for p in pools for t, v in ctx["ai_field"].get(p, ())):
-        return False  # an AI reading of another target of this field for this run (or the beamtime) disagrees
+    for p in pools:
+        for t, v in ctx["ai_field"].get(p, ()):
+            if t != key and not _same_fill_value(path, v, value):
+                return f"an AI reading of another target of this field ({t[1]}) says {v!r}"
     disputed = ctx["disputed"]
     if (rid, path) in disputed or (None, path) in disputed or (rid is None and any(p == path for _, p in disputed)):
-        return False
-    return True
+        return "the sources disagree about this field for this run"
+    return None
 
 
 def guess_never_fills(path: str | None) -> bool:
@@ -4645,8 +4709,8 @@ def guess_refusal(bundle: Mapping, kind: str, obj: Mapping, ctx: Mapping) -> str
         return "no reading names this target in a scope that reaches it"
     if fill_value_problem(path, value, obj.get("run_id"), ctx, [str(i.get("quote")) for i in readings]):
         return "a sample's own label or code is not its material"
-    if not _reading_target_open(bundle, kind, key, obj, value, ctx):
-        return "another reading, a file value or a disagreement of the sources stands against it"
+    if (why := reading_target_refusal(bundle, kind, key, obj, value, ctx)) is not None:
+        return "another reading, a file value or a disagreement of the sources stands against it: " + why
     usable = [i for i in readings if reading_scope_problem(i, obj, path, ctx) is None]
     if path in ELECTROLYTE_MEMBERS and usable and all(reading_split(i) is not None for i in usable):
         if (pair := split_pair_problem(bundle, kind, obj, path, ctx)) is not None:
