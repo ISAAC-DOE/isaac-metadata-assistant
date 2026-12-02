@@ -16,8 +16,8 @@ HOW "CARRIED OUT" IS DECIDED, from stored data only, never by matching free text
 1. the remark says to discard and names scans (``common_sense.logbook_remarks`` ``scans``), never the whole file;
 2. a scan note of the reading pass (``bundle["scan_notes"]``, action exclude / start_from / keep_only) cites the SAME
    file (its source) and the SAME line as the remark's logbook row, names one of its runs, and its quote and the
-   remark are the same words (one holds the other); when the quote is only part of the remark, the rest of the remark
-   says nothing else went wrong (``common_sense.says_went_wrong`` / ``says_discard``);
+   remark are the same words (one holds the other); and EVERY clause of the remark that says something went wrong or
+   says to discard names scans (:func:`only_scan_instructions`), whatever the quote covers;
 3. every run of the remark in this curve's group has such a note, and the curve's own logbook block
    (``logbook_notes``, isaac.xas.v1) lists that note as applied, with the scans it drops;
 4. each of those scans is DROPPED in the curve's scan decisions (``isaac.xas.scan_decision.v1`` rows), with the
@@ -43,6 +43,9 @@ NOTES_DIR = "<bundle_dir>-notes"
 QC_STATUS_SLOT = "<valid|compromised|failed>"
 WORDS_SLOT = "<the scientist's words>"
 NAME_SLOT = "<your name>"
+#: ``bundle review`` fills it with the bundle_version it listed (``decide --expected-version``): a targets file written
+#: from an older listing is refused, never applied silently
+VERSION_SLOT = "<bundle_version>"
 #: what the review and the page say of a remarked curve the one yes does not approve
 DECIDED_WITH_REMARK = ("not approved by your one yes: it is decided with its logbook remark (one decision per remark: "
                        "keep the records, their curves approved with the QC status in your words, or leave them out)")
@@ -104,8 +107,6 @@ def record_remarks(bundle: Mapping, comp: Mapping, remarks: Sequence[Mapping] | 
 def linked_scan_notes(bundle: Mapping, remark: Mapping) -> list[Mapping]:
     """The scan notes that are the reading pass's reading of THIS remark: same file and line, one of its runs, the same
     words (:mod:`module docstring <.remark_review>` 2)."""
-    from . import common_sense as CS
-
     note = _dq_note(bundle, remark.get("note_id"))
     span = _line((note or {}).get("locator"))
     text = _norm(remark.get("text"))
@@ -124,15 +125,23 @@ def linked_scan_notes(bundle: Mapping, remark: Mapping) -> list[Mapping]:
         if not same_file or nspan is None or nspan[1] < span[0] or nspan[0] > span[1]:
             continue
         quote = _norm(n.get("quote"))
-        if not quote:
-            continue
-        if text in quote:
+        if quote and (text in quote or quote in text):
             out.append(n)
-        elif quote in text:
-            rest = text.replace(quote, " ")
-            if not CS.says_went_wrong(rest) and not CS.says_discard(rest):
-                out.append(n)
     return out
+
+
+def only_scan_instructions(text: Any) -> bool:
+    """Whether EVERY clause of a remark that says something went wrong or says to discard also names scans
+    (``common_sense``'s clause boundaries): "Discard the first scan - potential wasn't applied" and "After 1500mV CV
+    Take 3 scans per spot to account for CV time, probably need to discard first 2 scans or so." do (a clause that
+    only describes procedure never blocks); "Discard the first scan, then the cell leaked badly" does not, whatever a
+    scan note quotes of it."""
+    from . import common_sense as CS
+
+    for clause in CS._CLAUSE_BREAK.split(str(text or "")):
+        if (CS.says_went_wrong(clause) or CS.says_discard(clause)) and not CS.names_scans(clause):
+            return False
+    return True
 
 
 def scan_words(nums: Sequence[int]) -> str:
@@ -159,7 +168,7 @@ def remark_done(bundle: Mapping, remark: Mapping, result: Mapping) -> dict | Non
     instruction ``remark`` gives (the module docstring's four conditions), else ``None``."""
     from . import approved_curve as AC
 
-    if not remark.get("scans") or remark.get("discard"):
+    if not remark.get("scans") or remark.get("discard") or not only_scan_instructions(remark.get("text")):
         return None
     block = result.get(LOGBOOK_BLOCK)
     table = result.get(DECISIONS_KEY)
@@ -241,17 +250,26 @@ def _plural(n: int, one: str, many: str | None = None) -> str:
     return f"{n} {one if n == 1 else (many or one + 's')}"
 
 
-def _quoted(remarks: Sequence[Mapping]) -> str:
-    parts = [f"“{r['text']}” ({r['where']})" for r in remarks[:4]]
-    more = f" and {len(remarks) - 4} more" if len(remarks) > 4 else ""
-    return (", ".join(parts[:-1]) + " and " + parts[-1] if len(parts) > 1 else parts[0]) + more
+def on_records(r: Mapping, n: int) -> str:
+    """``" on ZZ1_05 and ZZ1_06"`` when a remark is on only some of a decision's ``n`` records, else ``""``."""
+    names = list(r.get("records") or ())
+    if not names or len(names) >= n:
+        return ""
+    return " on " + (", ".join(names[:-1]) + " and " + names[-1] if len(names) > 1 else names[0])
+
+
+def _quoted(remarks: Sequence[Mapping], n: int) -> str:
+    """EVERY remark, quoted with its place, and the records that carry it when not all do (never "and N more": the
+    keep covers each of them)."""
+    parts = [f"“{r['text']}” ({r['where']}){on_records(r, n)}" for r in remarks]
+    return ", ".join(parts[:-1]) + " and " + parts[-1] if len(parts) > 1 else parts[0]
 
 
 def _ask(n: int, sample: str | None, remarks: Sequence[Mapping]) -> str:
     one = n == 1
     who = _plural(n, "record") + (f" of {sample}" if sample else "")
     return (f"{who} {'carries' if one else 'carry'} the logbook remark{'s' if len(remarks) > 1 else ''} "
-            f"{_quoted(remarks)}: keep {'it' if one else 'them'} ({'its curve' if one else 'their curves'} approved, "
+            f"{_quoted(remarks, n)}: keep {'it' if one else 'them'} ({'its curve' if one else 'their curves'} approved, "
             f"QC status in your words) or leave {'it' if one else 'them'} out?")
 
 
@@ -292,9 +310,14 @@ def decisions(rows: Sequence[Mapping]) -> list[dict]:
     for members in comps.values():
         remarks: list[dict] = []
         for row in members:
+            name = str(row.get("record") or row["group_id"])
             for r in row.get("remarks") or ():
-                if all(remark_key(x["text"]) != remark_key(r.get("text")) or x["where"] != r.get("where") for x in remarks):
-                    remarks.append({"text": str(r.get("text") or "").strip(), "where": str(r.get("where") or "the logbook")})
+                text, where = str(r.get("text") or "").strip(), str(r.get("where") or "the logbook")
+                same = next((x for x in remarks if remark_key(x["text"]) == remark_key(text) and x["where"] == where), None)
+                if same is None:
+                    remarks.append({"text": text, "where": where, "records": [name]})
+                elif name not in same["records"]:
+                    same["records"].append(name)
         samples = {remark_key(row.get("sample")) for row in members}
         sample = members[0].get("sample") if len(samples) == 1 and members[0].get("sample") else None
         result_ids = [str(row["result_id"]) for row in members]
@@ -304,15 +327,17 @@ def decisions(rows: Sequence[Mapping]) -> list[dict]:
         keep_file = f"{NOTES_DIR}/{did}.keep.txt"
         out_file = f"{NOTES_DIR}/{did}.leave-out.txt"
         keep_cmd = (f"isaac bundle decide <bundle_dir> --targets-file {keep_file} --decision approve --qc-status "
-                    f"{QC_STATUS_SLOT} --qc-note \"{WORDS_SLOT}\" --by \"{NAME_SLOT}\"")
+                    f"{QC_STATUS_SLOT} --qc-note \"{WORDS_SLOT}\" --by \"{NAME_SLOT}\" --expected-version {VERSION_SLOT}")
         out_cmd = (f"isaac bundle decide <bundle_dir> --targets-file {out_file} --decision reject --note "
-                   f"\"{WORDS_SLOT}\" --by \"{NAME_SLOT}\"")
+                   f"\"{WORDS_SLOT}\" --by \"{NAME_SLOT}\" --expected-version {VERSION_SLOT}")
         n = len(members)
         out.append({
             "decision_id": did, "remark": remarks[0]["text"], "where": remarks[0]["where"], "remarks": remarks,
             "sample": sample, "records": [str(row.get("record") or row["group_id"]) for row in members],
             "result_ids": result_ids, "group_ids": group_ids,
             "ask": _ask(n, sample, remarks),
+            # review I2: each remark the decision covers, with the records that carry it
+            "remark_records": {r["text"]: list(r["records"]) for r in remarks},
             "keep": {"targets_file": keep_file, "targets": result_ids, "command": keep_cmd,
                      "said": f"approves the {_plural(n, 'curve')} with the QC status and note the scientist gives"},
             "leave_out": {"targets_file": out_file, "targets": group_ids, "command": out_cmd,
@@ -320,7 +345,8 @@ def decisions(rows: Sequence[Mapping]) -> list[dict]:
                                   "not a record of this import"},
             "keep_command": keep_cmd, "leave_out_command": out_cmd,
             "how": ("Write each id of `keep.targets` (or `leave_out.targets`), one per line, to its `targets_file` "
-                    "(under <bundle>-notes/), then run its command once."),
+                    "(under <bundle>-notes/), then run its command once. Every decision moves the bundle_version: "
+                    "run `bundle review --json` again before the next one (a stale command is refused)."),
         })
     out.sort(key=lambda d: (-len(d["result_ids"]), d["remark"].casefold(), d["records"][0]))
     return out

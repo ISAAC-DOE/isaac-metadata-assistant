@@ -145,14 +145,14 @@ Read this at Step 10. The owner's direction: the scientist reviews the final rec
   when the remark is about scans, a scan note cites the same file and line in the same words, and the curve's scan
   decisions dropped each scan it names for that note; a scan the scientist kept, a flag, or a remark that also says
   something else stays a decision. Every other remark is in `remark_decisions[]`, ONE item per remark over all the
-  records it is on (the same logbook row, or the same words on the same sample): `ask` ("10 records of ZZ9 carry the
+  records it is on (the same logbook row, or the same words on the same sample), every remark it covers quoted with the records that carry it when not all do (`remark_records`): `ask` ("10 records of ZZ9 carry the
   logbook remarks 'bad' and 'did not work!' (notes.txt, line 3): keep them (their curves approved, QC status in your
   words) or leave them out?"), `remarks` (each quote with its file and line), `records`, `result_ids`, `group_ids`, and
   `keep` / `leave_out` (`targets_file`, `targets`, `command`). Ask each once. Keep: write `keep.targets` (result ids)
   one per line to `keep.targets_file` in `<bundle>-notes/`, then run `keep_command` with their QC status
   (`valid|compromised|failed`) and their words as `--qc-note` (compromised and failed need one). Leave out: write
   `leave_out.targets` (group ids) to its file and run `leave_out_command`: the record groups are rejected, so those
-  measurements are not records. One of them differently: decide it on its own (`--target`). The yes never approves
+  measurements are not records. Each command carries `--expected-version` with the listing's `bundle_version`: any write (the yes, another decision) makes it stale and it is refused, so run `bundle review --json` again before the next one. One of them differently: decide it on its own (`--target`). The yes never approves
   these curves; `curves_one_by_one.result_ids` lists them all.
 - `reviewed_earlier`, `reviewed_changed_since`: values reviewed before, and reviewed values whose value, rule or
   evidence changed since: `listed_again` (filled again, in the listing), `filled_outside_records` (filled again, in no

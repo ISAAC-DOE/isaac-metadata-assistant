@@ -2128,7 +2128,7 @@ value moves; the taken block is held to this build's derivation from a 1.27.0 la
     ("discard the first scan", "the first 2 scans", "scans 1-3", "scan #4", "the last scan": `common_sense.NAMES_SCANS`)
     rejects no file: the group is kept, yellow, the remark quoted (`scans: true`), and the scans are the scan
     selection's (the reading pass records them as a scan note; processing drops them with the reason shown). A negation
-    reaches only the two words before a went-wrong word, never across a comma or "but"; `Hg|HgO` is a scale name.
+    reaches only the three words before a went-wrong word (two before 2 Dec 2026), never across a comma or "but"; `Hg|HgO` is a scale name.
   - I1: a curve whose record carries a went-wrong remark is NOT approved by the end review's one yes
     (`curves_one_by_one`); a record's series notes carry only the quoted remark and where, never a workflow
     instruction. Since 2 Dec 2026 (`remark_review.py`, a derived listing; no format change): a remark whose every

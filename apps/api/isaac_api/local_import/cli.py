@@ -2543,6 +2543,9 @@ def cmd_bundle_decide(args) -> int:
         if args.question or args.target or args.targets_file or args.from_earlier_answer:
             raise M.MutationRefused("--answers names its questions and targets itself; --question, --target, "
                                     "--targets-file and --from-earlier-answer go without it. Nothing was recorded.")
+        if getattr(args, "expected_version", None):
+            raise M.MutationRefused("--expected-version goes with --target, --targets-file or --question, not with "
+                                    "--answers. Nothing was recorded.")
 
         def step(a: Mapping):
             bad = sorted(set(a) - {"question", "target", "decision", "value", "field", "only", "note"})
@@ -2633,6 +2636,7 @@ def cmd_bundle_decide(args) -> int:
                 positions=positions,
                 same_conditions=args.same_conditions,
                 as_said=args.as_said,
+                expected_version=getattr(args, "expected_version", None),
             )
         value = M.parse_value(args.value, args.json)
         if getattr(args, "scans", None) is not None or args.decision == "set_scan_decision":
@@ -2659,6 +2663,7 @@ def cmd_bundle_decide(args) -> int:
             as_said=args.as_said,
             accept_shift=getattr(args, "accept_shift", None),
             e0_measured=getattr(args, "e0_measured", False),
+            expected_version=getattr(args, "expected_version", None),
         )
 
     return _mutation(run)
@@ -3445,6 +3450,9 @@ def build_parser(prog: str = "isaac") -> argparse.ArgumentParser:
     q.add_argument("--target", action="append",
                    help="a target id; give it once per target to decide several at once (all or nothing)")
     q.add_argument("--targets-file")
+    q.add_argument("--expected-version",
+                   help="the bundle_version the listing you answer from printed (`bundle review`): refused, nothing "
+                        "recorded, if the bundle changed since (a stale targets file is never applied silently)")
     q.add_argument("--question", help="answer a consolidated question: one decision per target, each listed")
     q.add_argument("--only", action="append",
                    help="with --question: only this scope (group:<id> or run:<id>) — a per-group override; give it once "

@@ -615,7 +615,11 @@ def _listing(bundle_dir: Path, bundle: Mapping, *, fields: Sequence[str] | None)
     for c in curves:
         c.pop("_remark_row", None)
     taken = ([{"kind": "record_group", "id": g["group_id"], "runs": g["member_run_keys"]} for g in groupings]
-             + [{"kind": "processing_result", "id": c["result_id"], "files": c["files"]} for c in curves])
+             # 2 Dec 2026 (review M1): a taken curve's logbook remarks, open or done, are part of what the yes binds
+             + [{"kind": "processing_result", "id": c["result_id"], "files": c["files"],
+                 **({"remarks": list(c["remarks"])} if c.get("remarks") else {}),
+                 **({"remarks_done": [[x["text"], x["done"]] for x in c["remarks_done"]]} if c.get("remarks_done") else {})}
+                for c in curves])
     items = [targets[t] for t in sorted(targets)]
     listed = {i["target"]["id"] for i in items}
     changed = B.review_changed_since(bundle)
@@ -671,6 +675,16 @@ def _taken_items(bundle: Mapping, composed: Sequence[tuple], labels: Mapping[str
                            **({"remarks_done": [{k: x[k] for k in ("text", "where", "done")} for x in rm["done"]]}
                               if rm and rm["done"] else {})})
     return groupings, curves
+
+
+def _with_version(rds: Sequence[Mapping], version: str) -> list[dict]:
+    """The remark decisions with this listing's bundle_version in their commands (``decide --expected-version``)."""
+    out = []
+    for d in rds:
+        d = json.loads(json.dumps(d).replace(RR.VERSION_SLOT, str(version)))
+        d["bundle_version"] = version
+        out.append(d)
+    return out
 
 
 def _warning_words(bundle: Mapping, result: Mapping) -> list[str]:
@@ -770,7 +784,7 @@ def review(bundle_dir: Path, *, fields: Sequence[str] | str | None = None, limit
         # 2 Dec 2026 (remark_review): ONE decision per logbook remark the processing did not carry out, over every
         # record it is on, answered with one command each way; the one yes approves none of their curves.
         # ``curves_one_by_one`` (review I1) stays: the same result ids, all of them, and the ask now points here
-        **({"remark_decisions": out["remark_decisions"],
+        **({"remark_decisions": _with_version(out["remark_decisions"], version),
             "curves_one_by_one": {"result_ids": [c["result_id"] for c in remarked], "ask": CURVES_ONE_BY_ONE_ASK}}
            if (remarked := [c for c in out["curves"] if c.get("remarks")]) else {}),
         "bundle_version": version,

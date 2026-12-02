@@ -849,11 +849,18 @@ WRONG_PHRASES = re.compile(r"(?i)\b(?:did\s*n[o']?t\s+work|does\s*n[o']?t\s+work
 TROUBLE_PHRASES = re.compile(
     r"(?i)\b(?:went\s+(?:a\s+(?:bit|little)\s+|completely\s+|totally\s+|kind\s+of\s+)?(?:crazy|wrong|haywire|nuts|wild)"
     r"|ran\s+away|run\s*away|fell\s+(?:off|out|apart)|came\s+(?:off|loose|apart)"
-    r"|(?:hit|reached|went\s+to|jumped\s+to|did|at)\s+[-+]?\d+(?:\.\d+)?\s*[mµu]?[VA]\s*\(max(?:imum)?\)"
+    # a potentiostat that ran to its limit ("did 2.5V (max)"), never a planned maximum ("held at 1.6V (max)", "step 6
+    # at 1.8 V (max)", "reached 2.0 V (max)", "CA at 10 mA (max)")
+    r"|(?:did|jumped\s+to|went\s+to|shot\s+(?:up\s+)?to)\s+[-+]?\d+(?:\.\d+)?\s*[mµu]?[VA]\s*\(max(?:imum)?\)"
     r"|hit\s+(?:the\s+|its\s+)?(?:limit|compliance|maximum|max)"
-    r"|no\s+(?:signal|counts|edge|beam)(?!\s+(?:loss|drop|problems?|issues?))"
+    # "no signal", never "no edge shift", "no signal change", "no edge jump issues" (and never "no counts" alone)
+    r"|no\s+(?:signal|edge|beam)(?!\s+(?:shift|change|jump|loss|lost|drop|issue|problem|differen|move))"
     r"|lost\s+(?:the\s+|all\s+)?(?:signal|beam|contact|connection|control|counts|sample|catalyst|film)"
-    r"|(?:signal|beam|counts|intensity|i0|flux)\s+(?:suddenly\s+|then\s+)?(?:dropped|died|disappeared|vanished)"
+    # a signal that dropped SUDDENLY, or died; never "white line intensity dropped at 1.4 V" or "the signal dropped as
+    # Ir oxidised" (that is the science); the beam dropped, never "top-up beam dropped to 450 mA" (the ring's current)
+    r"|(?:signal|counts|intensity|i0|flux)\s+(?:suddenly|unexpectedly)\s+dropped"
+    r"|beam\s+(?:suddenly\s+|unexpectedly\s+)?dropped(?!\s+to\s+\d+(?:\.\d+)?\s*m?A\b)"
+    r"|(?:signal|beam|counts|intensity|i0|flux)\s+(?:suddenly\s+|unexpectedly\s+)?(?:died|disappeared|vanished)"
     r"|dropped\s+(?:out|off)"
     r"|(?:cell|electrode|window|membrane|sample|capillary|film|wire|connection|seal)\s+(?:\w+\s+)?broke)(?!\w)")
 WRONG_WORDS = re.compile(r"(?i)\b(?:bad|failed|fail\w*|broken|jump\w*|glitch\w*|crash\w*|lost|bubbles?|leak\w*|noisy|"
@@ -868,10 +875,11 @@ _CLAUSE_BREAK = re.compile(r"(?i)[,;:.!?()]|\b(?:but|however|although|though|yet
 
 
 def _negated(before: str) -> bool:
-    """Whether the words just before a went-wrong word negate it: a negator within the two words before it, in the
+    """Whether the words just before a went-wrong word negate it: a negator within the three words before it, in the
     same clause ("no problem", "not noisy", "without issues"), or a word ending in n't right before it."""
     clause = _CLAUSE_BREAK.split(before)[-1]
-    words = re.findall(r"[A-Za-z']+", clause)[-2:]
+    # 2 Dec 2026: three words ("no edge jump issues", "no counts lost"), never across a clause boundary
+    words = re.findall(r"[A-Za-z']+", clause)[-3:]
     return any(w.casefold() in _NEGATOR_WORDS or w.casefold().endswith("n't") for w in words)
 
 

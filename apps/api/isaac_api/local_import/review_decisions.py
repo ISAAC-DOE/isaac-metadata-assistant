@@ -419,9 +419,11 @@ def remark_decision(rd: Mapping) -> dict:
     """2 Dec 2026 (``remark_review.decisions``): ONE item for one logbook remark over every record it is on: the quote
     with its file and line, the plots of one or two of its records, and what to say (keep them with a QC status in the
     scientist's words, or leave them out)."""
-    n = len(rd.get("result_ids") or ())
-    one = n == 1
+    from . import remark_review as RR
+
     records = [str(x) for x in rd.get("records") or ()]
+    n = len(records) or len(rd.get("result_ids") or ())
+    one = n == 1
     who = (records[0] if one and records else
            f"the {n} records of {rd['sample']}" if rd.get("sample") else f"these {n} records")
     many = len(rd.get("remarks") or ()) > 1
@@ -434,9 +436,11 @@ def remark_decision(rd: Mapping) -> dict:
                "with the QC status you give (valid, compromised or failed, in your words); leaving "
                f"{'it' if one else 'them'} out takes {'the record' if one else 'the records'} out of this import. Your "
                "one “looks right” at the end does neither."),
+        # review I2: EVERY remark the keep covers, and which records carry it when not all of them do
         evidence=[_evidence("The logbook remark" + ("s" if many else ""),
-                            quotes=[{"quote": r["text"], "where": r["where"], "note": None}
-                                    for r in (rd.get("remarks") or ())[:MAX_QUOTES]])],
+                            quotes=[{"quote": r["text"], "where": r["where"],
+                                     "note": (RR.on_records(r, n).strip() or None)}
+                                    for r in rd.get("remarks") or ()])],
         # review I5: an example never states a QC status (it is the scientist's word)
         say=[f"keep {who}, the QC status is …", f"leave {who} out"],
         say_note="One answer covers every record listed; to treat one of them differently, name it.",
@@ -467,10 +471,10 @@ def curve_decisions(waiting: Sequence[Mapping], remarked: Sequence[Mapping] = ()
         by_words: dict[str, dict] = {}
         for r in remarked:
             key = " | ".join(sorted(RR.remark_key(x) for x in r.get("remarks") or ()))
+            # review M3: an older page's data names records, never result ids
             d = by_words.setdefault(key, {"remarks": [{"text": x, "where": "the logbook"} for x in r.get("remarks") or ()],
-                                          "records": [], "result_ids": [], "pictures": []})
+                                          "records": [], "pictures": []})
             d["records"].append(r["label"])
-            d["result_ids"].append(r["label"])
             if r.get("picture") and len(d["pictures"]) < 2:
                 d["pictures"].append({"label": r["label"], **r["picture"]})
         remark_decisions = list(by_words.values())

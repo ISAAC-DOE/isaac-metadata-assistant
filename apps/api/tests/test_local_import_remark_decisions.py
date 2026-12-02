@@ -202,16 +202,18 @@ def test_the_same_remark_when_the_scientist_kept_the_scan_stays_a_decision(taken
     assert _state(bdir, "p-1") != B.STATE_SCIENTIST_CONFIRMED  # the one yes never approves a decision's curve
 
 
-@pytest.mark.parametrize("case", ["no_scan_note", "another_line", "more_than_scans", "a_flag"])
+@pytest.mark.parametrize("case", ["no_scan_note", "another_line", "more_than_scans", "a_flag", "full_line_quote"])
 def test_a_remark_not_linked_to_a_scan_the_processing_dropped_stays_a_decision(taken, case):
     bdir, groups = taken
-    text = DISCARD_FIRST + ("; the cell leaked" if case == "more_than_scans" else "")
+    text = (DISCARD_FIRST + "; the cell leaked" if case == "more_than_scans" else
+            "SYNTHETIC: Discard the first scan, then the cell leaked badly" if case == "full_line_quote" else DISCARD_FIRST)
     _remark(bdir, ["run-001"], text, 90, "dq-901")
     note = None
     if case != "no_scan_note":
         note = _scan_note(bdir, ["run-001"], scans=[] if case == "a_flag" else [1],
                           action="flag" if case == "a_flag" else "exclude",
-                          quote=DISCARD_FIRST, line=95 if case == "another_line" else 90)
+                          quote=text if case == "full_line_quote" else DISCARD_FIRST,
+                          line=95 if case == "another_line" else 90)
     _curve(bdir, groups["run-001"], "p-1", "run-001", note=note, dropped=[] if case == "a_flag" or note is None else [1])
     R.build_records(bdir)
     out = RV.review(bdir)
@@ -243,6 +245,7 @@ def test_ten_records_of_one_sample_with_bad_and_did_not_work_are_one_decision_wi
         assert big[key].count("isaac bundle decide") == 1 and "--targets-file" in big[key]
     assert "--decision approve" in big["keep_command"] and "--qc-status" in big["keep_command"]
     assert "--qc-note" in big["keep_command"] and "--decision reject" in big["leave_out_command"]
+    assert all("--expected-version <bundle_version>" in big[k] for k in ("keep_command", "leave_out_command"))
     assert big["keep"]["targets"] == big["result_ids"] and big["leave_out"]["targets"] == big["group_ids"]
     assert big["keep"]["targets_file"].startswith("<bundle_dir>-notes/")
     lone = next(d for d in ds if d["result_ids"] == ["p-11"])
@@ -295,6 +298,7 @@ def test_the_keep_command_approves_every_curve_of_the_decision_with_the_qc_statu
     bdir, _groups, d = _three(taken)
     _accept(bdir)  # the one yes first: it leaves the decision's curves alone
     assert {_state(bdir, f"p-{i}") for i in (1, 2, 3)} == {"candidate_extracted"}
+    [d] = RV.review(bdir)["remark_decisions"]  # the yes moved the bundle_version: the review is read again
     _write_targets(bdir, d["keep"])
     args = _filled(d["keep_command"], bdir, **{"<valid|compromised|failed>": "compromised",
                                                "<the scientist's words>": "SYNTHETIC potentiostat trouble",
@@ -350,12 +354,13 @@ def test_the_page_shows_each_remark_as_one_numbered_decision_with_its_quote_plac
 INFERRED = "SYNTHETIC: probably need to discard first 2 scans or so"
 
 
-def _inferred_curve(bdir: Path, gid: str, rid: str, run_id: str, *, line: int = 91, remark: bool = False) -> dict:
+def _inferred_curve(bdir: Path, gid: str, rid: str, run_id: str, *, line: int = 91, remark: bool = False,
+                    text: str = INFERRED, quote: str | None = None) -> dict:
     """``run_id``'s curve with scans 1 and 2 left out on an inferred start-from-3 note (as isaac.xas.v1 marks it: QC
     warn, ``logbook_inferred_note_applied``)."""
     if remark:
-        _remark(bdir, [run_id], INFERRED, line, "dq-99" + rid[-1])
-    note = _scan_note(bdir, [run_id], scans=[3], action="start_from", quote=INFERRED, line=line, strength="inferred")
+        _remark(bdir, [run_id], text, line, "dq-99" + rid[-1])
+    note = _scan_note(bdir, [run_id], scans=[3], action="start_from", quote=quote or text, line=line, strength="inferred")
     _curve(bdir, gid, rid, run_id, note=note, dropped=[1, 2])
     b = M.load(bdir)
     r = RPT._result(b, rid)
@@ -458,3 +463,96 @@ def test_b_the_crazy_potentiostat_remark_is_one_decision(taken):
     R.build_records(bdir)
     [d] = RV.review(bdir)["remark_decisions"]
     assert d["result_ids"] == ["p-7"] and d["remark"] == CRAZY
+
+
+# --- the independent review of 2 Dec 2026 ----------------------------------------------------------------------------
+
+CV_REMARK = ("SYNTHETIC: After 1500mV CV Take 3 scans per spot to account for CV time, probably need to discard first 2 "
+             "scans or so.")
+
+
+@pytest.mark.parametrize("quote", [CV_REMARK, "probably need to discard first 2 scans or so"])
+def test_c2_a_procedure_clause_does_not_block_and_the_cv_remark_on_its_inferred_note_is_done(taken, quote):
+    bdir, groups = taken
+    _inferred_curve(bdir, groups["run-002"], "p-2", "run-002", remark=True, text=CV_REMARK, quote=quote)
+    R.build_records(bdir)
+    out = RV.review(bdir)
+    [curve] = [c for c in out["curves"] if c["result_id"] == "p-2"]
+    assert curve["remarks_done"][0]["done"] == "done: scans 1 and 2 left out" and "remarks" not in curve
+    assert "p-2" in out["warned_curves"]["result_ids"] and not out.get("remark_decisions")
+
+
+@pytest.mark.parametrize("text, ok", [
+    (CV_REMARK, True), (DISCARD_FIRST, True), ("Discard the first scan, then the cell leaked badly", False),
+    ("Discard the first scan; sample bad", False), ("discard scans 1-3 (bubbles)", False)])
+def test_c2_every_clause_that_says_trouble_or_discard_names_scans(text, ok):
+    assert RR.only_scan_instructions(text) is ok
+
+
+@pytest.mark.parametrize("text", [
+    "no edge shift compared to OCV", "Ir L3 edge, no edge jump issues", "no signal change", "no counts lost",
+    "white line intensity dropped at 1.4 V", "the signal dropped as Ir oxidised", "top-up beam dropped to 450 mA",
+    "step 6 at 1.8 V (max)", "held at 1.6V (max)", "reached 2.0 V (max)", "CA at 10 mA (max)"])
+def test_i1_ordinary_science_and_plans_are_not_a_remark(text):
+    assert not CS.says_went_wrong(text), text
+
+
+@pytest.mark.parametrize("text", [CRAZY, "the signal suddenly dropped", "beam dropped", "the beam died",
+                                  "jumped to 3 V (max)", "no signal", "no problem until the cell leaked"])
+def test_i1_trouble_is_still_a_remark(text):
+    assert CS.says_went_wrong(text), text
+
+
+def test_i2_the_ask_quotes_every_remark_it_covers_with_the_records_that_carry_it():
+    rows = [_row(i, "ZZ9", ("bad", "dq-3")) for i in range(1, 5)]
+    rows[3]["remarks"].append({"text": "leaked", "where": f"{NOTES}, line 9", "note_id": "dq-9"})
+    rows += [_row(5, "ZZ9", ("bad", "dq-3"), *((f"remark {k}", f"dq-{20 + k}") for k in range(6)))]
+    [d] = RR.decisions(rows)
+    assert "more" not in d["ask"] and d["ask"].count("“") == 8
+    assert f"“leaked” ({NOTES}, line 9) on ZZ9_04" in d["ask"] and "“bad” (" + NOTES + ", line 3):" not in d["ask"]
+    assert f"“remark 5” ({NOTES}, line 25) on ZZ9_05" in d["ask"] and d["remark_records"]["bad"] == [
+        f"ZZ9_{i:02d}" for i in range(1, 6)]
+    from isaac_api.local_import import review_decisions as RD
+    item = RD.remark_decision({**d, "pictures": []})
+    notes = {q["quote"]: q["note"] for e in item["evidence"] for q in e["quotes"]}
+    assert len(notes) == 8 and notes["bad"] is None and notes["leaked"] == "on ZZ9_04"
+
+
+def test_m1_the_yes_binds_the_remarks_it_was_shown(taken):
+    bdir, groups = taken
+    _curve(bdir, groups["run-007"], "p-7", "run-007")
+    R.build_records(bdir)
+    before = RV.review(bdir)["listing"]
+    _remark(bdir, ["run-007"], "SYNTHETIC: the potentiostat jumped", 93, "dq-903")
+    R.build_records(bdir)
+    out = RV.review(bdir)
+    assert out["listing"] != before
+    with pytest.raises(RV.ReviewRefused):
+        RV.accept(bdir, by=BY, listing=before, apply=True)
+
+
+def test_m2_a_command_from_an_older_listing_is_refused_and_records_nothing(taken):
+    bdir, groups, d = _three(taken)
+    assert d["bundle_version"] and f"--expected-version {d['bundle_version']}" in d["keep_command"]
+    M.decide(bdir, target_ids=[groups["run-007"]], decision="reject", value=None, by=BY, orcid=None)  # the bundle moves
+    _write_targets(bdir, d["keep"])
+    args = _filled(d["keep_command"], bdir, **{"<valid|compromised|failed>": "valid",
+                                               "<the scientist's words>": "SYNTHETIC", "<your name>": BY})
+    assert cli.main(args) != 0
+    assert {_state(bdir, f"p-{i}") for i in (1, 2, 3)} == {"candidate_extracted"}
+
+
+def test_m3_an_older_pages_remarked_curves_are_counted_by_their_records():
+    from isaac_api.local_import import review_decisions as RD
+    [d] = RD.curve_decisions([], [{"label": "ZZ01", "remarks": ["the potentiostat jumped"]},
+                                  {"label": "ZZ02", "remarks": ["the potentiostat jumped"]}])
+    assert d["title"].startswith("2 records") and d["measurements"] == ["ZZ01", "ZZ02"]
+    assert RD.remark_decision({"records": ["A", "B", "C"], "remarks": [{"text": "x", "where": "y"}]})["title"].startswith(
+        "3 records")
+
+
+def test_m4_the_same_remark_with_no_place_is_one_remark_of_the_decision():
+    rows = [{"group_id": f"rg-{i}", "result_id": f"p-{i}", "record": f"R{i}", "sample": "ZZ",
+             "remarks": [{"text": "bad", "where": None, "note_id": "dq-001"}]} for i in (1, 2)]
+    [d] = RR.decisions(rows)
+    assert len(d["remarks"]) == 1 and d["remarks"][0]["records"] == ["R1", "R2"] and "on R" not in d["ask"]
