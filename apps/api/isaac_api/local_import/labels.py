@@ -413,7 +413,8 @@ EVIDENCE_RULE_ID = "isaac.fill.condition_label_by_evidence.v1"
 _COUNT_FORMS = re.compile(r"\b(?P<n>\d+)\s*(?:x\s*)?(?:CVs?\s*)?(?:cycles?|times)\b|\bx\s*(?P<n2>\d+)\b|\b(?P<n3>\d+)\s*x\b",
                           re.IGNORECASE)
 #: a number written beside cycling or a CV with NO unit ("after 1500 CV", "1500 cycling"): it says neither
-_CYCLING_NEAR = re.compile(r"(?i)cycl|\bCVs?\b")
+#: cycling or a CV beside a count: the word itself, or a sweep rate ("x1500 at 50 mV/s" is 1500 CV sweeps)
+_CYCLING_NEAR = re.compile(r"(?i)cycl|\bCVs?\b|\bsweeps?\b|m?V\s*/\s*s\b|m?V\s*s\s*-\s*1\b")
 _NEAR_CHARS = 40
 _BARE_FORMS = re.compile(r"\b(?P<n>\d+)\s*(?:CVs?|cycl\w*)\b", re.IGNORECASE)
 _QUOTE_MAX = 300

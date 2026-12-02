@@ -453,3 +453,4 @@ def test_a_count_with_no_cycling_word_nearby_is_no_cycle_count():
     assert L.number_evidence(notes("ran the CV 500 times"))[500]["count"]
     assert L.number_evidence(notes("after 500 cycles"))[500]["count"]
     assert 500 not in L.number_evidence(notes("x500 magnification on the camera"))
+    assert L.number_evidence(notes("x500 at 50 mV/s"))[500]["count"]  # a sweep rate says it is a CV
