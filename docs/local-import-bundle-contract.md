@@ -2285,7 +2285,20 @@ invented, and a conflict is never settled by a reading.
   the beamtime) is read otherwise by any reading (an unsplit value, another split, a reading of the member itself),
   given otherwise by a file, or answered otherwise by the scientist (`bundle.split_problem`). So "0.1 M KOH" stated
   beside "0.5 M H2SO4" inferred fills nothing and both are shown on the question, and "0.1 M KOH" beside "0.1 M
-  NaOH" fills not even the concentration they agree on.
+  NaOH" fills not even the concentration they agree on. And a part fills only when the OTHER member's own target for
+  the run (a candidate or a missing value, whichever the run has) ends up holding the agreeing part, filled by any
+  rule or answered with it (`bundle.split_pair_problem`): whatever keeps one member from filling (a deferral, a
+  conflict of the sources, another open reading of the field, a gate of its own) keeps the other unfilled too. On a
+  real beamtime the name slot is often a parser CANDIDATE with no value, its file-name literal only `acid` or `base`
+  (`electrolyte_or_medium`, needs_review), beside a concentration MISSING VALUE; both fill, or neither does.
+- **The acid / base safety check** (one small table in `bundle.py`: `FILE_NAME_ACID_WORDS`, `FILE_NAME_BASE_WORDS`,
+  `CLEAR_ACID_ELECTROLYTES`, `CLEAR_BASE_ELECTROLYTES`). A run whose own file name (the file-name reader's
+  `electrolyte_or_medium` token) says `acid` is never filled with a clear base (KOH, NaOH, LiOH, CsOH, a hydroxide or
+  carbonate on the list), nor one saying `base` / `alkaline` with a clear acid (H2SO4, HClO4, HCl, HNO3, H3PO4, HBr):
+  neither member fills on that run, a beamtime finding so contradicted fills none of its targets (D6), and the
+  question (its text and `electrolyte_disagreements`) and the review page ("The file name and the reading disagree")
+  show the file name's word beside the reading. A name on neither list (a bicarbonate, a neutral or buffer salt) and
+  a run whose names give no such word are not checked; a consistent pair (base and KOH) fills.
 - **The fill block names the split**: `fill.split` `{rule_id: isaac.fill.electrolyte_split.v1, field_path:
   context.electrochemistry.electrolyte, value: <the whole value>, member: name | concentration_M}`, re-derived by
   the validator like every fill block. A draft's derivation entry carries it with the rule's text and a note
