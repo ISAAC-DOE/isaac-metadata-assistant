@@ -3,8 +3,9 @@
 Records that grouping keeps apart by condition must not export with one body. ISAAC proposes, from the readings the
 grouping already used, a sample id per electrode (sample.sample_id), the filter (system.configuration.beam_attenuator),
 the cycling history (context.electrochemistry.notes), a follows link between successive history stages of one
-electrode, and one tag per beamtime. Nothing is written without a scientist decision, and no existing question
-changes id, kind, scope or targets.
+electrode, and one tag per beamtime. No existing question changes id, kind, scope or targets. 1.30.0: a label proposed
+from the files that every reading agrees on fills yellow and is not asked (``test_local_import_labels_taken``); the
+rest is written only on a scientist decision.
 """
 
 from __future__ import annotations
@@ -103,7 +104,9 @@ def _proposal(q: dict, stem: str):
 
 
 def test_each_label_is_proposed_from_the_readings_the_grouping_used(bdir):
-    qs = _questions(bdir)
+    qs = _questions(bdir, include_answered=True)
+    # 1.30.0: the proposals every reading agrees on fill by rule and are not asked (their ids kept)
+    assert "sample_id" not in _questions(bdir) and "history=beforecycling" not in _questions(bdir)
     assert {"sample_id", "filter", "follows", "tag", "history=beforecycling", "history=after1200cycling",
             "history=after1500cycling"} <= set(qs)
     sid = qs["sample_id"]
@@ -127,10 +130,12 @@ def test_follows_orders_the_history_stages_of_one_electrode_by_run_number(bdir):
     assert all(p["said"]["order_basis"] == "run_numbers" for p in q["proposals"])
 
 
-def test_nothing_is_written_before_a_scientist_answers(bdir):
+def test_before_a_scientist_answers_only_the_labels_the_files_settle_are_written_yellow(bdir):
     draft, report = _draft(bdir, CHAIN[1])
-    for path in (L.SAMPLE_ID_PATH, L.FILTER_PATH, L.HISTORY_PATH):
-        assert path not in draft["fields"]
+    # 1.30.0: the sample id and the filter fill by rule (inferred); a bare cycling number ("1200": mV or cycles?) is not
+    for path in (L.SAMPLE_ID_PATH, L.FILTER_PATH):
+        assert draft["fields"][path]["status"] == "inferred"
+    assert L.HISTORY_PATH not in draft["fields"]
     assert not draft.get("tags") and not draft["links"] and "follows" not in report
 
 
@@ -165,13 +170,14 @@ def test_a_counter_answer_on_the_electrode_position_stops_the_proposal(bdir):
 
 
 def test_one_confirm_records_every_electrode_id_and_the_records_carry_it(bdir):
-    q = _questions(bdir)["sample_id"]
+    q = _questions(bdir, include_answered=True)["sample_id"]
     result = _answer(bdir, q["question_id"])
     assert result["slots_recorded"] >= 4
     b = M.load(bdir)
     assert not B.validate_bundle(b)
-    slots = [m for m in b["missing_values"] if L.is_label_slot(m)]
+    slots = [m for m in b["missing_values"] if L.is_label_slot(m) and m["target_field_path"] == L.SAMPLE_ID_PATH]
     assert slots and all(m["eligibility_for_official_record"]["eligible"] for m in slots)
+    assert all(m["value_state"] == B.STATE_SCIENTIST_CONFIRMED for m in slots), "the confirm replaced every fill"
     assert all(L.slot_question(m) == q["question_id"] for m in slots)
     ids = {_draft(bdir, s)[0]["fields"][L.SAMPLE_ID_PATH]["value"] for s in CHAIN}
     assert ids == {f"{FOLDER}:ZZ4-04"}
@@ -185,7 +191,7 @@ def test_one_confirm_records_every_electrode_id_and_the_records_carry_it(bdir):
 
 
 def test_a_convention_is_a_pattern_and_two_electrodes_never_share_an_id(bdir):
-    qid = _questions(bdir)["sample_id"]["question_id"]
+    qid = L.question_id("sample_id")
     with pytest.raises(M.MutationRefused, match="electrode"):
         _answer(bdir, qid, "correct", value="SYN-ZZ4")
     with pytest.raises(M.MutationRefused, match="placeholders"):
@@ -243,7 +249,7 @@ def test_refusals_say_why_and_record_nothing(bdir):
     with pytest.raises(M.MutationRefused, match="tag is 1 to"):
         _answer(bdir, qs["tag"]["question_id"], "correct", value="x" * 65)
     b = M.load(bdir)
-    assert len(b["scientist_decisions"]) == before and not any(L.is_label_slot(m) for m in b["missing_values"])
+    assert len(b["scientist_decisions"]) == before and not any(_answer_slot(m) for m in b["missing_values"])
 
 
 def test_a_dry_run_records_nothing(bdir):
@@ -251,7 +257,12 @@ def test_a_dry_run_records_nothing(bdir):
     out = M.decide_question(bdir, question_id=q["question_id"], decision="confirm", value=None, only=None, field=None,
                             dry_run=True, **BY)
     assert out["dry_run"] is True
-    assert not any(L.is_label_slot(m) for m in M.load(bdir)["missing_values"])
+    assert not any(_answer_slot(m) for m in M.load(bdir)["missing_values"])
+
+
+def _answer_slot(m: dict) -> bool:
+    """A label slot an ANSWER added (1.30.0: a save also adds the slots of the labels that fill by rule)."""
+    return L.is_label_slot(m) and not str(m.get("reason") or "").startswith(L.TAKEN_LEAD)
 
 
 def test_existing_questions_keep_their_ids_kinds_scopes_and_targets(bdir):
@@ -272,7 +283,7 @@ def test_existing_questions_keep_their_ids_kinds_scopes_and_targets(bdir):
 
 def _follows_ready(bdir: Path) -> None:
     qs = _questions(bdir)
-    _answer(bdir, qs["sample_id"]["question_id"])
+    _answer(bdir, L.question_id("sample_id"))
     _answer(bdir, qs["follows"]["question_id"])
 
 
@@ -439,8 +450,9 @@ def test_m2_a_bulk_answer_never_overwrites_an_earlier_answer_in_a_partly_answere
     assert [k["group_id"] for k in out["kept"]] == [first["group_id"]] and "never overwritten" in out["statement"]
     assert _slot_value(b, L.FILTER_PATH, OTHER) == "SYN own filter"
     rid = next(r["run_id"] for r in b["runs"] if r["stem"] == CHAIN[0])
+    decided = {d["target"]["id"] for d in b["scientist_decisions"] if d["target"]["kind"] == "missing_value"}
     assert not any(L.is_label_slot(m) and m["run_id"] == rid and m["target_field_path"] == L.FILTER_PATH
-                   for m in b["missing_values"]), "the unanswered run of that group is left too"
+                   and m["value_id"] in decided for m in b["missing_values"]), "the unanswered run of that group is left too"
     # naming the group replaces its answers: the scientist said which group
     _decide(b, "filter", only=f"group:{first['group_id']}")
     assert _slot_value(b, L.FILTER_PATH, OTHER) == "filter10"
@@ -501,6 +513,6 @@ def test_l5_l6_wording():
 
 
 def test_l6_the_filter_question_says_where_each_number_was_read(bdir):
-    text = _questions(bdir)["filter"]["text"]
+    text = _questions(bdir, include_answered=True)["filter"]["text"]
     assert "(file name and scan header)" in text and "filter motor" in text
     assert "mV" not in _questions(bdir)["history=after1500cycling"]["text"]

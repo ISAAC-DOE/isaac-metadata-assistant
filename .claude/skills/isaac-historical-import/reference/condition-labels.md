@@ -4,9 +4,18 @@ Read this before you send the "values still proposed" message.
 
 Grouping keeps records apart by electrode, filter and cycling history. Without these labels such records can export
 with the same body. ISAAC proposes each label from the readings the grouping used. Each is a `condition_label`
-question at experiment scope. Nothing is written until the scientist answers.
+question at experiment scope.
 
-Most take one call: `<isaac> bundle decide <bundle> --question <Q> --decision confirm --by "<name>"`.
+**Labels the files settle are filled, not asked** (yellow, rule `isaac.fill.condition_label_proposed.v1`): a sample
+id per electrode (once the file naming is settled), a filter every reading states, and a history whose token settles
+its own words (`beforeCycling`, `after1500mVCycling`). They go into the records as inferred, show in the end review
+under "Worked out by a rule", and the review's yes confirms them. Do not put them in the "values still proposed"
+message. The question keeps its id: an answer to it (confirm, correct, reject, defer) replaces the fill.
+
+**Still asked:** a history with a bare number (`after1500Cycling`: mV or cycles is the scientist's call), a group whose
+readings disagree or a disagreement is open, a filter the acquisition file recorded over the file name's, every
+`not_proposed` group, the tag and the follows links. Most take one call:
+`<isaac> bundle decide <bundle> --question <Q> --decision confirm --by "<name>"`.
 
 | Label | Proposed as | Their own wording |
 |---|---|---|
@@ -28,7 +37,8 @@ Rules:
   writes the number with a unit, show that line and ask which. Record their sentence.
 - **Follows.** Read every pair back. A chain ISAAC could not order is listed with its reason (`not_proposed`); two
   stages that share a run number are held, because the files do not say which came first. The link is written only
-  when both records carry the same sample id.
+  when both records carry the same CONFIRMED sample id: a sample id filled from the file names counts once the end
+  review (or an answer) confirms it.
 - **Electrode position** (asked only when the files do not settle which file-name number is the electrode): ask
   "which file-name number is the electrode or physical sample?". Record `--decision correct --value <position>`, or
   `reject` if no number is. ISAAC never assumes it.
@@ -55,3 +65,6 @@ How answers behave here:
 - Adding a label changes a record's body, so a record exported before gets a new id on the next export.
 - `validate` warns when a ready record lacks a label ISAAC could not propose, and when two ready records carry one
   sample id and every condition the same.
+- A filled label counts as in the record for the completeness gate, like any other fill. A record whose label is
+  still asked (a bare-number history, a disagreement) stays held until it is answered or declined.
+- Answer memory never carries a label to another beamtime.

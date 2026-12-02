@@ -193,7 +193,7 @@ the answer) and an `answer_command` template; the page has `minimum_for_one_grou
 2. **Then the environment convention, as ONE beamtime question, when asked** (kind `environment_convention`; `informational` = the code filled operando, say that in one line): "these N measurements were held at a potential in electrolyte: operando or in situ?" Show two or
    three set-points as the files write them and the checked quote that shows they were electrochemical. Record their
    word (operando, in_situ, or per_run when it differs): `--question <Q> --decision set_environment_convention --value <it>`.
-3. **Values still proposed, not filled** (an absorber, condition labels, start times), in ONE message: ask "yes to all", or what to change. Read `reference/condition-labels.md` first; start times: `reference/start-times-and-clock.md`.
+3. **Values still proposed, not filled** (an absorber, condition labels still asked, start times), in ONE message: ask "yes to all", or what to change. Labels the files settle are filled yellow and wait for the end review, never here: `reference/condition-labels.md`; start times: `reference/start-times-and-clock.md`.
 4. **The rest, only if they want it:** optional questions; the template for facts that differ from run to run.
 
 - **Closed lists.** Map their words to one allowed value, say it back ("in situ → `in_situ`, right?"), record on their yes.

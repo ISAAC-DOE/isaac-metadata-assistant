@@ -57,6 +57,17 @@ def _corpus(tmp: Path) -> Path:
     return out
 
 
+@pytest.fixture(scope="module", autouse=True)
+def _label_fills_off():
+    """1.30.0: this module's subject is how a label question is ANSWERED (feeds, residuals, refusals, stamps), on labels
+    that are asked; the labels the files settle fill by rule since 1.30.0 and are pinned in
+    ``test_local_import_labels_taken``, so that rule is switched off here (``tests_support_records``)."""
+    from tests_support_records import without_label_fills
+
+    with without_label_fills():
+        yield
+
+
 @pytest.fixture(scope="module")
 def grouped_pristine(tmp_path_factory):
     tmp = tmp_path_factory.mktemp("labels_r8")

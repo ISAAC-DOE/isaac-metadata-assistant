@@ -1390,7 +1390,9 @@ def test_the_commands_run_end_to_end(base, tmp_path, capsys):
     assert cli.main(["bundle", "site", "export", str(bdir), "--out", str(out), "--site-template", str(tmp_path / "none")]) == 0
     printed = capsys.readouterr()
     assert "Question site export: SYN_BL00_2100-01_Synthetic" in printed.out and "Cards by section:" in printed.out
-    assert "13 card(s), 13 blocking; they cover 11 of 124 open question(s) (11 of 11 blocking)." in printed.out  # C1: 9 per-measurement sample-name questions are 3 sample questions
+    # C1: 9 per-measurement sample-name questions are 3 sample questions; 1.30.0: 123 (was 124), the sample-id label
+    # question fills by rule and is not asked
+    assert "13 card(s), 13 blocking; they cover 11 of 123 open question(s) (11 of 11 blocking)." in printed.out
     assert "checking card 1 of 13" in printed.err
     assert cli.main(["bundle", "site", "export", str(bdir), "--out", str(out), "--include", "optional", "--json",
                      "--site-template", str(tmp_path / "none")]) == 0

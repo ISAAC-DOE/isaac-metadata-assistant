@@ -65,7 +65,9 @@ Open `validation/<group id>.json` only for a group those leave unexplained.
 **Record completeness** (`record_completeness`, gate `isaac.local.record_completeness.v1`) is a local gate beside the
 verdicts and never changes one. A condition grouping used to keep two records of one sample apart (the potential,
 the cycling history, the filter, which electrode) must be in the record or declined (`reject`) before `export` writes
-it; two records that would say the same thing are held too.
+it; two records that would say the same thing are held too. A condition label filled from the files (yellow, rule
+`isaac.fill.condition_label_proposed.v1`) counts as in the record, like any fill: such records are not held for it,
+and the end review lists the label. A label still asked (a bare-number history, a disagreement) keeps its record held.
 - `validate` gives `ready_to_export`, what is open and `answer_first`. `bundle questions` lists those questions right
   after the blocking ones (each has `completeness`).
 - `export` lists a held record under `refused` with `verdict: held_by_record_completeness` and
@@ -231,7 +233,8 @@ for exportable drafts only.
 - **Exporting again is safe.** An unchanged record keeps its id (`export: unchanged`; `evidence_refreshed` when only
   its evidence file was rewritten). A changed one gets a new id and the old one moves to `isaac-export/superseded/`
   (`export: replaced`). One whose group is no longer exportable moves to `isaac-export/withdrawn/`. Say which.
-- A confirmed follows label becomes a link in the later record. When the earlier record is not exported, the later
+- A confirmed follows label becomes a link in the later record, only when both records carry the same confirmed
+  sample id (a filled one counts once the end review confirms it). When the earlier record is not exported, the later
   one is written without the link and says so.
 - In the evidence file, a `#D` local clock time beside the UTC start has `relation: not_comparable` until the clock's
   zone is stated. It is never a contradiction.

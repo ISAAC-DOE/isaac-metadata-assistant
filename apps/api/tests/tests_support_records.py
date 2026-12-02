@@ -52,6 +52,19 @@ def without_name_deductions():
 
 
 @contextlib.contextmanager
+def without_label_fills():
+    """1.30.0: the condition labels proposed from the files (``isaac.fill.condition_label_proposed.v1``) switched OFF,
+    for a module whose subject is how a label QUESTION is answered (its decide, feed and refusal mechanics) and whose
+    synthetic runs were written for labels that are asked. The rule itself is pinned in
+    ``test_local_import_labels_taken.py``."""
+    from isaac_api.local_import import labels as L
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(L, "_fills", lambda *a, **k: False)
+        yield
+
+
+@contextlib.contextmanager
 def without_carry_over():
     """1.24.0 (DEC-102): the three CARRY-OVER rules (``isaac.fill.same_sample.v1``, ``isaac.fill.sibling_answer.v1``,
     ``isaac.fill.earlier_answer.v1``) switched OFF, for a module whose subject is not them and whose synthetic samples

@@ -95,8 +95,12 @@ def test_question_ids_of_the_grouped_corpus_are_pinned(grouped):
     # C1: one NEW question per sample for the sample name asked once per measurement (ZZ1, ZZ2, ZZ3); no id here moves
     assert sorted(q["sample_family"]["sample"] for q in p["questions"] if q.get("sample_family")) == ["ZZ1", "ZZ2", "ZZ3"]
     # r8: the follows question is asked whenever a chain was held (informational here: it says why)
+    # 1.30.0: every proposed sample id fills by rule (isaac.fill.condition_label_proposed.v1), so that question is not
+    # asked; its id is kept (labels.label_questions(include_answered=True) still holds it)
     assert sorted(q["label"] for q in p["questions"] if q["kind"] == L.KIND) == ["filter", "follows", "history",
-                                                                                "history", "sample_id", "tag"]
+                                                                                "history", "tag"]
+    assert any(q["label"] == "sample_id" and q.get("filled_groups")
+               for q in L.label_questions(M.load(grouped), include_answered=True))
     # 1.18.0 (DEC-96): the one question a rule filled every target of (the domain) is not asked; its id is kept among
     # the answered, so the pinned ids are the open ones plus it
     from test_local_import_polish_c3q import filled_out_ids

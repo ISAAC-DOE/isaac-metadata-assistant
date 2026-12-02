@@ -2362,6 +2362,45 @@ invented, and a conflict is never settled by a reading.
   (its `proposed_value` stays the file's whole statement, its `reading_sha256` unchanged); the template's and the
   scan-header comment rule's electrolyte grammar.
 
+### Also in 1.30.0: a condition label proposed from the files fills, yellow
+
+Measured on a real beamtime: after the scientist's one review "yes", 71 complete records were all held by the
+record-completeness gate behind 10 `condition_label` questions (sample ids proposed from file names, cycling history,
+filter), and every answer was "confirm as proposed". The owner's standing rules (DEC-106): what a rule works out
+fills yellow and goes to the end review; ask only what cannot be inferred or is evenly split.
+
+- **The rule** `bundle.FILL_CONDITION_LABEL_RULE_ID` = `isaac.fill.condition_label_proposed.v1` (yellow, a
+  deduction: `DEDUCTION_RULES`), registered in `FILL_RULES` and in `fill.rule_id`'s enum. A label `labels.proposals`
+  proposes fills when `labels._fills` passes it: a **sample id** (one per electrode, `<folder>:<sample>-<electrode>`)
+  once the naming is settled (`bundle.naming_check` in `NAMING_SETTLED`, the gate a position-read file-name number
+  has under `parser_exact`), never an id another group's answer gave; a **filter** every reading of the group states,
+  never one a standing rule took over a file name's (`said.overruled`); a **history** whose token settles its own
+  wording (`labels.history_settled`: a stage word, or a number written with its unit), never a bare number
+  (`after1500Cycling`: every reading of it ends "say which", mV or cycles, so it stays asked) and never a wording
+  taken from an answer. Never with an open disagreement of the sources on a reading the label rests on (a conflict
+  the scientist did not settle), a `not_proposed` group, the tag, a follows link or the electrode position.
+- **The slot.** A label slot otherwise exists only to hold an answer, so a save adds one per run for each label that
+  fills (`labels.take_slots`, reason "A condition label ISAAC proposed from the files, filled by rule until a
+  scientist answers it (question Q-…, rule …)"), after the derivation and then derives again; a slot that no longer
+  fills and that nothing names (no decision, review item, exposure, question or reading) is removed. A slot keeps its
+  id while it is needed. The validator re-derives its state and fill block like every other value.
+- **The same machinery as every fill.** `apply_derivations` fills the slot (`labels.label_fill_for`; any decision on
+  the slot, a defer included, beats it); `labels.slot_eligibility` makes a filled slot eligible; the composer writes
+  it `inferred` with its derivation entry and the file lines it was read from (`labels.label_fill_witnesses`: the
+  electrode number and sample name of the file name, the filter of the name or header, the cycling token) and a note
+  of what it rests on; `bundle review` lists it under "Worked out by a rule" with that reason, and its yes binds it
+  (`fill_evidence_sha256` over `labels.label_fill_basis`: the proposal's question, group, readings and lines);
+  the final check before an upload counts it as a deduction; the completeness gate counts it as in the record.
+- **The question.** A `condition_label` question keeps its id. A group whose label fills is not asked
+  (`labels.label_questions`): a question whose every proposed group fills drops out of the open list (it is still
+  found by id, with `filled_groups` and each such proposal marked `filled_by_rule`), and any answer to it (confirm,
+  correct, reject) replaces the fill. A bulk confirm records every fill as the scientist's answer.
+- **Follows links** still need a confirmed sample id on both records: a link carries no colour of its own, so a
+  sample id filled by rule is no basis for one until the end review or an answer confirms it (`labels.follows_link`).
+- **Answer memory** never learns a label (unchanged): it learns no label path, and a review is no value decision.
+- **Format and rule set**: no new version and no new rule set (1.30.0 and rule set 10 are unreleased); the rule id is
+  added to the enum, and `CHANGES_ADDED_IN["1.30.0"]` says it.
+
 ## 10. Exit codes (`isaac import` / `isaac bundle`)
 
 0 ok · 1 `check` found the bundle invalid, or STALE (stored by an older build, §9 "What 1.3.0
