@@ -240,7 +240,7 @@ def slot_eligibility(state: str, m: Mapping, value: Any) -> dict:
         return {"eligible": False, "reason": f"{B.UNFIT_REASON_PREFIX}{problem}"}
     if filled:
         return {"eligible": True,
-                "reason": (f"Filled by rule {FILL_RULE_ID} (yellow): a condition label ISAAC proposed from the files "
+                "reason": (f"Filled by rule (yellow; {FILL_RULE_ID} or {EVIDENCE_RULE_ID}): a condition label ISAAC proposed from the files "
                            f"({RULE_ID}). The scientist reviews it at the end, and any answer replaces it. It still "
                            "becomes official only through a reviewed draft and `isaac export`.")}
     return {"eligible": True,
@@ -396,6 +396,107 @@ def history_reading(literal: str, index: Mapping[str, Mapping[int, Sequence[str]
                        f"({'; '.join(cycles_where[:2])}), so the number is left as written; say which.")
     return words, (f"It only splits the file-name token into words: nothing in this beamtime's files says whether {n} "
                    "is a potential limit or a number of cycles, so say which.")
+
+
+# --- 1.30.0: a bare number read by the beamtime's other written forms of it (one-sided evidence, yellow) -------------
+#
+# The owner's rule (DEC-106): resolve by common sense, yellow; ask only what is evenly split. A bare number
+# (``after1500Cycling``) is asked because the token does not say mV or cycles. When EVERY other written form of the same
+# number in this beamtime says which (another run's name ``after1500mVCycling``, a logbook note "After 1500mV CV") and
+# NONE says the other or writes it bare beside cycling, the evidence is one-sided, not split: the history fills, yellow,
+# with that reading (:data:`EVIDENCE_RULE_ID`), the token and the supporting lines as its witnesses. Mixed evidence, a
+# second bare form, or no supporting line at all: asked, as before. :func:`history_reading` (the question's words) is
+# unchanged.
+
+EVIDENCE_RULE_ID = "isaac.fill.condition_label_by_evidence.v1"
+#: a number written as a COUNT of cycles: "1500 cycles", "1500 CV cycles", "1500 x cycles", "x1500", "1500x", "1500 times"
+_COUNT_FORMS = re.compile(r"\b(?P<n>\d+)\s*(?:x\s*)?(?:CVs?\s*)?(?:cycles?|times)\b|\bx\s*(?P<n2>\d+)\b|\b(?P<n3>\d+)\s*x\b",
+                          re.IGNORECASE)
+#: a number written beside cycling or a CV with NO unit ("after 1500 CV", "1500 cycling"): it says neither
+_BARE_FORMS = re.compile(r"\b(?P<n>\d+)\s*(?:CVs?|cycl\w*)\b", re.IGNORECASE)
+_QUOTE_MAX = 300
+
+
+def number_evidence(bundle: Mapping) -> dict[int, dict[str, list[dict]]]:
+    """``{n: {"mV": [...], "count": [...], "bare": [...]}}``: every written form of a cycling number in this beamtime,
+    each ``{file, locator, quote, where, canon}``: a run's cycling token that writes ``n`` with its unit (mV), as cycles
+    (``after100Cycles``: a count) or bare (``canon`` its case-folded token, so a run's own token is never its own
+    evidence); a logbook note (a Data Quality Note's text) that writes ``n mV`` (or V) beside cycling or a CV
+    (:data:`_NOTE_MV`, as :func:`cycling_number_index` reads it), ``n`` as a count (:data:`_COUNT_FORMS`), or ``n``
+    bare beside cycling or a CV (:data:`_BARE_FORMS`)."""
+    from . import grouping as G
+
+    out: dict[int, dict[str, list[dict]]] = {}
+
+    def add(n: int | None, kind: str, row: dict) -> None:
+        if n is None:
+            return
+        rows = out.setdefault(n, {"mV": [], "count": [], "bare": []})[kind]
+        if all((r["file"], r["locator"], r["quote"]) != (row["file"], row["locator"], row["quote"]) for r in rows):
+            rows.append(row)
+
+    for r in bundle.get("runs") or ():
+        stem = PurePosixPath(str(r.get("stem") or "")).name
+        for t in G._stem_tokens(stem):
+            m = _HISTORY.fullmatch(t)
+            if not m:
+                continue
+            what = m.group("what").strip("_- ")
+            row = {"file": stem, "locator": "file name", "quote": t, "where": f"the file name token {t!r} ({stem})",
+                   "canon": t.casefold()}
+            u = _UNIT_IN_TOKEN.fullmatch(what)
+            if u:
+                add(_millivolts(u.group("n"), u.group("u")), "mV", row)
+            elif _BARE_NUMBER.fullmatch(what):
+                add(int(what), "count" if m.group("how").casefold() in ("cycles", "cycle") else "bare", row)
+    path_of = {s.get("source_id"): s.get("relative_path") for s in bundle.get("sources") or ()}
+    for n in bundle.get("data_quality_notes") or ():
+        text = str(n.get("text") or "")
+        flat = " ".join(text.split())
+        quote = flat if len(flat) <= _QUOTE_MAX else flat[:_QUOTE_MAX - 1] + "…"
+        short = flat if len(flat) <= 80 else flat[:79] + "…"
+        file = path_of.get(n.get("source_id")) or "(the logbook)"
+        row = {"file": file, "locator": n.get("locator"), "quote": quote, "canon": None,
+               "where": f"the logbook note {short!r} ({file}" + (f", {n.get('locator')})" if n.get("locator") else ")")}
+        for m in _NOTE_MV.finditer(text):
+            add(_millivolts(m.group("n") or m.group("n2"), m.group("u") or m.group("u2")), "mV", row)
+        counted = set()
+        for m in _COUNT_FORMS.finditer(text):
+            g = next(k for k in ("n", "n2", "n3") if m.group(k))
+            counted.add(m.start(g))
+            add(int(m.group(g)), "count", row)
+        for m in _BARE_FORMS.finditer(text):
+            if m.start("n") not in counted:  # "1500 CV cycles" is a count, not also a bare form
+                add(int(m.group("n")), "bare", row)
+    return out
+
+
+def history_by_evidence(literal: str, evidence: Mapping[int, Mapping[str, Sequence[Mapping]]]) -> dict | None:
+    """``{wording, kind, why, lines}`` of a BARE-number cycling token that every other written form of its number in
+    this beamtime reads ONE way (:func:`number_evidence`): all with mV, none as a count and none bare -> "<side>
+    cycling up to <n> mV"; all as a count, none with mV and none bare -> "<side> <n> cycles". ``None`` otherwise: a
+    token that is no bare number (:func:`history_reading` words it), no other form at all, or forms that disagree."""
+    m = _HISTORY.fullmatch(str(literal or "").strip())
+    if m is None or not _BARE_NUMBER.fullmatch(m.group("what").strip("_- ")):
+        return None
+    n, side, canon = int(m.group("what").strip("_- ")), m.group("side").casefold(), str(literal).strip().casefold()
+    forms = evidence.get(n) or {}
+    mv = list(forms.get("mV") or ())
+    count = [r for r in forms.get("count") or () if r.get("canon") != canon]
+    bare = [r for r in forms.get("bare") or () if r.get("canon") != canon]
+    if bare or (mv and count) or not (mv or count):
+        return None
+    lines = (mv or count)[:NAMED]
+    where = "; ".join(r["where"] for r in lines[:3]) + (f"; and {len(lines) - 3} more" if len(lines) > 3 else "")
+    if mv:
+        return {"kind": "mV", "wording": f"{side} cycling up to {n} mV", "lines": lines,
+                "why": (f"Your file name says {literal!r}, with no unit; every other place this beamtime writes {n} "
+                        f"beside cycling writes it with mV ({where}), and none writes it as a number of cycles, so it "
+                        f"is read as cycling up to {n} mV ({EVIDENCE_RULE_ID}, yellow).")}
+    return {"kind": "cycles", "wording": f"{side} {n} cycles", "lines": lines,
+            "why": (f"Your file name says {literal!r}, with no unit; every other place this beamtime writes {n} beside "
+                    f"cycling writes it as a number of cycles ({where}), and none writes it with mV, so it is read as "
+                    f"{n} cycles ({EVIDENCE_RULE_ID}, yellow).")}
 
 
 def history_settled(literal: str) -> bool:
@@ -1353,6 +1454,7 @@ def proposals(bundle: Mapping, groups: Sequence[Mapping] | None = None) -> list[
     by_history: dict[str, list[dict]] = {}
     held_h = []
     numbers = cycling_number_index(bundle)
+    forms = None  # 1.30.0: read once, only when a bare-number token is proposed
     for f in facts:
         if f.history is None:
             if f.why_not.get("history") != "the file names state no cycling history":
@@ -1363,6 +1465,14 @@ def proposals(bundle: Mapping, groups: Sequence[Mapping] | None = None) -> list[
             said["from_decisions"] = list(f.decided["history"])
         wording, why = history_reading(f.history, numbers)
         said["number"] = why
+        if history_reading(f.history) and not history_settled(f.history):
+            forms = number_evidence(bundle) if forms is None else forms
+            ev = history_by_evidence(f.history, forms)
+            if ev is not None:
+                # 1.30.0: one-sided evidence settles the number (yellow, EVIDENCE_RULE_ID); the question says so
+                wording, said["number"] = ev["wording"], ev["why"]
+                said["by_evidence"] = {"kind": ev["kind"], "lines": [{k: r[k] for k in ("file", "locator", "quote")}
+                                                                     for r in ev["lines"]]}
         by_history.setdefault(f.history_canon, []).append(
             {"group_id": f.gid, "run_ids": list(f.runs), "value": wording, "fill": {},
              "said": said, "first_file": f.stems[0]})
@@ -1438,7 +1548,8 @@ def _fills(ctx: _Ctx, p: Mapping, item: Mapping, naming_settled: bool) -> bool:
         return False
     if label == "filter" and said.get("overruled"):
         return False
-    if label == "history" and (said.get("wording_from_answer") or not history_settled(str(said.get("token") or ""))):
+    if label == "history" and (said.get("wording_from_answer") or not (
+            history_settled(str(said.get("token") or "")) or said.get("by_evidence"))):
         return False
     if label_value_problem(p["path"], item.get("value")) is not None:
         return False
@@ -1812,7 +1923,8 @@ def label_questions(bundle: Mapping, *, decisions: Mapping | None = None, groups
         if done and not include_answered:
             text += f" {done} group(s) hold an answer already and are not asked again."
         if by_rule:
-            text += (f" {len(by_rule)} group(s) are filled from the files by rule {FILL_RULE_ID} (yellow) and shown in "
+            rules = " and ".join(sorted({fill_rule_of(i) for i in by_rule}))
+            text += (f" {len(by_rule)} group(s) are filled from the files by rule {rules} (yellow) and shown in "
                      "the end review, not asked; an answer here replaces the fill.")
         text += stale_text
         if held:
@@ -1834,7 +1946,7 @@ def label_questions(bundle: Mapping, *, decisions: Mapping | None = None, groups
             per_scope_targets=({"experiment": ["experiment"]} if path == TAGS_PATH else
                                {f"group:{i['group_id']}": list(i["run_ids"]) for i in (shown or held) if i.get("group_id")}),
             proposals=[{**{k: i[k] for k in ("group_id", "run_ids", "value", "said", "first_file", "fill", "object")
-                           if k in i}, **({"filled_by_rule": FILL_RULE_ID} if i in by_rule else {})} for i in shown],
+                           if k in i}, **({"filled_by_rule": fill_rule_of(i)} if i in by_rule else {})} for i in shown],
             not_proposed=[dict(h) for h in held],
             hints=[{"kind": "label_proposal", "literal": i["value"] if not isinstance(i["value"], list) else i["value"][0],
                     "group_id": i["group_id"], "first_file": i["first_file"], "rule_id": RULE_ID}
@@ -2725,7 +2837,13 @@ def label_fill_for(bundle: Mapping, m: Mapping, decision: Mapping | None, ctx: M
     hit = _taken_of(bundle, ctx).get((m.get("target_field_path"), m.get("run_id")))
     if hit is None or label_value_problem(m["target_field_path"], hit["value"]) is not None:
         return None
-    return FILL_RULE_ID, hit["value"], [], []
+    return fill_rule_of(hit), hit["value"], [], []
+
+
+def fill_rule_of(hit: Mapping) -> str:
+    """The rule a filled label fills by: :data:`EVIDENCE_RULE_ID` for a bare-number history the beamtime's other
+    written forms settle, else :data:`FILL_RULE_ID`."""
+    return EVIDENCE_RULE_ID if (hit.get("said") or {}).get("by_evidence") else FILL_RULE_ID
 
 
 def _run_candidates(bundle: Mapping, ctx: Mapping) -> dict[str, dict[str, list[Mapping]]]:
@@ -2774,6 +2892,13 @@ def _fill_lines(bundle: Mapping, m: Mapping, hit: Mapping, ctx: Mapping) -> list
                     out.append(row)
                 if len(out) >= _FILL_LINES:
                     return out
+    # 1.30.0: a history the beamtime's other written forms settle cites them too (another name, a logbook note)
+    for r in ((hit.get("said") or {}).get("by_evidence") or {}).get("lines") or ():
+        row = {"source_file": r.get("file") or "(unlocated)", "locator": r.get("locator"), "quote": str(r.get("quote")),
+               "method_id": EVIDENCE_RULE_ID}
+        if all((x["source_file"], x["locator"], x["quote"]) != (row["source_file"], row["locator"], row["quote"])
+               for x in out):
+            out.append(row)
     return out
 
 
@@ -2792,6 +2917,8 @@ def _fill_reason(hit: Mapping) -> str:
     if label == "filter":
         got = ", ".join(said.get("from") or ()) or "the files"
         return f"{hit['value']}: every reading of the group states that filter ({got}; bl15.filenames.filter_count.v1)"
+    if said.get("by_evidence"):
+        return str(said.get("number") or "").rstrip(".")
     return f"the file-name token {said.get('token')!r} in words. {said.get('number') or ''}".strip()
 
 

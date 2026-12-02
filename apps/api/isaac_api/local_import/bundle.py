@@ -348,7 +348,8 @@ CHANGES_ADDED_IN: Mapping[str, str] = {
     "1.29.0": "1.29.0: confirm_doubts, the scientist's yes that an answer worth a check stands (DEC-109)",
     "1.30.0": ("1.30.0: an electrolyte read as a whole, one plain statement, is split into name and concentration "
                "(isaac.fill.electrolyte_split.v1) and fills both as its reading would; a condition label proposed "
-               "from the files fills yellow, not asked (isaac.fill.condition_label_proposed.v1)"),
+               "from the files fills yellow, not asked (isaac.fill.condition_label_proposed.v1; a bare cycling number "
+               "the beamtime's other lines all read one way, isaac.fill.condition_label_by_evidence.v1)"),
 }
 #: A field composed into a draft only beside another of the SAME run (interim decision for the
 #: set-point, pending domain-owner review; ``records.compose_group`` applies it). The CURRENT
@@ -963,6 +964,20 @@ FILL_CONDITION_LABEL_RULE = (
     "or a follows link (asked), and never over any decision on the slot; the label's question is not asked for it and "
     "any answer to it replaces the fill."
 )
+#: 1.30.0: a BARE cycling number (``after1500Cycling``) the beamtime's other written forms of it settle
+#: (``labels.history_by_evidence``): one-sided evidence, not an even split (DEC-106), so it fills, yellow.
+FILL_CONDITION_LABEL_EVIDENCE_RULE_ID = "isaac.fill.condition_label_by_evidence.v1"
+FILL_CONDITION_LABEL_EVIDENCE_RULE = (
+    f"{FILL_CONDITION_LABEL_EVIDENCE_RULE_ID}: a cycling history whose file-name token writes a bare number "
+    "(after1500Cycling) fills context.electrochemistry.notes, yellow, as cycling up to that number in mV when every other "
+    "place this beamtime writes that number beside cycling or a CV (another run's cycling token, a logbook note) writes "
+    "it with mV or V, or as that number of cycles when every such place writes it as a count, citing the token and those "
+    "lines, under every other condition of isaac.fill.condition_label_proposed.v1; never when any such place writes it "
+    "the other way or bare (no unit), when no other place writes it at all (asked: mV or cycles is the scientist's "
+    "call), over a wording taken from an answer, or over any decision on the slot."
+)
+#: 1.30.0: the rules a condition label's slot fills by (``labels.label_fill_for``)
+LABEL_FILL_RULES = frozenset({FILL_CONDITION_LABEL_RULE_ID, FILL_CONDITION_LABEL_EVIDENCE_RULE_ID})
 
 #: THE REGISTERED FILL RULES, ``rule id -> rule text``. A stored ``fill.rule_id`` outside it is refused by the schema.
 FILL_RULES: Mapping[str, str] = {
@@ -987,6 +1002,7 @@ FILL_RULES: Mapping[str, str] = {
     FILL_ELECTROLYTE_SECTION_RULE_ID: FILL_ELECTROLYTE_SECTION_RULE,  # 1.30.0
     FILL_ELECTROLYTE_FILE_WORD_RULE_ID: FILL_ELECTROLYTE_FILE_WORD_RULE,  # 1.30.0
     FILL_CONDITION_LABEL_RULE_ID: FILL_CONDITION_LABEL_RULE,
+    FILL_CONDITION_LABEL_EVIDENCE_RULE_ID: FILL_CONDITION_LABEL_EVIDENCE_RULE,
 }
 
 # --- one colour for every value (1.22.0, DEC-100) ----------------------------------------------------------------
@@ -1038,6 +1054,8 @@ FILL_RULE_COLOURS: Mapping[str, str] = {
     # 1.30.0: a condition label proposed from the files is a deduction (which number names the electrode, the label's
     # wording), never read word for word: yellow
     FILL_CONDITION_LABEL_RULE_ID: COLOUR_YELLOW,
+    # 1.30.0: one-sided evidence read for a bare cycling number: a deduction, yellow
+    FILL_CONDITION_LABEL_EVIDENCE_RULE_ID: COLOUR_YELLOW,
 }
 #: The rules whose fill is yellow because the rule DEDUCES the value (not a guess, not a read).
 DEDUCTION_RULES = frozenset(r for r, c in FILL_RULE_COLOURS.items() if c == COLOUR_YELLOW) - GUESS_RULES
@@ -7362,7 +7380,7 @@ def fill_evidence_sha256(bundle: Mapping, kind: str, obj: Mapping, ctx: Mapping)
         # 1.28.0: the anchors the knowledge rests on (each reading's sha above covers its anchor too)
         payload["basis"] = sorted(json.dumps({k: ((readings.get(r) or {}).get("anchor") or {}).get(k) for k in ANCHOR_KEYS},
                                              sort_keys=True, default=str) for r in fill.get("readings") or ())
-    elif rule == FILL_CONDITION_LABEL_RULE_ID:
+    elif rule in LABEL_FILL_RULES:
         # 1.30.0: what the label rests on (the proposal's readings and the file lines it was read from)
         from .labels import label_fill_basis
 
@@ -7453,7 +7471,8 @@ REVIEW_RULES_BY_KIND: Mapping[str, frozenset] = {
                             FILL_READING_INFERRED_RULE_ID, FILL_SETPOINT_NAME_RULE_ID, FILL_CONTROL_MODE_RULE_ID,
                             FILL_OPERANDO_RULE_ID, FILL_KNOWLEDGE_RULE_ID} | ELECTROLYTE_WEIGHT_RULES | CARRY_RULES),
     "missing_value": frozenset({FILL_DOMAIN_RULE_ID, FILL_READING_STATED_RULE_ID, FILL_READING_INFERRED_RULE_ID,
-                                FILL_CONTROL_MODE_RULE_ID, FILL_KNOWLEDGE_RULE_ID, FILL_CONDITION_LABEL_RULE_ID}
+                                FILL_CONTROL_MODE_RULE_ID, FILL_KNOWLEDGE_RULE_ID, FILL_CONDITION_LABEL_RULE_ID,
+                                FILL_CONDITION_LABEL_EVIDENCE_RULE_ID}
                                | ELECTROLYTE_WEIGHT_RULES | FOLDER_FILL_RULES | CARRY_RULES | COMMON_SENSE_FILL_RULES),
 }
 REVIEW_RULE_PATHS: Mapping[str, frozenset] = {
@@ -7479,6 +7498,7 @@ REVIEW_RULE_PATHS: Mapping[str, frozenset] = {
     # 1.30.0: a proposed condition label fills only the three label fields (labels.FILLED_LABEL_PATHS)
     FILL_CONDITION_LABEL_RULE_ID: frozenset({"sample.sample_id", "system.configuration.beam_attenuator",
                                              "context.electrochemistry.notes"}),
+    FILL_CONDITION_LABEL_EVIDENCE_RULE_ID: frozenset({"context.electrochemistry.notes"}),
 }
 
 

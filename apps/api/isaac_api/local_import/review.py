@@ -97,6 +97,8 @@ RULE_WORDS: Mapping[str, str] = {
     B.FILL_CONDITION_LABEL_RULE_ID: ("a label that tells this beamtime's records apart, worked out from the file names "
                                      "and scan headers (one sample id per electrode, the filter every file states, "
                                      "the cycling token in words)"),
+    B.FILL_CONDITION_LABEL_EVIDENCE_RULE_ID: ("a cycling history whose file name writes a bare number, read the one way "
+                                              "every other name and logbook line of this beamtime writes that number"),
 }
 #: 1.28.0 (DEC-107): the label a value from Claude's general knowledge carries everywhere (review, page, final check)
 KNOWLEDGE_LABEL = "From my general knowledge"
@@ -523,7 +525,7 @@ def _listing(bundle_dir: Path, bundle: Mapping, *, fields: Sequence[str] | None)
                         reasons = row.setdefault("reasons", {})
                         said = B.weighed_words(weighed)
                         reasons[said] = reasons.get(said, 0) + 1
-                    if rule == B.FILL_CONDITION_LABEL_RULE_ID:
+                    if rule in B.LABEL_FILL_RULES:
                         # 1.30.0: a condition label proposed from the files, with what it rests on
                         from . import labels as LB
 

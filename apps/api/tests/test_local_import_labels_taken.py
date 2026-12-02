@@ -344,3 +344,97 @@ def test_answer_memory_never_learns_a_label(bdir, tmp_path, monkeypatch):
     T._answer(bdir, L.question_id("filter"))
     entries = AM.entries_from_bundle(M.load(bdir))
     assert not [e for e in entries if e.get("field") in L.FILLED_LABEL_PATHS or e.get("field") in L.LABEL_PATHS]
+
+
+# --- a bare cycling number the beamtime's other written forms settle (isaac.fill.condition_label_by_evidence.v1) --------
+
+EVIDENCE_RULE = B.FILL_CONDITION_LABEL_EVIDENCE_RULE_ID
+
+
+def _with_note(bdir: Path, *texts: str) -> dict:
+    """``bdir`` with one invented logbook Notes cell per text (a Data Quality Note of the logbook's own source), saved."""
+    b = M.load(bdir)
+    src = b["data_quality_notes"][0]["source_id"]
+    for k, text in enumerate(texts):
+        b["data_quality_notes"].append({
+            "note_id": f"dq-{900 + k}", "text": text, "run_ids": [_run(b, CHAIN[2])], "source_id": src,
+            "locator": f"line {90 + k} table 0 row {9 + k} column `Notes`", "label": "Data Quality Note",
+            "writes_qc_status": False, "legacy_number_shared": False, "value_state": "source_recorded"})
+    M.save_bundle(bdir, b)
+    return M.load(bdir)
+
+
+def test_the_evidence_rule_is_registered_yellow_as_a_deduction():
+    assert EVIDENCE_RULE == L.EVIDENCE_RULE_ID and B.FILL_RULE_COLOURS[EVIDENCE_RULE] == B.COLOUR_YELLOW
+    assert EVIDENCE_RULE in B.DEDUCTION_RULES and EVIDENCE_RULE in B.LABEL_FILL_RULES
+    assert EVIDENCE_RULE in B.bundle_schema()["$defs"]["fill"]["properties"]["rule_id"]["enum"]
+    assert B.REVIEW_RULE_PATHS[EVIDENCE_RULE] == {L.HISTORY_PATH} and EVIDENCE_RULE in RV.RULE_WORDS
+
+
+def test_the_reader_of_written_forms_weighs_mV_against_counts_and_bare_forms():
+    def read(*notes, names=()):
+        bundle = {"runs": [{"stem": n} for n in (CHAIN[2], *names)], "sources": [{"source_id": "s", "relative_path": "log"}],
+                  "data_quality_notes": [{"text": t, "locator": f"row {i}", "source_id": "s"} for i, t in enumerate(notes)]}
+        return L.history_by_evidence("after1500Cycling", L.number_evidence(bundle))
+    one_sided = read("After 1500mV CV", names=("06_01_ZZ5_acid_after1500mVCycling_filter10_060mV",))
+    assert one_sided["wording"] == "after cycling up to 1500 mV" and len(one_sided["lines"]) == 2
+    assert read("cycled up to 1.5 V")["wording"] == "after cycling up to 1500 mV"  # 1.5 V is 1500 mV
+    for counted in ("then 1500 cycles", "1500 CV cycles", "x1500 at 50 mV/s"):
+        assert read("After 1500mV CV", counted) is None, counted  # mixed: asked
+        assert read(counted)["wording"] == "after 1500 cycles", counted  # all a count: the reverse, yellow
+    assert read("After 1500 CV", "After 1500mV CV") is None  # a second bare form says neither: asked
+    assert read() is None and read("After 1200mV CV") is None  # no other form of 1500 at all: asked
+    assert read(names=(CHAIN[2],)) is None, "a run's own token (the same token elsewhere) is never its evidence"
+
+
+def test_one_sided_mV_evidence_fills_a_bare_number_history_yellow_with_its_witnesses(bdir):
+    b = _with_note(bdir, "SYNTHETIC: after 1500mV CV activation")
+    assert B.validate_bundle(b) == []
+    m = _slot(b, L.HISTORY_PATH, CHAIN[2])
+    assert m["value_state"] == B.STATE_FILLED and m["fill"] == {"rule_id": EVIDENCE_RULE,
+                                                                "value": "after cycling up to 1500 mV"}
+    assert HISTORY_1500 not in _open(bdir), "one-sided evidence is not asked"
+    env = _field(bdir, CHAIN[2], L.HISTORY_PATH)
+    assert env["value"] == "after cycling up to 1500 mV" and env["status"] == "inferred"
+    quotes = {e.get("quote") for e in env["evidence"] if e["source_type"] == "document"}
+    assert {"after1500Cycling", "SYNTHETIC: after 1500mV CV activation"} <= quotes
+    [d] = [e for e in env["evidence"] if e["source_type"] == "derivation"]
+    assert d["rule"] == EVIDENCE_RULE and "Your file name says 'after1500Cycling'" in d["note"] and "with mV" in d["note"]
+    assert B.evidence_colour(env["evidence"]) == B.COLOUR_YELLOW
+    # the gate no longer holds it on its history
+    rows = {r["condition"]: r["state"] for r in _gate(b, bdir)[T._group_of(b, CHAIN[2])["group_id"]]["conditions"]}
+    assert rows["cycling_state"] == CP.IN_RECORD
+    # the review says it in words, as a deduction
+    R.build_records(bdir)
+    out = RV.review(bdir)
+    [row] = [v for f in out["fields"] if f["path"] == L.HISTORY_PATH for v in f["values"]
+             if v["value"] == "after cycling up to 1500 mV"]
+    assert row["kind"] == "deduction" and row["rule_id"] == EVIDENCE_RULE
+    assert any("so it is read as cycling up to 1500 mV" in r["reason"] for r in row["reasons"])
+
+
+def test_mixed_evidence_stays_asked(bdir):
+    b = _with_note(bdir, "SYNTHETIC: after 1500mV CV activation", "SYNTHETIC: 1500 cycles before the scan")
+    assert _slot(b, L.HISTORY_PATH, CHAIN[2]) is None and HISTORY_1500 in _open(bdir)
+    assert _field(bdir, CHAIN[2], L.HISTORY_PATH) is None
+
+
+def test_no_supporting_line_stays_asked(bdir):
+    b = _with_note(bdir, "SYNTHETIC: after 1200mV CV activation")  # another number: no form of 1500 at all
+    assert _slot(b, L.HISTORY_PATH, CHAIN[2]) is None and "say which" in _open(bdir)[HISTORY_1500]["text"]
+
+
+def test_all_counts_read_the_reverse_as_cycles_yellow(bdir):
+    b = _with_note(bdir, "SYNTHETIC: 1500 cycles at 50 mV/s")
+    m = _slot(b, L.HISTORY_PATH, CHAIN[2])
+    assert m["fill"] == {"rule_id": EVIDENCE_RULE, "value": "after 1500 cycles"}
+
+
+def test_a_scientist_answer_replaces_the_evidence_fill(bdir):
+    _with_note(bdir, "SYNTHETIC: after 1500mV CV activation")
+    T._answer(bdir, L.question_id("history", HISTORY_1500), "correct", value="after 1500 synthetic cycles")
+    b = M.load(bdir)
+    m = _slot(b, L.HISTORY_PATH, CHAIN[2])
+    assert m["value_state"] == B.STATE_SCIENTIST_CONFIRMED and "fill" not in m and B.validate_bundle(b) == []
+    env = _field(bdir, CHAIN[2], L.HISTORY_PATH)
+    assert env["value"] == "after 1500 synthetic cycles" and env["status"] == "verified"

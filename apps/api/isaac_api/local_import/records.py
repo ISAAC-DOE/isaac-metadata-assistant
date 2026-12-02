@@ -765,7 +765,7 @@ def _fill_witnesses(bundle: Mapping, m: Mapping, measured_ids: set, idx: Mapping
         if "fill_ctx" not in idx:
             idx["fill_ctx"] = B.fill_context(bundle)
         return B.common_sense_fill_witnesses(bundle, m, idx["fill_ctx"])
-    if rule == B.FILL_CONDITION_LABEL_RULE_ID:  # 1.30.0: a condition label proposed from the files, and its file lines
+    if rule in B.LABEL_FILL_RULES:  # 1.30.0: a condition label proposed from the files, and its file lines
         if "fill_ctx" not in idx:
             idx["fill_ctx"] = B.fill_context(bundle)
         return L.label_fill_witnesses(bundle, m, idx["fill_ctx"])
