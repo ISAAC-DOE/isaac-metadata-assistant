@@ -1,0 +1,345 @@
+"""The logbook remarks at the end review (2 Dec 2026, ``remark_review``): a remark the processing already carried out
+goes into the one yes, shown as done; every other remark is ONE decision over all the records it is on, answered with
+one command. Synthetic data only (the multi-operator corpus: ZZ1, ZZ2, ZZ3; names such as Quillfeather are fake)."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import shlex
+import shutil
+from pathlib import Path
+
+import pytest
+
+from isaac_api.local_import import bundle as B
+from isaac_api.local_import import cli
+from isaac_api.local_import import mutations as M
+from isaac_api.local_import import records as R
+from isaac_api.local_import import remark_review as RR
+from isaac_api.local_import import review as RV
+from isaac_api.local_import import review_page as RP
+
+import test_local_import_review_page as RPT
+from tests_support_records import pristine_bundle  # noqa: F401
+
+BY = "Quillfeather Test"
+NOTES = "2099 SYNTHETIC semantics notes.txt"
+DISCARD_FIRST = "SYNTHETIC: Discard the first scan - potential wasn't applied"
+
+
+@pytest.fixture(autouse=True)
+def _no_answer_memory(monkeypatch, tmp_path):
+    monkeypatch.setenv("ISAAC_ANSWER_MEMORY", "off")
+
+
+@pytest.fixture()
+def taken(pristine_bundle, tmp_path):
+    """The corpus grouped, with run-007's group made clean: four groups taken by rule (runs 001, 002, 003, 007)."""
+    bdir = tmp_path / "b"
+    shutil.copytree(pristine_bundle, bdir)
+    assert cli.main(["bundle", "group", str(bdir)]) == 0
+    RPT._make_clean(bdir)
+    b = M.load(bdir)
+    groups = {}
+    for rid in ("run-001", "run-002", "run-003", "run-007"):
+        g = RPT._group_of(b, rid)
+        assert g.get(B.TAKEN_KEY), rid
+        groups[rid] = g["group_id"]
+    return bdir, groups
+
+
+def _src(b: dict) -> str:
+    return next(s["source_id"] for s in b["sources"] if s["relative_path"] == NOTES)
+
+
+def _stem(b: dict, rid: str) -> str:
+    return next(r["stem"] for r in b["runs"] if r["run_id"] == rid)
+
+
+def _remark(bdir: Path, run_ids, text: str, line: int, note_id: str) -> None:
+    b = M.load(bdir)
+    b["data_quality_notes"].append({"note_id": note_id, "text": text, "run_ids": list(run_ids), "source_id": _src(b),
+                                    "locator": f"line {line} table 9 row 1 column `Notes` (file number 99)",
+                                    "label": "Data Quality Note", "writes_qc_status": False,
+                                    "legacy_number_shared": False, "value_state": "source_recorded"})
+    M.save_bundle(bdir, b)
+
+
+def _scan_note(bdir: Path, run_ids, *, scans, quote: str, line: int, action: str = "exclude",
+               strength: str = "stated") -> dict:
+    b = M.load(bdir)
+    note = {"scan_note_id": "sn-" + hashlib.sha256(f"{run_ids}{scans}{quote}{line}".encode()).hexdigest()[:16],
+            "run_ids": sorted(run_ids), "action": action, "scans": list(scans),
+            "reason": "SYNTHETIC: potential was not applied during the first scan", "source_path": NOTES,
+            "source_id": _src(b), "locator": f"line {line}", "quote": quote, "strength": strength,
+            "reasoning": "SYNTHETIC", "finding_id": "f-1", "model": {"model_id": "synthetic"},
+            "authority": "ai_reading", "recorded_utc": "2026-12-01T10:00:00Z"}
+    b.setdefault("scan_notes", []).append(note)
+    M.save_bundle(bdir, b)
+    return note
+
+
+def _curve(bdir: Path, gid: str, rid: str, run_id: str, *, note: dict | None = None, dropped=(),
+           override_keep=()) -> dict:
+    """A synthetic processing result for ``gid`` (two scans of ``run_id``), with the logbook block isaac.xas.v1 writes:
+    ``note``'s scans dropped by the scan rule (``dropped``), unless the scientist kept them (``override_keep``)."""
+    res = RPT._add_curve(bdir, gid, rid=rid)
+    b = M.load(bdir)
+    stem = _stem(b, run_id)
+    block = {"available": True, "state": "notes", "notes": [], "statement": "synthetic"}
+    if note is not None:
+        block["notes"].append({"scan_note_id": note["scan_note_id"], "run": stem, "action": note["action"],
+                               "scans": note["scans"], "reason": note["reason"], "quote": note["quote"],
+                               "source": None, "strength": note["strength"], "drops": sorted(dropped),
+                               "applied": True})
+    rows = []
+    for n in (1, 2):
+        reasons = ([{"source": "logbook", "code": f"logbook_{note['action']}", "strength": note["strength"],
+                     "said": f"logbook ({note['strength']}): {note['reason']}", "quote": note["quote"], "where": None}]
+                   if note is not None and n in dropped else [])
+        decision = "keep" if n in override_keep or not reasons else "drop"
+        rows.append({"scan_id": f"{stem}_{n:03d}", "file": f"{stem}_{n:03d}.dat", "run": stem, "scan": n,
+                     "decision": decision, "decided_by": "scientist" if n in override_keep else "rule",
+                     "rule_decision": "drop" if reasons else "keep", "reasons": reasons, "notes": [],
+                     "merged": decision == "keep"})
+    for r in b["processing_results"]:
+        if r["result_id"] == rid:
+            r["logbook_notes"] = block
+            r["scan_decisions"] = {"rule_id": "isaac.xas.scan_decision.v1", "rows": rows}
+            res = r
+    M.save_bundle(bdir, b)
+    every = [r for r in b["processing_results"]]
+    (bdir / "processing" / "processing_results.json").write_text(json.dumps(
+        {"created_utc": "2026-11-27T10:00:00Z", "processing_results": every}))
+    return res
+
+
+def _state(bdir: Path, rid: str) -> str:
+    return RPT._result(M.load(bdir), rid)["state"]
+
+
+def _accept(bdir: Path) -> dict:
+    out = RV.review(bdir)
+    return RV.accept(bdir, by=BY, listing=out["listing"], apply=True)
+
+
+def _filled(cmd: str, bdir: Path, **values: str) -> list[str]:
+    """A command template from the review with its placeholders filled as Claude fills them."""
+    cmd = cmd.replace("<bundle_dir>", str(bdir))
+    for k, v in values.items():
+        cmd = cmd.replace(k, v)
+    assert "<" not in cmd, cmd
+    args = shlex.split(cmd)
+    assert args[:2] == ["isaac", "bundle"]
+    return args[1:]
+
+
+def _write_targets(bdir: Path, part: dict) -> None:
+    path = Path(part["targets_file"].replace("<bundle_dir>", str(bdir)))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join(part["targets"]) + "\n")
+
+
+# --- (a) a remark the processing carried out ------------------------------------------------------------------------
+
+
+def test_a_discard_first_scan_remark_the_scan_rule_carried_out_goes_in_the_one_yes_shown_as_done(taken):
+    bdir, groups = taken
+    gid = groups["run-001"]
+    _remark(bdir, ["run-001"], DISCARD_FIRST, 90, "dq-901")
+    note = _scan_note(bdir, ["run-001"], scans=[1], quote=DISCARD_FIRST, line=90)
+    _curve(bdir, gid, "p-1", "run-001", note=note, dropped=[1])
+    R.build_records(bdir)
+    out = RV.review(bdir)
+    [curve] = [c for c in out["curves"] if c["result_id"] == "p-1"]
+    assert "remarks" not in curve
+    [done] = curve["remarks_done"]
+    assert done["text"] == DISCARD_FIRST and done["done"] == "done: scan 1 left out" and "line 90" in done["where"]
+    assert not out.get("remark_decisions") and "curves_one_by_one" not in out
+    text = RV.render(out)
+    assert "done: scan 1 left out" in text and DISCARD_FIRST in text
+    # the page: in the one yes, the remark and what was done beside it; no decision about it
+    data = RP.page_data(bdir)
+    rec = RPT._rec(data, gid)
+    assert rec["title"]["label"] in data["end_yes"]["curves"]
+    assert not [d for d in data["decisions"] if d["kind"] == "curve_remark"]
+    page = " ".join(RP.visible_text(RP.render_page(data)).split())
+    yes = page[page.index("Taken in by your one"):]
+    assert DISCARD_FIRST in yes and "done: scan 1 left out" in yes
+    # the one yes approves it like any taken curve
+    _accept(bdir)
+    assert _state(bdir, "p-1") == B.STATE_SCIENTIST_CONFIRMED
+
+
+def test_two_scans_an_inferred_note_dropped_are_said_as_done_too(taken):
+    bdir, groups = taken
+    text = "SYNTHETIC: probably need to discard first 2 scans"
+    _remark(bdir, ["run-002"], text, 91, "dq-902")
+    note = _scan_note(bdir, ["run-002"], scans=[3], action="start_from", quote=text, line=91, strength="inferred")
+    _curve(bdir, groups["run-002"], "p-2", "run-002", note=note, dropped=[1, 2])
+    assert RR.done_words({"s": [1, 2]}) == "done: scans 1 and 2 left out"
+    R.build_records(bdir)
+    out = RV.review(bdir)
+    [curve] = [c for c in out["curves"] if c["result_id"] == "p-2"]
+    assert curve["remarks_done"][0]["done"] == "done: scans 1 and 2 left out" and "remarks" not in curve
+
+
+def test_the_same_remark_when_the_scientist_kept_the_scan_stays_a_decision(taken):
+    bdir, groups = taken
+    gid = groups["run-001"]
+    _remark(bdir, ["run-001"], DISCARD_FIRST, 90, "dq-901")
+    note = _scan_note(bdir, ["run-001"], scans=[1], quote=DISCARD_FIRST, line=90)
+    _curve(bdir, gid, "p-1", "run-001", note=note, dropped=[1], override_keep=[1])
+    R.build_records(bdir)
+    out = RV.review(bdir)
+    [curve] = [c for c in out["curves"] if c["result_id"] == "p-1"]
+    assert curve["remarks"] == [DISCARD_FIRST] and not curve.get("remarks_done")
+    [d] = out["remark_decisions"]
+    assert d["result_ids"] == ["p-1"] and d["remark"] == DISCARD_FIRST
+    assert out["curves_one_by_one"]["result_ids"] == ["p-1"]
+    _accept(bdir)
+    assert _state(bdir, "p-1") != B.STATE_SCIENTIST_CONFIRMED  # the one yes never approves a decision's curve
+
+
+@pytest.mark.parametrize("case", ["no_scan_note", "another_line", "more_than_scans", "a_flag"])
+def test_a_remark_not_linked_to_a_scan_the_processing_dropped_stays_a_decision(taken, case):
+    bdir, groups = taken
+    text = DISCARD_FIRST + ("; the cell leaked" if case == "more_than_scans" else "")
+    _remark(bdir, ["run-001"], text, 90, "dq-901")
+    note = None
+    if case != "no_scan_note":
+        note = _scan_note(bdir, ["run-001"], scans=[] if case == "a_flag" else [1],
+                          action="flag" if case == "a_flag" else "exclude",
+                          quote=DISCARD_FIRST, line=95 if case == "another_line" else 90)
+    _curve(bdir, groups["run-001"], "p-1", "run-001", note=note, dropped=[] if case == "a_flag" or note is None else [1])
+    R.build_records(bdir)
+    out = RV.review(bdir)
+    [d] = out["remark_decisions"]
+    assert d["result_ids"] == ["p-1"], case
+
+
+# --- (b) one decision per remark --------------------------------------------------------------------------------------
+
+
+def _row(i: int, sample: str | None, *remarks: tuple[str, str]) -> dict:
+    return {"group_id": f"rg-{i:02d}", "result_id": f"p-{i:02d}", "record": f"ZZ9_{i:02d}", "sample": sample,
+            "remarks": [{"text": t, "where": f"{NOTES}, line {n.split('-')[1]}", "note_id": n} for t, n in remarks]}
+
+
+def test_ten_records_of_one_sample_with_bad_and_did_not_work_are_one_decision_with_one_command_each_way():
+    rows = [_row(i, "ZZ9 synthetic", ("bad", "dq-3"), ("did not work!", "dq-4")) for i in range(1, 11)]
+    rows.append(_row(11, "ZZ8 synthetic", ("SYNTHETIC: the potentiostat went a bit crazy and did 2.5V", "dq-7")))
+    rows.append(_row(12, "ZZ8 synthetic", ("BAD ", "dq-8")))  # the same words on another sample: its own decision
+    ds = RR.decisions(rows)
+    assert len(ds) == 3
+    big = ds[0]
+    assert big["result_ids"] == [f"p-{i:02d}" for i in range(1, 11)]
+    assert big["group_ids"] == [f"rg-{i:02d}" for i in range(1, 11)] and big["sample"] == "ZZ9 synthetic"
+    assert big["ask"].startswith("10 records of ZZ9 synthetic carry the logbook remarks “bad” (")
+    assert "“did not work!”" in big["ask"] and "leave them out?" in big["ask"] and "QC status in your words" in big["ask"]
+    assert big["where"] == f"{NOTES}, line 3"
+    for key in ("keep_command", "leave_out_command"):
+        assert big[key].count("isaac bundle decide") == 1 and "--targets-file" in big[key]
+    assert "--decision approve" in big["keep_command"] and "--qc-status" in big["keep_command"]
+    assert "--qc-note" in big["keep_command"] and "--decision reject" in big["leave_out_command"]
+    assert big["keep"]["targets"] == big["result_ids"] and big["leave_out"]["targets"] == big["group_ids"]
+    assert big["keep"]["targets_file"].startswith("<bundle_dir>-notes/")
+    lone = next(d for d in ds if d["result_ids"] == ["p-11"])
+    assert lone["ask"].startswith("1 record of ZZ8 synthetic carries the logbook remark “SYNTHETIC: the potentiostat")
+    assert "keep it (its curve approved" in lone["ask"] and "leave it out?" in lone["ask"]
+    assert next(d for d in ds if d["result_ids"] == ["p-12"])["remark"] == "BAD"
+    # stable ids: the same remarks on the same records give the same decision (and targets file)
+    assert [d["decision_id"] for d in RR.decisions(rows)] == [d["decision_id"] for d in ds]
+
+
+def test_the_same_remark_row_joins_records_of_different_samples_and_a_record_is_in_one_decision_only():
+    rows = [_row(1, "ZZ1", ("bad", "dq-3")), _row(2, "ZZ2", ("bad", "dq-3")), _row(3, None, ("bad", "dq-5")),
+            _row(4, None, ("bad", "dq-6")), _row(5, "ZZ1", ("bad", "dq-3"), ("leaked", "dq-9"))]
+    ds = RR.decisions(rows)
+    ids = [r for d in ds for r in d["result_ids"]]
+    assert sorted(ids) == sorted(set(ids)) and len(ids) == 5
+    first = next(d for d in ds if "p-01" in d["result_ids"])
+    assert first["result_ids"] == ["p-01", "p-02", "p-05"] and first["sample"] is None  # two samples: none named
+    assert first["ask"].startswith("3 records carry the logbook remarks “bad”")
+    assert len([d for d in ds if d["result_ids"] in (["p-03"], ["p-04"])]) == 2  # no sample, other rows: apart
+
+
+def test_a_lone_remark_on_one_record_is_one_decision(taken):
+    bdir, groups = taken
+    text = "SYNTHETIC: the potentiostat jumped and did 2.5V (max). I changed it manually back to 1.5"
+    _remark(bdir, ["run-007"], text, 93, "dq-903")
+    _curve(bdir, groups["run-007"], "p-7", "run-007")
+    R.build_records(bdir)
+    out = RV.review(bdir)
+    [d] = out["remark_decisions"]
+    assert d["result_ids"] == ["p-7"] and d["group_ids"] == [groups["run-007"]] and d["records"]
+    assert d["ask"].startswith("1 record") and f"({NOTES}, line 93)" in d["ask"]
+    text_out = RV.render(out)
+    assert d["ask"] in text_out and d["keep_command"] in text_out
+
+
+def _three(taken) -> tuple[Path, dict, dict]:
+    bdir, groups = taken
+    _remark(bdir, ["run-001", "run-002", "run-003"], "SYNTHETIC: did not work!", 94, "dq-904")
+    for i, rid in enumerate(("run-001", "run-002", "run-003"), 1):
+        _curve(bdir, groups[rid], f"p-{i}", rid)
+    R.build_records(bdir)
+    out = RV.review(bdir)
+    [d] = out["remark_decisions"]
+    assert d["result_ids"] == ["p-1", "p-2", "p-3"]
+    return bdir, groups, d
+
+
+def test_the_keep_command_approves_every_curve_of_the_decision_with_the_qc_status_and_note(taken):
+    bdir, _groups, d = _three(taken)
+    _accept(bdir)  # the one yes first: it leaves the decision's curves alone
+    assert {_state(bdir, f"p-{i}") for i in (1, 2, 3)} == {"candidate_extracted"}
+    _write_targets(bdir, d["keep"])
+    args = _filled(d["keep_command"], bdir, **{"<valid|compromised|failed>": "compromised",
+                                               "<the scientist's words>": "SYNTHETIC potentiostat trouble",
+                                               "<your name>": BY})
+    assert cli.main(args) == 0
+    b = M.load(bdir)
+    for i in (1, 2, 3):
+        assert RPT._result(b, f"p-{i}")["state"] == B.STATE_SCIENTIST_CONFIRMED
+    mine = [x for x in b["scientist_decisions"] if x["target"]["id"] in {"p-1", "p-2", "p-3"}]
+    assert len(mine) == 3 and {x.get("qc_status") for x in mine} == {"compromised"}
+    R.build_records(bdir)
+    assert not RV.review(bdir).get("remark_decisions")  # decided: no longer asked
+
+
+def test_the_leave_out_command_leaves_every_record_of_the_decision_out(taken):
+    bdir, groups, d = _three(taken)
+    _write_targets(bdir, d["leave_out"])
+    args = _filled(d["leave_out_command"], bdir, **{"<the scientist's words>": "SYNTHETIC: left out", "<your name>": BY})
+    assert cli.main(args) == 0
+    b = M.load(bdir)
+    status = {g["group_id"]: g["status"] for g in b["record_groups"]}
+    assert all(status[groups[r]] == B.STATE_REJECTED for r in ("run-001", "run-002", "run-003"))
+    assert status[groups["run-007"]] != B.STATE_REJECTED
+    R.build_records(bdir)
+    out = RV.review(bdir)
+    assert not out.get("remark_decisions") and {c["result_id"] for c in out["curves"]} <= {"p-7"}
+
+
+def test_the_page_shows_each_remark_as_one_numbered_decision_with_its_quote_place_and_plots(taken):
+    bdir, groups, d = _three(taken)
+    text = "SYNTHETIC: the potentiostat jumped to 2.5V"
+    _remark(bdir, ["run-007"], text, 93, "dq-903")
+    _curve(bdir, groups["run-007"], "p-7", "run-007")
+    R.build_records(bdir)
+    data = RP.page_data(bdir)
+    ds = [x for x in data["decisions"] if x["kind"] == "curve_remark"]
+    assert len(ds) == 2
+    big = next(x for x in ds if len(x["measurements"]) == 3)
+    assert len(big["pictures"]) == 2 and all(p.get("svg") or p.get("plot") for p in big["pictures"])
+    quotes = [q for e in big["evidence"] for q in e["quotes"]]
+    assert quotes == [{"quote": "SYNTHETIC: did not work!", "where": f"{NOTES}, line 94", "note": None}]
+    assert any("keep" in s for s in big["say"]) and any("leave" in s and "out" in s for s in big["say"])
+    assert data["end_yes"]["curves"] == [] or all(lab not in data["end_yes"]["curves"] for lab in big["measurements"])
+    page = " ".join(RP.visible_text(RP.render_page(data)).split())
+    head = page[page.index("Left for you"):page.index("What the records say")]
+    assert "SYNTHETIC: did not work!" in head and f"{NOTES}, line 94" in head and text in head
+    assert "To answer, say for example" in head and "3 records" in head
+    assert head.count("carr") >= 2  # each remark its own item

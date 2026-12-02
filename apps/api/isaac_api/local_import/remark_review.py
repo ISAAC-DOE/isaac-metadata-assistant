@@ -1,0 +1,345 @@
+"""THE LOGBOOK REMARKS AT THE END REVIEW (2 Dec 2026). A derived listing: nothing here is stored in the bundle.
+
+The owner's rule: a logbook remark that something went wrong keeps its records and is quoted
+(``isaac.group.logbook_remark_kept.v1``). On a real beamtime the end review then held 15 remarked curves out of the
+scientist's one yes, each approved one by one. Two kinds:
+
+* **A remark the processing already carried out** (:func:`remark_done`): "Discard the first scan - potential wasn't
+  applied", and the scan rule dropped scan 1 for that very note. Asking again is a wasted question: the curve goes into
+  the one yes like any taken curve (yellow), with the remark and "done: scan 1 left out" beside it.
+* **Every other remark** (:func:`decisions`): ONE decision per remark over every record it is on ("10 records of ZZ9
+  carry the logbook remarks 'bad' and 'did not work!': keep them or leave them out?"), answered with ONE command each
+  way. Keep approves their curves with the QC status in the scientist's words; leave out rejects their record groups.
+
+HOW "CARRIED OUT" IS DECIDED, from stored data only, never by matching free text loosely. Every one must hold:
+
+1. the remark says to discard and names scans (``common_sense.logbook_remarks`` ``scans``), never the whole file;
+2. a scan note of the reading pass (``bundle["scan_notes"]``, action exclude / start_from / keep_only) cites the SAME
+   file (its source) and the SAME line as the remark's logbook row, names one of its runs, and its quote and the
+   remark are the same words (one holds the other); when the quote is only part of the remark, the rest of the remark
+   says nothing else went wrong (``common_sense.says_went_wrong`` / ``says_discard``);
+3. every run of the remark in this curve's group has such a note, and the curve's own logbook block
+   (``logbook_notes``, isaac.xas.v1) lists that note as applied, with the scans it drops;
+4. each of those scans is DROPPED in the curve's scan decisions (``isaac.xas.scan_decision.v1`` rows), with the
+   logbook reason of that note (its action, its quote). A scan the scientist kept is not done.
+
+Anything else (no note, another line, a flag, a scan kept, a remark that says more than the scans) stays a decision:
+when in doubt, it is asked.
+"""
+
+from __future__ import annotations
+
+import hashlib
+from pathlib import PurePosixPath
+from typing import Any, Iterable, Mapping, Sequence
+
+#: the scan-note actions that leave scans out (``scan_notes.ACTIONS`` without ``flag``)
+SCAN_ACTIONS = ("exclude", "start_from", "keep_only")
+#: ``processing.engine_xas.LOGBOOK_KEY`` / ``DECISIONS_KEY`` (not imported: processing is an optional extra)
+LOGBOOK_BLOCK = "logbook_notes"
+DECISIONS_KEY = "scan_decisions"
+#: where the skill writes a decision's targets file (SKILL.md rule 1: lists it writes go in ``<bundle>-notes/``)
+NOTES_DIR = "<bundle_dir>-notes"
+QC_STATUS_SLOT = "<valid|compromised|failed>"
+WORDS_SLOT = "<the scientist's words>"
+NAME_SLOT = "<your name>"
+#: what the review and the page say of a remarked curve the one yes does not approve
+DECIDED_WITH_REMARK = ("not approved by your one yes: it is decided with its logbook remark (one decision per remark: "
+                       "keep the records, their curves approved with the QC status in your words, or leave them out)")
+
+
+def _norm(text: Any) -> str:
+    from .reading_check import normalise
+
+    return normalise(str(text or "")).casefold()
+
+
+def remark_key(text: Any) -> str:
+    """The same remark, whatever its whitespace or case ("BAD " and "bad")."""
+    return _norm(text)
+
+
+def _line(locator: Any) -> tuple[int, int] | None:
+    from .reading_check import line_locator
+
+    return line_locator(str(locator or ""))
+
+
+def short_where(bundle: Mapping, remark: Mapping) -> str:
+    """``"<file>, line N"`` of a remark's logbook row (its file name, never a source id), else its stored ``where``."""
+    note = _dq_note(bundle, remark.get("note_id"))
+    if note is not None:
+        path = next((s.get("relative_path") for s in bundle.get("sources") or ()
+                     if s.get("source_id") == note.get("source_id")), None)
+        span = _line(note.get("locator"))
+        if path and span:
+            return f"{PurePosixPath(str(path)).name}, line {span[0]}"
+    return str(remark.get("where") or "the logbook")
+
+
+def _dq_note(bundle: Mapping, note_id: Any) -> Mapping | None:
+    if not note_id:
+        return None
+    return next((n for n in bundle.get("data_quality_notes") or ()
+                 if isinstance(n, Mapping) and n.get("note_id") == note_id), None)
+
+
+def record_remarks(bundle: Mapping, comp: Mapping, remarks: Sequence[Mapping] | None = None) -> list[dict]:
+    """A built record's remarks (its composition's ``logbook_remarks``), each with the bundle's own identity
+    (``note_id``, ``run_ids``, ``scans``) when it is found (by its text and place)."""
+    from . import common_sense as CS
+
+    every = CS.logbook_remarks(bundle) if remarks is None else remarks
+    by = {(r.get("text"), r.get("where")): r for r in every}
+    out = []
+    for x in comp.get("logbook_remarks") or ():
+        if not isinstance(x, Mapping) or not x.get("text"):
+            continue
+        full = by.get((x.get("text"), x.get("where")))
+        out.append({**dict(full), "text": str(x["text"])} if full else
+                   {"text": str(x["text"]), "where": x.get("where"), "run_ids": []})
+    return out
+
+
+def linked_scan_notes(bundle: Mapping, remark: Mapping) -> list[Mapping]:
+    """The scan notes that are the reading pass's reading of THIS remark: same file and line, one of its runs, the same
+    words (:mod:`module docstring <.remark_review>` 2)."""
+    from . import common_sense as CS
+
+    note = _dq_note(bundle, remark.get("note_id"))
+    span = _line((note or {}).get("locator"))
+    text = _norm(remark.get("text"))
+    if note is None or span is None or not text:
+        return []
+    path = next((s.get("relative_path") for s in bundle.get("sources") or ()
+                 if s.get("source_id") == note.get("source_id")), None)
+    runs = set(remark.get("run_ids") or ())
+    out = []
+    for n in bundle.get("scan_notes") or ():
+        if not isinstance(n, Mapping) or n.get("action") not in SCAN_ACTIONS or not runs & set(n.get("run_ids") or ()):
+            continue
+        same_file = (n.get("source_id") == note.get("source_id") if n.get("source_id") and note.get("source_id")
+                     else bool(path) and n.get("source_path") == path)
+        nspan = _line(n.get("locator"))
+        if not same_file or nspan is None or nspan[1] < span[0] or nspan[0] > span[1]:
+            continue
+        quote = _norm(n.get("quote"))
+        if not quote:
+            continue
+        if text in quote:
+            out.append(n)
+        elif quote in text:
+            rest = text.replace(quote, " ")
+            if not CS.says_went_wrong(rest) and not CS.says_discard(rest):
+                out.append(n)
+    return out
+
+
+def done_words(scans_by_run: Mapping[str, Sequence[int]]) -> str:
+    """``"done: scan 1 left out"``, ``"done: scans 1 and 2 left out"``; per file when its files differ."""
+
+    def scans(nums: Sequence[int]) -> str:
+        nums = sorted(nums)
+        listed = (", ".join(map(str, nums[:-1])) + f" and {nums[-1]}") if len(nums) > 1 else str(nums[0])
+        return f"scan{'s' if len(nums) > 1 else ''} {listed}"
+
+    sets = {tuple(sorted(v)) for v in scans_by_run.values()}
+    if len(sets) == 1:
+        nums = next(iter(sets))
+        each = f" of each of its {len(scans_by_run)} files" if len(scans_by_run) > 1 else ""
+        return f"done: {scans(nums)} left out{each}"
+    return "done: " + "; ".join(f"{scans(v)} of {k} left out" for k, v in sorted(scans_by_run.items()))
+
+
+def remark_done(bundle: Mapping, remark: Mapping, result: Mapping) -> dict | None:
+    """``{"scans": {run stem: [scan numbers]}, "done": words}`` when the curve ``result`` already carried out every
+    instruction ``remark`` gives (the module docstring's four conditions), else ``None``."""
+    from . import approved_curve as AC
+
+    if not remark.get("scans") or remark.get("discard"):
+        return None
+    block = result.get(LOGBOOK_BLOCK)
+    table = result.get(DECISIONS_KEY)
+    if not isinstance(block, Mapping) or not isinstance(table, Mapping):
+        return None
+    try:
+        group_runs = set(AC.processed_run_ids(bundle, result))
+    except Exception:  # noqa: BLE001 - a result whose group cannot be read is asked
+        return None
+    runs = [rid for rid in remark.get("run_ids") or () if rid in group_runs]
+    notes = linked_scan_notes(bundle, remark)
+    if not runs or not notes:
+        return None
+    stems = {r.get("run_id"): r.get("stem") for r in bundle.get("runs") or ()}
+    entries = [e for e in block.get("notes") or () if isinstance(e, Mapping)]
+    rows = [r for r in table.get("rows") or () if isinstance(r, Mapping)]
+    out: dict[str, set] = {}
+    for rid in runs:
+        mine = [n for n in notes if rid in (n.get("run_ids") or ())]
+        stem = stems.get(rid)
+        if not mine or not stem:
+            return None
+        for n in mine:
+            e = next((e for e in entries if e.get("scan_note_id") == n.get("scan_note_id") and e.get("run") == stem), None)
+            if e is None or not e.get("applied") or not e.get("drops"):
+                return None
+            for num in e["drops"]:
+                row = next((r for r in rows if r.get("run") == stem and r.get("scan") == num), None)
+                if row is None or row.get("decision") != "drop":
+                    return None
+                if not any(isinstance(x, Mapping) and x.get("source") == "logbook"
+                           and x.get("code") == f"logbook_{n.get('action')}" and _norm(x.get("quote")) == _norm(n.get("quote"))
+                           for x in row.get("reasons") or ()):
+                    return None
+                out.setdefault(stem, set()).add(num)
+    if not out:
+        return None
+    scans = {k: sorted(v) for k, v in out.items()}
+    return {"scans": scans, "done": done_words(scans)}
+
+
+def split_remarks(bundle: Mapping, comp: Mapping, result: Mapping | None,
+                  remarks: Sequence[Mapping] | None = None) -> tuple[list[dict], list[dict]]:
+    """``(open, done)`` of a taken curve's record remarks: ``done`` ``[{"text", "where", "done", "scans"}]`` the ones
+    the processing carried out (:func:`remark_done`), ``open`` (full remarks) the ones the scientist decides."""
+    open_, done = [], []
+    for r in record_remarks(bundle, comp, remarks):
+        d = remark_done(bundle, r, result) if result is not None else None
+        if d is None:
+            open_.append(r)
+        else:
+            done.append({"text": r["text"], "where": short_where(bundle, r), "done": d["done"], "scans": d["scans"]})
+    return open_, done
+
+
+def record_sample(bundle: Mapping, gid: str, draft: Mapping) -> str | None:
+    """The record's sample as the page names it (its sample, else what its files write); ``None`` when unknown."""
+    fields = draft.get("fields") or {}
+
+    def value(path: str) -> Any:
+        env = fields.get(path)
+        return env.get("value") if isinstance(env, Mapping) else None
+
+    sample = value("sample.material.name") or value("sample.sample_id")
+    if sample is not None:
+        return str(sample)
+    try:
+        from . import data_checks as DC
+
+        g = next((x for x in bundle.get("record_groups") or () if x.get("group_id") == gid), None)
+        cands = {c.get("candidate_id"): c for c in bundle.get("candidates") or () if isinstance(c, Mapping)}
+        said = DC.sample_said(g, cands) if g is not None else None
+    except Exception:  # noqa: BLE001 - no sample named: the decision names its records instead
+        said = None
+    return str(said) if said else None
+
+
+def _plural(n: int, one: str, many: str | None = None) -> str:
+    return f"{n} {one if n == 1 else (many or one + 's')}"
+
+
+def _quoted(remarks: Sequence[Mapping]) -> str:
+    parts = [f"“{r['text']}” ({r['where']})" for r in remarks[:4]]
+    more = f" and {len(remarks) - 4} more" if len(remarks) > 4 else ""
+    return (", ".join(parts[:-1]) + " and " + parts[-1] if len(parts) > 1 else parts[0]) + more
+
+
+def _ask(n: int, sample: str | None, remarks: Sequence[Mapping]) -> str:
+    one = n == 1
+    who = _plural(n, "record") + (f" of {sample}" if sample else "")
+    return (f"{who} {'carries' if one else 'carry'} the logbook remark{'s' if len(remarks) > 1 else ''} "
+            f"{_quoted(remarks)}: keep {'it' if one else 'them'} ({'its curve' if one else 'their curves'} approved, "
+            f"QC status in your words) or leave {'it' if one else 'them'} out?")
+
+
+def decisions(rows: Sequence[Mapping]) -> list[dict]:
+    """ONE decision per remark. ``rows``: ``[{"group_id", "result_id", "record", "sample", "remarks": [{"text",
+    "where", "note_id"?}]}]``, one per taken curve whose record carries a remark the processing did not carry out.
+
+    Two records are one decision when they share a remark row (its ``note_id``), or carry the same remark words
+    (whitespace and case aside) on the same sample; so each record is in exactly ONE decision (a record with two
+    remarks joins both). Largest first. Each decision gives its result ids and group ids, the ask, and the two commands
+    (a targets file the skill writes in ``<bundle>-notes/``)."""
+    parent = list(range(len(rows)))
+
+    def find(i: int) -> int:
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    seen: dict[tuple, int] = {}
+    for i, row in enumerate(rows):
+        sample = remark_key(row.get("sample")) if row.get("sample") else None
+        for r in row.get("remarks") or ():
+            keys = [("note", r["note_id"])] if r.get("note_id") else []
+            if sample:
+                keys.append(("words", remark_key(r.get("text")), sample))
+            if not keys:  # no row and no sample: its own words on its own record
+                keys.append(("own", remark_key(r.get("text")), row.get("group_id")))
+            for k in keys:
+                if k in seen:
+                    parent[find(i)] = find(seen[k])
+                else:
+                    seen[k] = i
+    comps: dict[int, list[Mapping]] = {}
+    for i, row in enumerate(rows):
+        comps.setdefault(find(i), []).append(row)
+    out = []
+    for members in comps.values():
+        remarks: list[dict] = []
+        for row in members:
+            for r in row.get("remarks") or ():
+                if all(remark_key(x["text"]) != remark_key(r.get("text")) or x["where"] != r.get("where") for x in remarks):
+                    remarks.append({"text": str(r.get("text") or "").strip(), "where": str(r.get("where") or "the logbook")})
+        samples = {remark_key(row.get("sample")) for row in members}
+        sample = members[0].get("sample") if len(samples) == 1 and members[0].get("sample") else None
+        result_ids = [str(row["result_id"]) for row in members]
+        group_ids = [str(row["group_id"]) for row in members]
+        did = "rm-" + hashlib.sha256(("|".join(sorted(remark_key(r["text"]) for r in remarks)) + "#"
+                                      + "|".join(sorted(group_ids))).encode()).hexdigest()[:10]
+        keep_file = f"{NOTES_DIR}/{did}.keep.txt"
+        out_file = f"{NOTES_DIR}/{did}.leave-out.txt"
+        keep_cmd = (f"isaac bundle decide <bundle_dir> --targets-file {keep_file} --decision approve --qc-status "
+                    f"{QC_STATUS_SLOT} --qc-note \"{WORDS_SLOT}\" --by \"{NAME_SLOT}\"")
+        out_cmd = (f"isaac bundle decide <bundle_dir> --targets-file {out_file} --decision reject --note "
+                   f"\"{WORDS_SLOT}\" --by \"{NAME_SLOT}\"")
+        n = len(members)
+        out.append({
+            "decision_id": did, "remark": remarks[0]["text"], "where": remarks[0]["where"], "remarks": remarks,
+            "sample": sample, "records": [str(row.get("record") or row["group_id"]) for row in members],
+            "result_ids": result_ids, "group_ids": group_ids,
+            "ask": _ask(n, sample, remarks),
+            "keep": {"targets_file": keep_file, "targets": result_ids, "command": keep_cmd,
+                     "said": f"approves the {_plural(n, 'curve')} with the QC status and note the scientist gives"},
+            "leave_out": {"targets_file": out_file, "targets": group_ids, "command": out_cmd,
+                          "said": f"rejects the {_plural(n, 'record group')}, so {'it is' if n == 1 else 'they are'} "
+                                  "not a record of this import"},
+            "keep_command": keep_cmd, "leave_out_command": out_cmd,
+            "how": ("Write each id of `keep.targets` (or `leave_out.targets`), one per line, to its `targets_file` "
+                    "(under <bundle>-notes/), then run its command once."),
+        })
+    out.sort(key=lambda d: (-len(d["result_ids"]), d["remark"].casefold(), d["records"][0]))
+    return out
+
+
+def curve_rows(bundle: Mapping, composed: Iterable[tuple], labels: Mapping[str, str], results: Mapping[str, Mapping],
+               *, remarks: Sequence[Mapping] | None = None) -> dict[str, dict]:
+    """``{group_id: {"open", "done", "row"}}`` for every TAKEN curve (``processing.by_rule``) whose record carries a
+    remark: what :func:`split_remarks` says, and the :func:`decisions` row when one remark is still open."""
+    from . import common_sense as CS
+
+    every = CS.logbook_remarks(bundle) if remarks is None else remarks
+    out: dict[str, dict] = {}
+    for gid, draft, comp in composed:
+        proc = comp.get("processing") or {}
+        res = results.get(proc.get("result")) if proc.get("result") else None
+        if not (proc.get("by_rule") and draft.get("series") and res is not None and comp.get("logbook_remarks")):
+            continue
+        open_, done = split_remarks(bundle, comp, res, every)
+        row = ({"group_id": gid, "result_id": proc["result"], "record": labels.get(gid, gid),
+                "sample": record_sample(bundle, gid, draft),
+                "remarks": [{"text": r["text"], "where": short_where(bundle, r), "note_id": r.get("note_id")}
+                            for r in open_]} if open_ else None)
+        out[gid] = {"open": open_, "done": done, "row": row}
+    return out

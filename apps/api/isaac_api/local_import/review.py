@@ -36,6 +36,7 @@ from typing import Any, Iterable, Mapping, Sequence
 from . import bundle as B
 from . import carry_over as CO
 from . import common_sense as CS
+from . import remark_review as RR
 
 #: what ``bundle review`` names its exposures by
 EXPOSURE_COMMAND = "bundle review"
@@ -105,10 +106,11 @@ KNOWLEDGE_LABEL = "From my general knowledge"
 #: 1.23.0 (DEC-101): the listing's two parts that are no value: (key, heading)
 TAKEN_SECTIONS = (("groupings", "Grouping I chose"), ("curves", "Curves I processed"))
 #: review I1: what the review says of a curve whose record carries a logbook remark that something went wrong
-CURVES_ONE_BY_ONE_ASK = ("These curves' records carry a logbook remark that something went wrong: your yes to this "
-                         "review does not approve them. Approve each on its own, with the QC status in your words "
-                         "(`isaac bundle decide <bundle_dir> --target <result_id> --decision approve --qc-status "
-                         "<valid|compromised|failed> --qc-note \"<why>\" --by \"<your name>\"`), or reject it.")
+CURVES_ONE_BY_ONE_ASK = ("These curves' records carry a logbook remark that something went wrong, which the "
+                         "processing did not already carry out: your yes to this review does not approve them. Each "
+                         "remark is ONE decision over every record it is on (`remark_decisions`): ask its `ask`, then "
+                         "run its `keep_command` (their curves approved, the QC status in the scientist's words) or its "
+                         "`leave_out_command` (their records left out), after writing its targets file.")
 #: 1.27.0 (DEC-106): what the review says of curves taken with a warning, before the scientist's one yes
 WARNED_CURVES_ASK = ("These {n} curve{s} have a warning: say which to leave out (`isaac bundle decide <bundle_dir> "
                      "--target <result_id> --decision reject --by \"<your name>\"`, then review again), or \"looks "
@@ -608,6 +610,10 @@ def _listing(bundle_dir: Path, bundle: Mapping, *, fields: Sequence[str] | None)
                            "records_total": len({g for r in mine for g in r["groups"]})})
     # 1.23.0 (DEC-101): the groupings and curves a rule took, in the WHOLE listing only (a --field listing shows values)
     groupings, curves = _taken_items(bundle, composed, labels) if wanted is None else ([], [])
+    # 2 Dec 2026 (remark_review): the remarks still open, one decision per remark over every record it is on
+    remark_rows = [c.pop("_remark_row") for c in curves if c.get("_remark_row")]
+    for c in curves:
+        c.pop("_remark_row", None)
     taken = ([{"kind": "record_group", "id": g["group_id"], "runs": g["member_run_keys"]} for g in groupings]
              + [{"kind": "processing_result", "id": c["result_id"], "files": c["files"]} for c in curves])
     items = [targets[t] for t in sorted(targets)]
@@ -621,6 +627,7 @@ def _listing(bundle_dir: Path, bundle: Mapping, *, fields: Sequence[str] | None)
             # 1.27.0 (DEC-106): every logbook remark the built records keep, quoted, with the record it is in
             "logbook_remarks": [{**x, "group_id": gid, "record": labels.get(gid, gid)} for gid, _, comp in composed
                                 for x in comp.get("logbook_remarks") or ()],
+            "remark_decisions": RR.decisions(remark_rows),
             "records": len(composed), "records_stale": stale, "groups_live": _live_groups(bundle),
             "digest": listing_digest(items, sorted(wanted) if wanted else None, taken)}
 
@@ -633,6 +640,7 @@ def _taken_items(bundle: Mapping, composed: Sequence[tuple], labels: Mapping[str
 
     groups = {g["group_id"]: g for g in bundle.get("record_groups") or ()}
     results = {B.processing_id(r): r for r in bundle.get("processing_results") or ()}
+    remarked = RR.curve_rows(bundle, composed, labels, results)
     groupings, curves = [], []
     for gid, draft, comp in composed:
         if (comp.get("grouping") or {}).get("by_rule"):
@@ -651,10 +659,13 @@ def _taken_items(bundle: Mapping, composed: Sequence[tuple], labels: Mapping[str
                            "colour": B.COLOUR_YELLOW, "rule_id": proc["by_rule"], "rule": RULE_WORDS[proc["by_rule"]],
                            "files": approval_files(results[proc["result"]]),
                            **({"warnings": list(proc["warnings"])} if proc.get("warnings") else {}),
-                           # review I1: a curve of a record with a logbook remark that something went wrong is NOT
-                           # approved by the one yes: it is approved on its own, with a QC status in the scientist's words
-                           **({"remarks": [x["text"] for x in comp["logbook_remarks"]]}
-                              if comp.get("logbook_remarks") else {})})
+                           # review I1 / 2 Dec 2026 (remark_review): a curve of a record with a logbook remark that
+                           # something went wrong is NOT approved by the one yes: it is decided with its remark (one
+                           # decision per remark), unless the processing already carried the remark out ("done")
+                           **({"remarks": [x["text"] for x in rm["open"]], "_remark_row": rm["row"]}
+                              if (rm := remarked.get(gid)) and rm["open"] else {}),
+                           **({"remarks_done": [{k: x[k] for k in ("text", "where", "done")} for x in rm["done"]]}
+                              if rm and rm["done"] else {})})
     return groupings, curves
 
 
@@ -743,8 +754,11 @@ def review(bundle_dir: Path, *, fields: Sequence[str] | str | None = None, limit
                               "ask": WARNED_CURVES_ASK.format(n=len(warned), s="s" if len(warned) != 1 else "")}}
            if (warned := [c for c in out["curves"] if c.get("warnings")]) else {}),
         **({"logbook_remarks": out["logbook_remarks"]} if out.get("logbook_remarks") else {}),
-        # review I1: curves the one yes does not approve (their record carries a logbook remark): each on its own
-        **({"curves_one_by_one": {"result_ids": [c["result_id"] for c in remarked], "ask": CURVES_ONE_BY_ONE_ASK}}
+        # 2 Dec 2026 (remark_review): ONE decision per logbook remark the processing did not carry out, over every
+        # record it is on, answered with one command each way; the one yes approves none of their curves.
+        # ``curves_one_by_one`` (review I1) stays: the same result ids, all of them, and the ask now points here
+        **({"remark_decisions": out["remark_decisions"],
+            "curves_one_by_one": {"result_ids": [c["result_id"] for c in remarked], "ask": CURVES_ONE_BY_ONE_ASK}}
            if (remarked := [c for c in out["curves"] if c.get("remarks")]) else {}),
         "bundle_version": version,
         # slice 5e (DEC-104): what the measured data shows across the beamtime: information, outside the listing's
@@ -1119,14 +1133,27 @@ def render(result: Mapping) -> str:
             for w in r.get("warnings") or ():
                 lines.append(f"    ! WARNING: {w}")
             for x in r.get("remarks") or ():
-                lines.append(f"    ! Logbook remark: \u201c{x}\u201d (not approved by your yes: approve it on its own)")
+                lines.append(f"    ! Logbook remark: \u201c{x}\u201d (not approved by your yes: decided with its remark, "
+                             "below)")
+            for x in r.get("remarks_done") or ():
+                # 2 Dec 2026 (remark_review): the processing already carried it out: in the yes, said beside it
+                lines.append(f"    Logbook remark ({x['where']}): \u201c{x['text']}\u201d; {x['done']}")
         if len(rows) > 20:
             lines.append(f"  ...and {len(rows) - 20} more.")
         warned = [r for r in rows if r.get("warnings")]
         if key == "curves" and warned:
             lines.append("  " + WARNED_CURVES_ASK.format(n=len(warned), s="s" if len(warned) != 1 else ""))
-        if key == "curves" and any(r.get("remarks") for r in rows):
-            lines.append("  " + CURVES_ONE_BY_ONE_ASK)
+    rds = result.get("remark_decisions") or []
+    if rds:
+        # 2 Dec 2026 (remark_review): one decision per remark, one command each way
+        lines.append("")
+        lines.append(f"Logbook remarks to decide ({len(rds)}; your yes approves none of their curves):")
+        for i, x in enumerate(rds, 1):
+            lines.append(f"  {i}. {x['ask']}")
+            lines.append(f"     Keep: write {len(x['keep']['targets'])} result id(s) to {x['keep']['targets_file']}, "
+                         f"then {x['keep_command']}")
+            lines.append(f"     Leave out: write {len(x['leave_out']['targets'])} group id(s) to "
+                         f"{x['leave_out']['targets_file']}, then {x['leave_out_command']}")
     remarks = result.get("logbook_remarks") or []
     if remarks:
         lines.append("")
