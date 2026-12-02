@@ -438,3 +438,18 @@ def test_a_scientist_answer_replaces_the_evidence_fill(bdir):
     assert m["value_state"] == B.STATE_SCIENTIST_CONFIRMED and "fill" not in m and B.validate_bundle(b) == []
     env = _field(bdir, CHAIN[2], L.HISTORY_PATH)
     assert env["value"] == "after 1500 synthetic cycles" and env["status"] == "verified"
+
+
+def test_a_count_with_no_cycling_word_nearby_is_no_cycle_count():
+    """Review of loop 1: "scanned 500 times" is no evidence that a bare "after500Cycling" means 500 cycles; "500 times
+    CV" and "500 cycles" are."""
+    from isaac_api.local_import import labels as L
+
+    def notes(*texts):
+        return {"sources": [{"source_id": "s1", "path": "log.xlsx"}], "runs": [],
+                "data_quality_notes": [{"source_id": "s1", "locator": f"A{i}", "text": t} for i, t in enumerate(texts)]}
+
+    assert 500 not in L.number_evidence(notes("scanned 500 times to average the noise"))
+    assert L.number_evidence(notes("ran the CV 500 times"))[500]["count"]
+    assert L.number_evidence(notes("after 500 cycles"))[500]["count"]
+    assert 500 not in L.number_evidence(notes("x500 magnification on the camera"))

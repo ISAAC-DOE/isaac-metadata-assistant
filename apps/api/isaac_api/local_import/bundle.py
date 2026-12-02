@@ -3840,8 +3840,18 @@ def _reading_context(bundle: Mapping, source_of: Mapping, labels_by_run: Mapping
             rid = where.get((str(t.get("kind")), str(t.get("id"))), (None, None))[0]
             if rid is not None:
                 finding_samples.setdefault(_finding_key(i), set()).add(sample_of.get(rid) or rid)
-    # audit 2 Dec 2026: each run's sample NUMBER its sample id gives (``sample-07``), for a heading that names only one
-    sample_numbers = {rid: n for rid, sid in sample_of.items() if (n := sample_id_number(sid)) is not None}
+    # audit 2 Dec 2026: each run's sample NUMBER, for a heading that names only one. Review of loop 1: the number is the
+    # sample's own ``group_token`` (the electrode number its file names carry), never the ``sample-NN`` counter, which is
+    # only the group's sort position; and since that token is read by its position in the name, only once the naming is
+    # settled (:func:`naming_check`, as :func:`_bound_by_name_number`)
+    sample_numbers: dict = {}
+    if naming_check(bundle) in NAMING_SETTLED:
+        token_of = {s.get("sample_id"): s.get("group_token") for s in bundle.get("samples") or () if isinstance(s, Mapping)}
+        for r in bundle.get("runs") or ():
+            if isinstance(r, Mapping):
+                n = sample_token_number(r.get("group_token") or token_of.get(r.get("sample_id")))
+                if n is not None:
+                    sample_numbers[r.get("run_id")] = n
     return {"checked": checked, "checked_inferred": checked_inferred, "ai_field": ai_field, "run_sources": run_sources,
             "target_of": target_of, "knowledge": knowledge, "knowledge_by_path": knowledge_by_path,
             "targets_at": targets_at, "medium_words": run_medium_words(bundle), "heading_lines": heading_lines,
@@ -4547,7 +4557,8 @@ def own_section_reading(i: Mapping, ctx: Mapping, rid: Any = None) -> bool:
         # gives that number ("sample-07"), leading zeros ignored, never a part of another number; a heading that names
         # its own code is matched by the code only
         number = heading_sample_number(text)
-        if not codes and number is not None and number == (ctx.get("sample_numbers") or {}).get(rid):
+        # (review of loop 1: a zero-padded "Sample 07" reads the code "7", which is that same number)
+        if number is not None and not codes - {str(number)} and number == (ctx.get("sample_numbers") or {}).get(rid):
             continue
         return False
     return True
@@ -4555,8 +4566,10 @@ def own_section_reading(i: Mapping, ctx: Mapping, rid: Any = None) -> bool:
 
 #: audit 2 Dec 2026: a logbook sample heading's number (``Sample 7``, ``Sample 07 (bad)``), and a sample id that is a
 #: sample number (``sample-07``, ``<folder>:sample_10``)
-_HEADING_NUMBER = re.compile(r"(?i)\s*sample\s*#?\s*(\d+)(?!\d)")
-_SAMPLE_ID_NUMBER = re.compile(r"(?i)(?:.*[:/])?sample[\s_\-]*(\d+)")
+#: (review of loop 1) never a sub-sample or a decimal (``Sample 7b``, ``Sample 1.5``) and never a heading naming more
+#: than one number (``Sample 7 and 8``, ``Samples 7, 8``, ``Sample 7-9``)
+_HEADING_NUMBER = re.compile(
+    r"(?i)\s*sample\s*#?\s*(\d+)(?![\w.])(?!\s*(?:,|&|/|\+|-|\u2013|and\b|or\b|to\b)\s*#?\s*\d)")
 
 
 def heading_sample_number(text: Any) -> int | None:
@@ -4565,10 +4578,10 @@ def heading_sample_number(text: Any) -> int | None:
     return int(m.group(1)) if m else None
 
 
-def sample_id_number(sample_id: Any) -> int | None:
-    """The sample NUMBER a sample id that is one gives (``sample-07`` -> 7), else ``None`` (``ZZ2``, ``sample-07-b``)."""
-    m = _SAMPLE_ID_NUMBER.fullmatch(str(sample_id or ""))
-    return int(m.group(1)) if m else None
+def sample_token_number(token: Any) -> int | None:
+    """A sample's ``group_token`` as a NUMBER when it is bare digits (``05`` -> 5), else ``None``."""
+    t = str(token if token is not None else "").strip()
+    return int(t) if t.isdigit() else None
 
 
 def beamtime_wide_reading(i: Mapping, ctx: Mapping) -> bool:

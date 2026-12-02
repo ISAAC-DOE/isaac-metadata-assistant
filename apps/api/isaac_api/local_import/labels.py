@@ -413,6 +413,8 @@ EVIDENCE_RULE_ID = "isaac.fill.condition_label_by_evidence.v1"
 _COUNT_FORMS = re.compile(r"\b(?P<n>\d+)\s*(?:x\s*)?(?:CVs?\s*)?(?:cycles?|times)\b|\bx\s*(?P<n2>\d+)\b|\b(?P<n3>\d+)\s*x\b",
                           re.IGNORECASE)
 #: a number written beside cycling or a CV with NO unit ("after 1500 CV", "1500 cycling"): it says neither
+_CYCLING_NEAR = re.compile(r"(?i)cycl|\bCVs?\b")
+_NEAR_CHARS = 40
 _BARE_FORMS = re.compile(r"\b(?P<n>\d+)\s*(?:CVs?|cycl\w*)\b", re.IGNORECASE)
 _QUOTE_MAX = 300
 
@@ -464,6 +466,11 @@ def number_evidence(bundle: Mapping) -> dict[int, dict[str, list[dict]]]:
         for m in _COUNT_FORMS.finditer(text):
             g = next(k for k in ("n", "n2", "n3") if m.group(k))
             counted.add(m.start(g))
+            # review of loop 1: "500 times", "x500", "500x" count cycles only beside cycling or a CV ("scanned 500
+            # times" is no cycle count); "500 cycles" says so itself
+            if not re.search(r"(?i)cycle", m.group(0)) and not _CYCLING_NEAR.search(
+                    text[max(0, m.start() - _NEAR_CHARS):m.end() + _NEAR_CHARS]):
+                continue
             add(int(m.group(g)), "count", row)
         for m in _BARE_FORMS.finditer(text):
             if m.start("n") not in counted:  # "1500 CV cycles" is a count, not also a bare form

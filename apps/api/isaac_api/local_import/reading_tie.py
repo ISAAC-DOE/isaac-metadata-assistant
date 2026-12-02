@@ -393,6 +393,28 @@ def split_part(value: Any, path: str) -> Any:
     return None if got is None or part is None else got[part]
 
 
+#: review of loop 1: a solute joined to another (``KOH/NaOH``, ``KOH + KCl``, ``KOH and NaOH``, ``KOH with KCl``)
+_JOINER = r"\s*(?:/|\+|&|,|\band\b|\bwith\b|\bplus\b)\s*"
+_SOLUTE_WORD = r"[A-Za-z][A-Za-z0-9()]*"
+
+
+def second_solute(text: Any, name: str) -> str | None:
+    """The formula a quote joins to ``name`` as a second solute (``0.1 M KOH/NaOH mix`` -> ``NaOH``), else ``None``.
+    A plain word after a joiner (``KOH and water``, ``KOH, pH 13``) is no solute; only a formula counts."""
+    from .template import electrolyte_formula
+
+    plain = " ".join(_plain(text).split())
+    for m in re.finditer(rf"(?<![A-Za-z0-9]){re.escape(_plain(name))}(?![A-Za-z0-9])", plain):
+        after = re.match(_JOINER + rf"(?:\d+(?:\.\d+)?\s?(?:mM|M)\s+)?(?P<w>{_SOLUTE_WORD})", plain[m.end():])
+        before = re.search(rf"(?P<w>{_SOLUTE_WORD}){_JOINER}$", plain[:m.start()])
+        for hit in (after, before):
+            if hit is not None:
+                w = hit.group("w").rstrip(")")
+                if w != name and electrolyte_formula(w):
+                    return w
+    return None
+
+
 def split_tie_problem(value: Any, path: str, quote: Any) -> str | None:
     """Why ``quote`` does not state the part of the split ``value`` that member ``path`` takes, else ``None``: the
     name must be in the quote word for word (its own case, never inside a longer token), and the concentration as the
@@ -411,6 +433,9 @@ def split_tie_problem(value: Any, path: str, quote: Any) -> str | None:
         return (f"the quote states another electrolyte too ({others[0]['number']} {others[0]['unit']} "
                 f"{others[0]['word']}): a reading of it is never split")
     text = _plain(quote)
+    second = second_solute(text, got["name"])
+    if second is not None:
+        return f"the quote names a second solute beside it ({second}): a reading of it is never split"
     if SPLIT_PARTS[path] == "name":
         name = _plain(got["name"])
         if re.search(rf"(?<![A-Za-z0-9]){re.escape(name)}(?![A-Za-z0-9])", text) is None:

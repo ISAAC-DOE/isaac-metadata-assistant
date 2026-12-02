@@ -2298,7 +2298,9 @@ invented, and a conflict is never settled by a reading.
   name as a whole token in its own case, the concentration as the number written in the value followed by the same
   unit, and the quote must state THIS statement (`reading_tie.statement_mentions`: every `<number> <molar unit>
   <word>` it writes, and `<formula> <number> <unit>`) and no other: "0.1 M NaOH was later replaced by 1 M KOH", "0.1 M
-  KOH + 0.1 M KCl" or "0,1 M KOH" (a number glued to a comma, a sign or a letter is no statement's) never ties. A
+  KOH + 0.1 M KCl" or "0,1 M KOH" (a number glued to a comma, a sign or a letter is no statement's) never ties, nor
+  does a quote that joins a second formula to the name with "/", "+", "&", ",", "and", "with" or "plus" ("0.1 M
+  KOH/NaOH mix", "NaOH/KOH 0.1 M": `reading_tie.second_solute`; a plain word after it, "KOH and water", is no solute). A
   reading whose quote states only one part fills neither, and an INFERRED split ties the same way before it may guess.
   The grammar is the template's (`template.electrolyte_statement`; only `mol L-1`, `mol·L⁻¹` and `mol/l` are read beyond
   it), and NO, H2O, H2O2, CH3OH and C2H5OH are no electrolyte names.
@@ -2328,9 +2330,11 @@ invented, and a conflict is never settled by a reading.
   run's own section is cited before a beamtime-wide line). A stated, runs-scoped split reading whose checked quote is
   in the run's OWN section of a logbook (`bundle.own_section_reading`: every line of every file the quote was found in
   sits inside one section, after its heading and before the next, that section's heading names one of the run's own
-  sample labels, or, when the heading names no code of its own ("Sample 7"), its NUMBER is the number the run's sample
-  id gives (`sample-07`; leading zeros ignored, never a part of another number: `bundle.heading_sample_number`,
-  `bundle.sample_id_number`), and the finding names runs of one sample only; never a line before the first heading), which the stated rule does not fill because of beamtime-wide things naming another
+  sample labels, or, when the heading names no code of its own ("Sample 7"), its NUMBER is the run's electrode number,
+  its `group_token` (leading zeros ignored, never a part of another number, never the `sample-NN` counter, which is
+  only the group's sort position; only once the naming is settled, `bundle.naming_check`; a heading naming a
+  sub-sample, a decimal or several numbers, "Sample 7b", "Sample 1.5", "Sample 7 and 8", names none:
+  `bundle.heading_sample_number`, `bundle.sample_token_number`), and the finding names runs of one sample only; never a line before the first heading), which the stated rule does not fill because of beamtime-wide things naming another
   electrolyte (a beamtime-scoped reading, a reading of a general line, `bundle.beamtime_wide_reading`; a beamtime
   candidate the engine reads no value from, `bundle.beamtime_wide_candidate`), fills both members when every gate
   holds with those set aside (`bundle.weighed_context`, built once per derivation). Both members are weighed (never one

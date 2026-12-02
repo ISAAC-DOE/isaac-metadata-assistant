@@ -1279,28 +1279,35 @@ def _section_head_above(b: dict, line: int) -> dict:
     return max((h for h in b["experiment"]["logbook_sections"][0]["headings"] if h["line"] < line), key=lambda h: h["line"])
 
 
-@pytest.mark.parametrize("heading, sample_id, fills", [
-    ("Sample 7", "sample-07", True),  # the real shape: a heading with no code, the run's sample id zero-padded
-    ("Sample 7", "sample-7", True),
-    ("Sample 07", "sample-7", True),
-    ("Sample 7", "SYN:sample-07", True),
-    ("Sample 1", "sample-10", False),  # a number is never a part of another number
-    ("Sample 1", "sample-11", False),
-    ("Sample 7", "sample-17", False),
-    ("Sample 7", "sample-70", False),
-    ("Sample 7 ZZ9 in base", "sample-07", False),  # a heading naming its own code is matched by the code only
+@pytest.mark.parametrize("heading, token, fills", [
+    ("Sample 7", "07", True),  # the real shape: a heading with no code, the sample's electrode number zero-padded
+    ("Sample 7", "7", True),
+    ("Sample 07", "7", True),
+    ("Sample 1", "10", False),  # a number is never a part of another number
+    ("Sample 1", "11", False),
+    ("Sample 7", "17", False),
+    ("Sample 7", "70", False),
+    ("Sample 7 ZZ9 in base", "07", False),  # a heading naming its own code is matched by the code only
+    ("Sample 7b", "07", False),  # a sub-sample, a decimal or several numbers name no one sample
+    ("Sample 7.5", "07", False),
+    ("Sample 7 and 8", "07", False),
+    ("Sample 7, 8", "07", False),
+    ("Sample 7-9", "07", False),
+    ("Sample 7", None, False),  # no electrode number in the names
 ])
 def test_a_heading_with_only_a_sample_number_is_the_section_of_the_runs_with_that_sample_number(
-        sdir, sec_src, heading, sample_id, fills):
-    """Audit 1 (real shape): headings "Sample 1 JK3 in acid" … "Sample 7", "Sample 8"; a run with sample id
-    "sample-07" and group token "07" read "0.1 M NaOH, pH = 13" inside Sample 7's section, against the beamtime's
-    "In ALL experiments we used 0.1 M KOH …". The section rule fills it: the heading's NUMBER is the run's sample
-    number, leading zeros ignored, never a part of another number."""
+        sdir, sec_src, heading, token, fills):
+    """Audit 1 (real shape): headings "Sample 1 JK3 in acid" … "Sample 7", "Sample 8"; a run whose sample's electrode
+    number (group token) is "07" read "0.1 M NaOH, pH = 13" inside Sample 7's section, against the beamtime's
+    "In ALL experiments we used 0.1 M KOH …". The section rule fills it: the heading's NUMBER is the sample's group
+    token, leading zeros ignored, never a part of another number."""
     _apply(sdir, sec_src, _sec_finding(sec_src, "0.1 M NaOH", SECTION_NAOH))
     b = _with_general_candidate(M.load(sdir), sec_src)
     _section_head_above(b, _notes_line(sec_src, SECTION_NAOH))["text"] = heading
     run = next(r for r in b["runs"] if r["run_id"] == "run-004")
-    run["sample_id"], run["group_token"] = sample_id, sample_id.rsplit("-", 1)[-1]
+    run["group_token"] = token
+    next(s for s in b["samples"] if s["sample_id"] == run["sample_id"])["group_token"] = token
+    assert B.naming_check(b) in B.NAMING_SETTLED
     once = B.apply_derivations(b)
     name, conc = _value(once, NAME), _value(once, CONC)
     if fills:
@@ -1309,11 +1316,48 @@ def test_a_heading_with_only_a_sample_number_is_the_section_of_the_runs_with_tha
         assert _unfilled(name) and _unfilled(conc)
 
 
-def test_the_section_number_is_read_from_the_heading_and_the_sample_id_only():
+def test_the_heading_number_is_the_sample_group_token_not_its_sort_position(sdir, sec_src):
+    """Review of loop 1: ``sample-NN`` is only the group's position after sorting, so electrode numbers 01, 03, 05 give
+    sample-03 to electrode 05. A "Sample 3" heading is NOT electrode 05's section; a "Sample 5" heading is."""
+    _apply(sdir, sec_src, _sec_finding(sec_src, "0.1 M NaOH", SECTION_NAOH))
+    for heading, fills in (("Sample 3", False), ("Sample 5", True)):
+        b = _with_general_candidate(M.load(sdir), sec_src)
+        _section_head_above(b, _notes_line(sec_src, SECTION_NAOH))["text"] = heading
+        run = next(r for r in b["runs"] if r["run_id"] == "run-004")
+        sample = next(s for s in b["samples"] if s["sample_id"] == run["sample_id"])
+        old_id = sample["sample_id"]
+        for r in b["runs"]:
+            if r.get("sample_id") == old_id:
+                r["sample_id"] = "sample-03"
+        sample["sample_id"], sample["group_token"] = "sample-03", "05"
+        for r in b["runs"]:
+            if r.get("sample_id") == "sample-03":
+                r["group_token"] = "05"
+        once = B.apply_derivations(b)
+        name = _value(once, NAME)
+        assert _weighed(name, "NaOH") if fills else _unfilled(name), heading
+
+
+def test_a_heading_number_needs_the_naming_settled(sdir, sec_src, monkeypatch):
+    """The group token is read by its position in the file name: before the naming is settled it binds no section."""
+    _apply(sdir, sec_src, _sec_finding(sec_src, "0.1 M NaOH", SECTION_NAOH))
+    b = _with_general_candidate(M.load(sdir), sec_src)
+    _section_head_above(b, _notes_line(sec_src, SECTION_NAOH))["text"] = "Sample 7"
+    run = next(r for r in b["runs"] if r["run_id"] == "run-004")
+    run["group_token"] = "07"
+    next(s for s in b["samples"] if s["sample_id"] == run["sample_id"])["group_token"] = "07"
+    monkeypatch.setattr(B, "naming_check", lambda bundle: "counter_question_open")
+    assert _unfilled(_value(B.apply_derivations(b), NAME))
+
+
+def test_the_section_number_is_read_from_the_heading_and_the_group_token_only():
     assert B.heading_sample_number("Sample 7") == 7 and B.heading_sample_number("Sample 07 (bad)") == 7
     assert B.heading_sample_number("Sample 6 JK1 in base (bad)") == 6 and B.heading_sample_number("Notes") is None
-    assert B.sample_id_number("sample-07") == 7 and B.sample_id_number("SYN:sample_10") == 10
-    assert B.sample_id_number("ZZ2") is None and B.sample_id_number("sample-07-b") is None
+    assert B.heading_sample_number("Sample 7 - in base") == 7
+    for several in ("Sample 7b", "Sample 1.5", "Sample 7 and 8", "Samples 7, 8", "Sample 7/8", "Sample 7 to 9"):
+        assert B.heading_sample_number(several) is None, several
+    assert B.sample_token_number("07") == 7 and B.sample_token_number("10") == 10
+    assert B.sample_token_number("ZZ2") is None and B.sample_token_number(None) is None
 
 
 PREP_ACID = "SYNTHETIC: Fill cell with working solution (25 mL of 0.5 M H2SO4)"
@@ -1395,3 +1439,24 @@ def test_when_the_file_word_rule_refuses_the_reason_is_its_own(pdir, prep_src):
     # not tried: a run whose names give no acid / base word
     k = _value(b, NAME, "run-007")
     assert B.file_word_refusal(b, _kind(k), k, ctx) is None
+
+
+@pytest.mark.parametrize("quote, second", [
+    ("0.1 M KOH/NaOH mix", "NaOH"),
+    ("0.1 M KOH + KCl", "KCl"),
+    ("0.1 M KOH and NaOH", "NaOH"),
+    ("NaOH/KOH 0.1 M", "NaOH"),
+    ("In ALL experiments we used 0.1 M KOH from Sigma", None),
+    ("0.1 M KOH, pH = 13", None),
+    ("0.1 M KOH and water", None),
+    ("fill with 0.1 M KOH, purged with Ar", None),
+])
+def test_a_quote_joining_a_second_solute_is_never_split(quote, second):
+    """Review of loop 1: a two-solute quote ("0.1 M KOH/NaOH mix") read only the first formula, so a "0.1 M KOH"
+    reading tied and filled green. A formula joined to it by "/", "+", "&", ",", "and", "with" or "plus" refuses."""
+    from isaac_api.local_import.reading_tie import second_solute, split_tie_problem
+
+    assert second_solute(quote, "KOH") == second
+    for path in (NAME, CONC):
+        problem = split_tie_problem("0.1 M KOH", path, quote)
+        assert (problem is not None and "second solute" in problem) if second else problem is None, (quote, path)
