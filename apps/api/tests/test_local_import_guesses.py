@@ -102,7 +102,8 @@ def test_every_rule_has_exactly_one_colour_and_the_table_is_the_owners():
               B.FILL_KNOWLEDGE_RULE_ID,  # 1.28.0 (DEC-107): a guess of its own kind, yellow
               B.FILL_ELECTROLYTE_SECTION_RULE_ID,  # 1.30.0: the run's own section weighed, a deduction
               B.FILL_ELECTROLYTE_FILE_WORD_RULE_ID,  # 1.30.0: the run's file names' word weighed, a deduction
-              B.FILL_CONDITION_LABEL_RULE_ID}  # 1.30.0: a condition label proposed from the files, a deduction
+              B.FILL_CONDITION_LABEL_RULE_ID,  # 1.30.0: a condition label proposed from the files, a deduction
+              B.FILL_CONDITION_LABEL_EVIDENCE_RULE_ID}  # 1.30.0: a bare cycling number its beamtime's lines settle
     assert {r for r, c in B.FILL_RULE_COLOURS.items() if c == B.COLOUR_GREEN} == green
     assert {r for r, c in B.FILL_RULE_COLOURS.items() if c == B.COLOUR_YELLOW} == yellow
     assert B.DEDUCTION_RULES == yellow - B.GUESS_RULES

@@ -12,7 +12,13 @@ its own words (`beforeCycling`, `after1500mVCycling`). They go into the records 
 under "Worked out by a rule", and the review's yes confirms them. Do not put them in the "values still proposed"
 message. The question keeps its id: an answer to it (confirm, correct, reject, defer) replaces the fill.
 
-**Still asked:** a history with a bare number (`after1500Cycling`: mV or cycles is the scientist's call), a group whose
+**A bare number by its evidence** (yellow, rule `isaac.fill.condition_label_by_evidence.v1`): `after1500Cycling` fills
+"after cycling up to 1500 mV" when every other place this beamtime writes 1500 beside cycling (another run's name
+`after1500mVCycling`, a logbook note "After 1500mV CV") writes it with mV, and none as cycles; "after 1500 cycles" in
+the reverse case. The review says which lines it rests on.
+
+**Still asked:** a history with a bare number no other line settles, or whose lines disagree (mV in one, cycles in
+another, or another bare "1500 CV"), a group whose
 readings disagree or a disagreement is open, a filter the acquisition file recorded over the file name's, every
 `not_proposed` group, the tag and the follows links. Most take one call:
 `<isaac> bundle decide <bundle> --question <Q> --decision confirm --by "<name>"`.
@@ -31,10 +37,10 @@ Rules:
   One electrode's own id: add `--only group:<id>`.
 - **Filter.** Never invent a material such as "Al". If they type a value the files contradict, it is recorded and the
   reply names the contradiction: say it.
-- **History.** A unit is named only when the file-name token itself writes it (`after1500mVCycling` → "after cycling
-  up to 1500 mV"). A bare number (`after1500Cycling`) keeps the token's words ("after 1500 cycling"): never say
-  yourself whether it is mV or cycles. When the question's reason shows another file name or a logbook line that
-  writes the number with a unit, show that line and ask which. Record their sentence.
+- **History.** A unit is named when the file-name token itself writes it (`after1500mVCycling` → "after cycling
+  up to 1500 mV"), or when the beamtime's other lines all write that number one way (filled yellow, above). A bare
+  number still asked keeps the token's words ("after 1500 cycling"): never say yourself whether it is mV or cycles.
+  Show the lines the question's reason names and ask which. Record their sentence.
 - **Follows.** Read every pair back. A chain ISAAC could not order is listed with its reason (`not_proposed`); two
   stages that share a run number are held, because the files do not say which came first. The link is written only
   when both records carry the same CONFIRMED sample id: a sample id filled from the file names counts once the end

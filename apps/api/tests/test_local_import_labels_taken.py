@@ -117,7 +117,7 @@ def test_the_rule_is_registered_yellow_as_a_deduction_under_1_30_0():
     assert RULE in B.DEDUCTION_RULES and RULE not in B.GUESS_RULES
     assert B.FILL_RULES[RULE].startswith(RULE + ": ")
     assert RULE in B.bundle_schema()["$defs"]["fill"]["properties"]["rule_id"]["enum"]
-    assert RULE in B.REVIEW_RULES_BY_KIND["missing_value"] and B.REVIEW_RULE_PATHS[RULE] == set(L.FILLED_LABEL_PATHS)
+    assert B.LABEL_FILL_RULES <= B.REVIEW_RULES_BY_KIND["missing_value"] and B.REVIEW_RULE_PATHS[RULE] == set(L.FILLED_LABEL_PATHS)
     assert "condition_label_proposed" in B.CHANGES_ADDED_IN["1.30.0"]
 
 

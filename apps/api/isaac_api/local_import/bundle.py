@@ -245,8 +245,9 @@ FORMAT_ID = "isaac.local-import-bundle"
 #: a rule set 9 bundle holding such a reading is STALE, and its next write fills it (no reading need be loaded again).
 #: Also 1.30.0: A CONDITION LABEL PROPOSED FROM THE FILES FILLS, YELLOW (:data:`FILL_CONDITION_LABEL_RULE_ID`, DEC-106):
 #: the sample id per electrode, the filter every reading states and a cycling history whose token settles its wording
-#: fill a label slot a save adds for them (``labels.take_slots``) and are not asked; a bare cycling number (mV or
-#: cycles) and a disagreement are still asked. The schema's rule enum gains the id (same version, same rule set).
+#: fill a label slot a save adds for them (``labels.take_slots``) and are not asked; a bare cycling number fills only when
+#: the beamtime's other lines all read it one way (:data:`FILL_CONDITION_LABEL_EVIDENCE_RULE_ID`), and a split or a
+#: disagreement is still asked. The schema's rule enum gains the id (same version, same rule set).
 FORMAT_VERSION = "1.30.0"
 #: The electrochemical control mode. Its allowed values are the official schema's enum (read at
 #: runtime by :func:`value_problem`); the schema's conditional rules key the set-point a record

@@ -98,7 +98,7 @@ Read `condition-labels.md` first.
 
 - Say each value back as the question states it ("0.06 V", "filter20", "Ir L3").
 - The absorber needs a clear yes to the pair. "Probably" is not a yes.
-- A history label: never say what its number means (mV or cycles). Offer the proposed wording; record theirs if they give one.
+- A history label still asked: never say what its number means (mV or cycles). Offer the proposed wording; record theirs if they give one. (One the beamtime's other lines all read one way is filled yellow and waits for the end review.)
 
 **Message 4, only if they want it: the rest.** Optional questions; the template for facts that differ per run.
 

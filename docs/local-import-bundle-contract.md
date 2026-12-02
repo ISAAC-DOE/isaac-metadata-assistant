@@ -2375,8 +2375,8 @@ fills yellow and goes to the end review; ask only what cannot be inferred or is 
   once the naming is settled (`bundle.naming_check` in `NAMING_SETTLED`, the gate a position-read file-name number
   has under `parser_exact`), never an id another group's answer gave; a **filter** every reading of the group states,
   never one a standing rule took over a file name's (`said.overruled`); a **history** whose token settles its own
-  wording (`labels.history_settled`: a stage word, or a number written with its unit), never a bare number
-  (`after1500Cycling`: every reading of it ends "say which", mV or cycles, so it stays asked) and never a wording
+  wording (`labels.history_settled`: a stage word, or a number written with its unit), a bare number
+  (`after1500Cycling`) only by its evidence (below), and never a wording
   taken from an answer. Never with an open disagreement of the sources on a reading the label rests on (a conflict
   the scientist did not settle), a `not_proposed` group, the tag, a follows link or the electrode position.
 - **The slot.** A label slot otherwise exists only to hold an answer, so a save adds one per run for each label that
@@ -2395,11 +2395,26 @@ fills yellow and goes to the end review; ask only what cannot be inferred or is 
   (`labels.label_questions`): a question whose every proposed group fills drops out of the open list (it is still
   found by id, with `filled_groups` and each such proposal marked `filled_by_rule`), and any answer to it (confirm,
   correct, reject) replaces the fill. A bulk confirm records every fill as the scientist's answer.
+- **A bare cycling number by its evidence** (`bundle.FILL_CONDITION_LABEL_EVIDENCE_RULE_ID` =
+  `isaac.fill.condition_label_by_evidence.v1`, yellow, a deduction; `bundle.LABEL_FILL_RULES` holds both label rules).
+  A history token whose number is bare (`after1500Cycling`) is asked because the token does not say mV or cycles. The
+  owner's rule asks only what is evenly split, so `labels.number_evidence` reads every other written form of that
+  number in the beamtime: another run's cycling token (with a unit: mV; `after100Cycles`: a count; bare: neither) and
+  each logbook note (a Data Quality Note's text: `n mV`/`V` beside cycling or a CV, as `cycling_number_index` reads it;
+  a count, "1500 cycles", "1500 CV cycles", "x1500", "1500x", "1500 times"; or bare, "After 1500 CV"). When every
+  such form writes it with mV and none as a count or bare, the history fills "<side> cycling up to <n> mV"; when every
+  one writes it as a count and none with mV or bare, "<side> <n> cycles" (`labels.history_by_evidence`). Mixed
+  evidence, a second bare form, or no other form at all: asked, as before. The run's own token (and the same token
+  in other names) is never its own evidence. The fill cites the token and those lines (file, locator, quote), its
+  derivation note and the review's reason say it in words ("Your file name says 'after1500Cycling', with no unit;
+  every other place this beamtime writes 1500 beside cycling writes it with mV (…), and none writes it as a number of
+  cycles, so it is read as cycling up to 1500 mV"), and the question (still found by id) proposes that wording, so a
+  confirm records it and any answer replaces it. `history_reading` (the asked question's words) is unchanged.
 - **Follows links** still need a confirmed sample id on both records: a link carries no colour of its own, so a
   sample id filled by rule is no basis for one until the end review or an answer confirms it (`labels.follows_link`).
 - **Answer memory** never learns a label (unchanged): it learns no label path, and a review is no value decision.
-- **Format and rule set**: no new version and no new rule set (1.30.0 and rule set 10 are unreleased); the rule id is
-  added to the enum, and `CHANGES_ADDED_IN["1.30.0"]` says it.
+- **Format and rule set**: no new version and no new rule set (1.30.0 and rule set 10 are unreleased); both rule ids
+  are added to the enum, and `CHANGES_ADDED_IN["1.30.0"]` says them.
 
 ## 10. Exit codes (`isaac import` / `isaac bundle`)
 
