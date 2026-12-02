@@ -93,6 +93,10 @@ RULE_WORDS: Mapping[str, str] = {
     # 1.28.0 (DEC-107): Claude's general knowledge, anchored on a token of the files (each row also says which)
     B.FILL_KNOWLEDGE_RULE_ID: ("from my general knowledge, anchored on a token your files hold (the folder name or a "
                                "line); no file states it, so please check it"),
+    # 1.30.0: a condition label (sample id, filter, cycling history) proposed from the files
+    B.FILL_CONDITION_LABEL_RULE_ID: ("a label that tells this beamtime's records apart, worked out from the file names "
+                                     "and scan headers (one sample id per electrode, the filter every file states, "
+                                     "the cycling token in words)"),
 }
 #: 1.28.0 (DEC-107): the label a value from Claude's general knowledge carries everywhere (review, page, final check)
 KNOWLEDGE_LABEL = "From my general knowledge"

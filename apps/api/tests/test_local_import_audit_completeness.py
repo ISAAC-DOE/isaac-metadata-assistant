@@ -437,10 +437,17 @@ def test_settling_the_disagreement_leads_to_the_label_question_for_this_group(fi
     payload, _, _ = _hold(bdir, gid)
     conflict = next(q for q in payload["questions"] if q["kind"] == "resolve_conflict" and q.get("completeness"))
     M.decide_question(bdir, question_id=conflict["question_id"], decision="correct", value="filter20", **BY)
-    payload, hold, _ = _hold(bdir, gid)
-    label = next(q for q in payload["questions"] if q["kind"] == "condition_label" and q.get("label") == "filter")
-    assert _reaches(label, gid) and label.get("completeness") and gid in label["completeness"]["group_ids"]
-    assert label["question_id"] in hold["text"] and f"--only group:{gid}" in hold["text"]
+    # 1.30.0: the label proposed from the settled reading fills by rule (isaac.fill.condition_label_proposed.v1,
+    # yellow): it is in the record at once and the label question does not ask this group
+    from isaac_api.local_import import labels as L
+
+    payload, _, gate = _hold(bdir, gid)
+    assert [r["state"] for r in gate["conditions"] if r["condition"] == "filter"] == ["in_record"]
+    assert not any(q["kind"] == "condition_label" and q.get("label") == "filter" and _reaches(q, gid)
+                   for q in payload["questions"])
+    # the label question keeps its id and still takes the scientist's word for this group, which replaces the fill
+    label = next(q for q in L.label_questions(M.load(bdir), include_answered=True) if q["label"] == "filter")
+    assert any(p["group_id"] == gid and p.get("filled_by_rule") for p in label["proposals"])
     M.decide_question(bdir, question_id=label["question_id"], only=f"group:{gid}", decision="confirm", value=None, **BY)
     _, hold, gate = _hold(bdir, gid)
     assert [r["state"] for r in gate["conditions"] if r["condition"] == "filter"] == ["in_record"]
