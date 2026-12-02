@@ -4158,6 +4158,33 @@ def split_problem(i: Mapping, obj: Mapping, path: str, ctx: Mapping) -> str | No
     return None
 
 
+def split_tolerates(c: Mapping, split_value: Any) -> bool:
+    """1.30.0 (the coordinator's real-beamtime finding, 2 Dec 2026): whether the BEAMTIME parser candidate ``c`` does not
+    stand against a RUNS-scoped split electrolyte reading of ``split_value``. Narrow: ``c`` is beamtime-scoped (no run),
+    has no value and the engine marks it not proposable (a sentence it records but reads no value from, e.g. "In ALL
+    experiments we used 0.1 M KOH …"), and every electrolyte its observed literals name agrees with the reading: each
+    plain statement written in them (:func:`reading_tie.statements_in`) is the reading's name and concentration, and no
+    formula of the acid / base lists other than the reading's name is a word of them. Literals that name no
+    electrolyte at all tolerate it too. Literals naming a different electrolyte still dissent. Every other field's open
+    file reading, and every other candidate, is unchanged (the generic gate, :func:`_field_dissents`)."""
+    from .reading_tie import electrolyte_split, statements_in
+
+    got = electrolyte_split(split_value)
+    if got is None or c.get("run_id") is not None or c.get("value") is not None:
+        return False
+    if (c.get("state_basis") or {}).get("proposable") is not False:
+        return False
+    for literal in c.get("observed_literals") or ():
+        for st in statements_in(literal):
+            if st["name"] != got["name"] or not _same_fill_value(ELECTROLYTE_MEMBERS[1], st["concentration_M"],
+                                                                 got["concentration_M"]):
+                return False
+        words = set(re.findall(r"[A-Za-z][A-Za-z0-9()]*", str(literal)))
+        if (words & (CLEAR_ACID_ELECTROLYTES | CLEAR_BASE_ELECTROLYTES)) - {got["name"]}:
+            return False
+    return True
+
+
 def electrolyte_class(name: Any) -> str | None:
     """1.30.0: ``"acid"`` or ``"base"`` for a name on :data:`CLEAR_ACID_ELECTROLYTES` / :data:`CLEAR_BASE_ELECTROLYTES`,
     else ``None`` (no check)."""
@@ -4605,6 +4632,12 @@ def reading_fill_for(bundle: Mapping, kind: str, obj: Mapping, ctx: Mapping) -> 
     return FILL_READING_STATED_RULE_ID, value, usable, split_block(usable, path)
 
 
+def _runs_split_value(readings: Sequence[Mapping]) -> Any:
+    """1.30.0: the whole statement of the first RUNS-scoped split electrolyte reading among ``readings``, else ``None``."""
+    return next((i.get("proposed_value") for i in readings
+                 if i.get("scope") == "runs" and reading_split(i) is not None), None)
+
+
 def reading_fill_refusal(bundle: Mapping, kind: str, obj: Mapping, ctx: Mapping) -> str | None:
     """1.30.0: why :data:`FILL_READING_STATED_RULE` does not fill ``obj`` from its checked stated readings, in plain
     words, else ``None`` (THE gate list of :func:`reading_fill_for`, which reads it; the pairing of a split electrolyte
@@ -4627,7 +4660,7 @@ def reading_fill_refusal(bundle: Mapping, kind: str, obj: Mapping, ctx: Mapping)
         return scope or "its quote does not itself state the value"
     if (why := fill_value_problem(path, value, obj.get("run_id"), ctx, [str(i.get("quote")) for i in readings])):
         return why
-    return reading_target_refusal(bundle, kind, key, obj, value, ctx)
+    return reading_target_refusal(bundle, kind, key, obj, value, ctx, split_value=_runs_split_value(usable))
 
 
 def _reading_target_open(bundle: Mapping, kind: str, key: tuple[str, str], obj: Mapping, value: Any,
@@ -4641,9 +4674,10 @@ def _reading_target_open(bundle: Mapping, kind: str, key: tuple[str, str], obj: 
 
 
 def reading_target_refusal(bundle: Mapping, kind: str, key: tuple[str, str], obj: Mapping, value: Any,
-                           ctx: Mapping) -> str | None:
+                           ctx: Mapping, split_value: Any = None) -> str | None:
     """:func:`_reading_target_open`'s reason, in plain words naming what stands against the fill (1.30.0), else
-    ``None``."""
+    ``None``. ``split_value``: the whole statement of a RUNS-scoped split electrolyte reading the fill rests on, for
+    which a beamtime candidate :func:`split_tolerates` is no dissent (that one exemption; nothing else moves)."""
     path = obj.get("target_field_path")
     rid = obj.get("run_id")
     own = obj.get("candidate_id") if kind == "candidate" else None
@@ -4656,10 +4690,15 @@ def reading_target_refusal(bundle: Mapping, kind: str, key: tuple[str, str], obj
         readings = ctx["readings_of"]
         pools = [readings.get((None, path), [])] if rid is None else [readings.get((rid, path), []),
                                                                       readings.get((None, path), [])]
-        other = next(((cid, v) for pool in pools for cid, v in pool
-                      if cid != own and (v is None or not _same_fill_value(path, v, value))), (None, None))
-        return (f"another file reading of this field for this run (or the beamtime), {other[0]}, "
-                + ("is open (no value)" if other[1] is None else f"reads {other[1]!r}"))
+        cand_of = ctx.get("target_of") or {}
+        others = [(cid, v) for pool in pools for cid, v in pool
+                  if cid != own and (v is None or not _same_fill_value(path, v, value))
+                  and not (split_value is not None and path in ELECTROLYTE_MEMBERS
+                           and split_tolerates(cand_of.get(("candidate", str(cid))) or {}, split_value))]
+        if others:
+            cid, v = others[0]
+            return (f"another file reading of this field for this run (or the beamtime), {cid}, "
+                    + ("is open (no value)" if v is None else f"reads {v!r}"))
     if kind == "missing_value" and any(ctx["readings_of"].get((rid, path), ())):
         return "a candidate of the same field for this run carries it"  # never two fills
     pools = [(rid, path)] + ([(None, path)] if rid is not None else [])
@@ -4709,7 +4748,9 @@ def guess_refusal(bundle: Mapping, kind: str, obj: Mapping, ctx: Mapping) -> str
         return "no reading names this target in a scope that reaches it"
     if fill_value_problem(path, value, obj.get("run_id"), ctx, [str(i.get("quote")) for i in readings]):
         return "a sample's own label or code is not its material"
-    if (why := reading_target_refusal(bundle, kind, key, obj, value, ctx)) is not None:
+    scoped = [i for i in readings if reading_scope_problem(i, obj, path, ctx) is None]
+    if (why := reading_target_refusal(bundle, kind, key, obj, value, ctx,
+                                      split_value=_runs_split_value(scoped))) is not None:
         return "another reading, a file value or a disagreement of the sources stands against it: " + why
     usable = [i for i in readings if reading_scope_problem(i, obj, path, ctx) is None]
     if path in ELECTROLYTE_MEMBERS and usable and all(reading_split(i) is not None for i in usable):

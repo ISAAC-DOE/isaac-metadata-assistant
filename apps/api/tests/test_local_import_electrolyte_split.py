@@ -680,6 +680,73 @@ def test_a_refused_pair_names_the_members_own_reason(bdir, src):
     assert any("deferred" in why for why in by["why_not_filled"])
 
 
+# --- a beamtime parser candidate with no value (the logbook's own sentence, not proposable) --------------------------
+
+ALL_KOH = "In ALL synthetic experiments we used 0.1 M KOH from the same synthetic solution"
+
+
+def _with_beamtime_candidate(b: dict, literal: str, *, proposable=False) -> dict:
+    """``b`` with the real beamtime's shape added (coordinator, 2 Dec 2026): a BEAMTIME-scope ``electrolyte_or_medium``
+    candidate of the electrolyte name, no value, needs_review, not proposable, its observed literal a logbook
+    sentence; and no fill on either member (as a build that never filled them left it)."""
+    out = _strip_fills(b)
+    model = _value(out, NAME, "run-004")
+    memo = next(x for x in out["sources"] if x["relative_path"] == MEMO)
+    c = json.loads(json.dumps(model))
+    c.update({"candidate_id": "cand-9990", "engine_candidate_id": "shared::electrolyte_or_medium", "run_id": None,
+              "scope": "beamtime", "value": None, "observed_literals": [literal], "observed_literals_total": 1,
+              "readings": [], "extracted_state": B.STATE_NEEDS_REVIEW, "value_state": B.STATE_NEEDS_REVIEW})
+    c["state_basis"] = {**c["state_basis"], "agreement": "single_source", "proposable": proposable,
+                        "not_proposable_reason": None if proposable else "a broad claim the corpus contradicts"}
+    c["evidence"] = [{**c["evidence"][0], "evidence_id": "cand-9990.e001", "source_id": memo["source_id"],
+                      "relative_path": MEMO, "locator": "line 3", "literal_value": literal, "locator_kind": "line"}]
+    c.pop("fill", None)
+    out["candidates"].append(c)
+    return out
+
+
+def test_a_valueless_not_proposable_beamtime_candidate_stating_the_same_electrolyte_lets_the_split_fill(bdir, src):
+    _apply(bdir, src, _finding("0.1 M KOH", 3), _finding("1 mM NaOH", 5, runs=(RUN_B2,)))
+    fresh = _with_beamtime_candidate(M.load(bdir), ALL_KOH)
+    # without the exemption, this candidate is "another file reading of this field ... open (no value)" for every run
+    once = B.apply_derivations(json.loads(json.dumps(fresh)))  # ONE derivation, no prior fill on either member
+    assert _green(_value(once, NAME, "run-004"), "KOH") and _green(_value(once, CONC, "run-004"), 0.1)
+    # the run read NaOH: the sentence names KOH, another electrolyte, so it still stands against NaOH
+    assert _unfilled(_value(once, NAME, "run-005")) and _unfilled(_value(once, CONC, "run-005"))
+    o = _value(once, NAME, "run-005")
+    assert "cand-9990" in B.reading_fill_refusal(once, "candidate", o, B.fill_context(once))
+
+
+@pytest.mark.parametrize("literal, fills", [
+    ("the synthetic electrolyte was 0.5 M H2SO4 throughout", False),        # another electrolyte: nothing fills
+    ("electrolyte H2SO4 in every synthetic cell", False),                    # a listed formula that is not the reading's
+    ("In ALL synthetic experiments we used 0.1 M koh from one batch", True),  # the same words, another case
+    ("the synthetic electrolyte was prepared fresh each morning", True),     # names no electrolyte
+    ("In ALL synthetic experiments we used 0.2 M KOH", False),              # the same name, another concentration
+])
+def test_the_beamtime_candidate_stands_against_the_split_only_when_it_names_another_electrolyte(bdir, src, literal, fills):
+    _apply(bdir, src, _finding("0.1 M KOH", 3))
+    once = B.apply_derivations(_with_beamtime_candidate(M.load(bdir), literal))
+    name, conc = _value(once, NAME, "run-004"), _value(once, CONC, "run-004")
+    if fills:
+        assert _green(name, "KOH") and _green(conc, 0.1)
+    else:
+        assert _unfilled(name) and _unfilled(conc)
+
+
+def test_the_exemption_is_narrow(bdir, src):
+    """A beamtime candidate the engine marks PROPOSABLE still stands against it, and so does the same not-proposable one
+    against any reading that is not a runs-scoped split (a reading of the name itself)."""
+    _apply(bdir, src, _finding("0.1 M KOH", 3))
+    once = B.apply_derivations(_with_beamtime_candidate(M.load(bdir), ALL_KOH, proposable=True))
+    assert _unfilled(_value(once, NAME, "run-004")) and _unfilled(_value(once, CONC, "run-004"))
+    cand = {"run_id": None, "value": None, "state_basis": {"proposable": False}, "observed_literals": [ALL_KOH]}
+    assert B.split_tolerates(cand, "0.1 M KOH") and not B.split_tolerates(cand, "KOH")
+    assert not B.split_tolerates({**cand, "run_id": "run-004"}, "0.1 M KOH")
+    assert not B.split_tolerates({**cand, "value": "KOH"}, "0.1 M KOH")
+    assert T.statements_in(ALL_KOH) == [T.electrolyte_split("0.1 M KOH")]
+
+
 # --- the acid / base safety check -------------------------------------------------------------------------------------
 
 

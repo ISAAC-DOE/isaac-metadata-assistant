@@ -315,6 +315,24 @@ def electrolyte_split(value: Any) -> dict | None:
     return None
 
 
+_SPLIT_SEARCH = (re.compile(r"(?<![\w.])" + _SPLIT_CONCENTRATION + r"\s+(?P<name>[A-Z][A-Za-z0-9()]*)"),
+                 re.compile(r"(?<![\w(])(?P<name>[A-Z][A-Za-z0-9()]*)\s+" + _SPLIT_CONCENTRATION + r"(?![A-Za-z0-9])"))
+
+
+def statements_in(text: Any) -> list[dict]:
+    """1.30.0: every plain electrolyte statement written INSIDE ``text`` (a sentence of a logbook), each as
+    :func:`electrolyte_split` reads it: ``"In ALL experiments we used 0.1 M KOH from …"`` -> ``[{name: KOH, …}]``."""
+    out: list[dict] = []
+    plain = " ".join(_plain(text).split())
+    for pattern in _SPLIT_SEARCH:
+        for m in pattern.finditer(plain):
+            unit = m.group("unit")
+            got = electrolyte_split(f"{m.group('num')} {unit} {m.group('name')}")
+            if got is not None and got not in out:
+                out.append(got)
+    return out
+
+
 def split_part(value: Any, path: str) -> Any:
     """The part of ``value`` (:func:`electrolyte_split`) the member ``path`` takes, else ``None``."""
     got = electrolyte_split(value)

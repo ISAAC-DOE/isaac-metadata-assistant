@@ -2292,7 +2292,16 @@ invented, and a conflict is never settled by a reading.
   pair is decided TOGETHER from the inputs: the other member is judged by its own gates with this pairing switched off,
   never by its stored or derived fill, so one derivation of a bundle with no fill on either member fills both (or
   neither), in any order. The refusal names the other member's own reason (`bundle.reading_fill_refusal`,
-  `bundle.reading_target_refusal`), and so does `after_loading.by_field.<path>.why_not_filled`. On a
+  `bundle.reading_target_refusal`), and so does `after_loading.by_field.<path>.why_not_filled`.
+- **A beamtime sentence the engine records but reads no value from** (a BEAMTIME-scope `electrolyte_or_medium`
+  candidate of the name with no value, marked not proposable, its observed literal the logbook's own words, e.g. "In
+  ALL experiments we used 0.1 M KOH …") is an open file reading of the field for every run, and an open file reading
+  stops a reading fill (the generic gate, `_field_dissents`). For a RUNS-scoped split reading only, such a candidate
+  is no dissent when every electrolyte its literals name agrees with the reading (the same plain statement, found in
+  the sentence by `reading_tie.statements_in`, and no other formula of the acid / base lists) or its literals name no
+  electrolyte at all (`bundle.split_tolerates`); naming another electrolyte or concentration, it still stops the
+  fill. Nothing else about the gate moved: a proposable or valued beamtime candidate, any run's own candidate, and
+  every other field keep it as before. On a
   real beamtime the name slot is often a parser CANDIDATE with no value, its file-name literal only `acid` or `base`
   (`electrolyte_or_medium`, needs_review), beside a concentration MISSING VALUE; both fill, or neither does.
 - **The acid / base safety check** (one small table in `bundle.py`: `FILE_NAME_ACID_WORDS`, `FILE_NAME_BASE_WORDS`,
