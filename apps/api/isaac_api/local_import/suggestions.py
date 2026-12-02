@@ -647,8 +647,8 @@ def loadable_fields(bundle: Mapping) -> dict:
         held = [m for m in members if m in paths]
         if held:
             out.append({"field_path": whole, "name": field_label(whole), "lands_on": held,
-                        "note": ("give the whole statement as the file writes it; one plain statement (e.g. 0.1 M KOH, "
-                                 "1 mM NaOH: a number, a molar unit, one formula) is split by rule and fills each part; "
+                        "note": ("give the whole statement as the file writes it; one plain statement (a number, a molar "
+                                 "unit M, mM or mol/L, and one formula such as KOH) is split by rule and fills each part; "
                                  "anything else (two solutes, a pH, no unit) is offered on each part for the scientist "
                                  "to split, so give a pH as its own finding")})
     for p, half in ABSORBER_FIELDS.items():
