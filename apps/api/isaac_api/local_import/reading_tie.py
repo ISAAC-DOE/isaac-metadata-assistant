@@ -27,6 +27,10 @@ A value of any other kind (a boolean, a list, an object) never ties. A reading t
 
 Also here: what a sample's own LABEL is (:func:`label_key`), so a label is never filled as its material, and an
 electrolyte name that carries a concentration or a pH (:func:`electrolyte_name_problem`).
+
+1.30.0 (``isaac.fill.electrolyte_split.v1``): a reading of the electrolyte AS A WHOLE is split into its name and its
+concentration only when its value is, as a whole, ONE plain statement (:func:`electrolyte_split`), and each part ties
+only when it is word for word in the quote (:func:`split_tie_problem`).
 """
 
 from __future__ import annotations
@@ -258,3 +262,84 @@ def electrolyte_name_problem(value: Any) -> str | None:
     if _PH.search(value):
         return "the name carries a pH"
     return None
+
+
+# --- 1.30.0: the electrolyte read as a whole, split by rule ---------------------------------------------------------------
+
+#: The members a reading of the electrolyte as a whole is split onto, by member path: the part each one takes.
+ELECTROLYTE_NAME_PATH = "context.electrochemistry.electrolyte.name"
+ELECTROLYTE_CONCENTRATION_PATH = "context.electrochemistry.electrolyte.concentration_M"
+SPLIT_PARTS: Mapping[str, str] = {ELECTROLYTE_NAME_PATH: "name", ELECTROLYTE_CONCENTRATION_PATH: "concentration_M"}
+#: A plain decimal (no sign, exponent, comma decimal or range) and a molar unit as files write it: ``M``, ``mM``,
+#: ``mol/L``, ``mol L-1``, ``mol·L⁻¹`` (case kept: ``m`` is no molar unit). At most one space between the two.
+_SPLIT_NUMBER = r"(?P<num>\d+(?:\.\d+)?|\.\d+)"
+_SPLIT_UNIT = r"(?P<unit>mM|M|mol\s*/\s*[Ll]|mol\s*[·⋅]?\s*[Ll]\s*(?:-|−|⁻)\s*(?:1|¹))"
+_SPLIT_CONCENTRATION = _SPLIT_NUMBER + r"\s?" + _SPLIT_UNIT
+_SPLIT_STATEMENTS = (re.compile(_SPLIT_CONCENTRATION + r"\s+(?P<name>\S+)"),
+                     re.compile(r"(?P<name>\S+)\s+" + _SPLIT_CONCENTRATION))
+
+
+def _unit_key(unit: str) -> str:
+    """One spelling per unit: ``mol L-1``, ``mol·L⁻¹`` and ``mol l-1`` are one unit; ``M`` and ``mM`` stay apart."""
+    u = re.sub(r"[\s·⋅]", "", unit).replace("⁻", "-").replace("−", "-").replace("¹", "1")
+    return u.casefold() if u.startswith("mol") else u
+
+
+def electrolyte_split(value: Any) -> dict | None:
+    """``{"name", "concentration_M", "number", "unit"}`` of an electrolyte value that is, AS A WHOLE, one plain
+    statement ``<number> <unit> <formula>`` or ``<formula> <number> <unit>``, else ``None``. The number is a positive
+    plain decimal; the unit ``M``, ``mol/L``, ``mol L-1`` or ``mol·L⁻¹`` (as is) or ``mM`` (divided by 1000); the name
+    one electrolyte FORMULA as the template's grammar takes it (``template.electrolyte_formula``: real element
+    symbols, two elements or more, never a gas or an acronym), kept verbatim. Two solutes, a pH, a range, no unit,
+    a %wt, a word that is not a formula (``phosphate buffer``) or anything written around the statement: ``None``."""
+    from decimal import Decimal, InvalidOperation
+
+    from .template import electrolyte_formula  # local: template imports bundle, which imports this module lazily
+
+    if not isinstance(value, str):
+        return None
+    text = " ".join(value.split())
+    for pattern in _SPLIT_STATEMENTS:
+        m = pattern.fullmatch(text)
+        if m is None or not electrolyte_formula(m.group("name")):
+            continue
+        try:
+            number = Decimal(m.group("num"))
+        except InvalidOperation:
+            return None
+        if number <= 0:
+            return None
+        molar = number / 1000 if m.group("unit") == "mM" else number
+        return {"name": m.group("name"), "concentration_M": float(molar), "number": m.group("num"),
+                "unit": m.group("unit")}
+    return None
+
+
+def split_part(value: Any, path: str) -> Any:
+    """The part of ``value`` (:func:`electrolyte_split`) the member ``path`` takes, else ``None``."""
+    got = electrolyte_split(value)
+    part = SPLIT_PARTS.get(path)
+    return None if got is None or part is None else got[part]
+
+
+def split_tie_problem(value: Any, path: str, quote: Any) -> str | None:
+    """Why ``quote`` does not state the part of the split ``value`` that member ``path`` takes, else ``None``: the
+    name must be in the quote word for word (its own case, never inside a longer token), and the concentration as the
+    number written in ``value`` followed by the same unit (``0.1 M``, ``1 mM``, ``0.1 mol L-1``)."""
+    got = electrolyte_split(value)
+    if got is None or path not in SPLIT_PARTS:
+        return "not one plain electrolyte statement"
+    if not isinstance(quote, str) or not quote.strip():
+        return "the reading keeps no quote"
+    text = _plain(quote)
+    if SPLIT_PARTS[path] == "name":
+        name = _plain(got["name"])
+        if re.search(rf"(?<![A-Za-z0-9]){re.escape(name)}(?![A-Za-z0-9])", text) is None:
+            return "the quote does not name this electrolyte word for word"
+        return None
+    want = _unit_key(_plain(got["unit"]))
+    pattern = re.compile(rf"(?<![\w.]){re.escape(got['number'])}\s?(?P<unit>mM|M|mol\s*/\s*[Ll]|mol\s*[·⋅]?\s*[Ll]\s*-\s*1)"
+                         r"(?![A-Za-z0-9])")
+    if any(_unit_key(m.group("unit")) == want for m in pattern.finditer(text)):
+        return None
+    return "the quote does not state this concentration word for word"
