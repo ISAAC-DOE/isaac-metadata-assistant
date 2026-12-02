@@ -375,6 +375,16 @@ def resolved_ask(what: str) -> str:
     return f"I worked this out: {what}; tell me if it's wrong."
 
 
+def checked_ask(what: str) -> str:
+    """The resolved ask once the scientist checked the value in the end review: said as checked, not as worked out."""
+    return f"You checked this in the review: {what}; tell me if that has changed."
+
+
+CHECKED_DETAIL = "You checked it in the review before anything is sent, and the record can still be changed."
+
+NOT_IN_A_RECORD_DETAIL = ("It is marked yellow: you check it in the review before anything is sent. Measurements in no "
+                          "record yet are not in the review until they are, and the record can still be changed.")
+
 RESOLVED_DETAIL = ("It is marked yellow: you check it in the review before anything is sent, and the record can still "
                    "be changed.")
 
