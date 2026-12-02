@@ -20,10 +20,11 @@ the reverse case. The review says which lines it rests on.
 **A filter the I0 count rate settles** (yellow, rule `isaac.fill.filter_by_i0_rate.v1`): when a run's file name and
 its scan headers disagree about the filter (or its scans moved the filter part-way), the record takes the filter the
 scans of its curve record, if their I0 count rate matches this beamtime's runs whose name and headers both state that
-filter (within 15%, same I0 gain, 2 runs or more) and every other reading's runs read at least 2 times away. Scans
-outside the curve that state another filter are named, not weighed. It fills, is not asked, and the end review shows the
-rates. Do not ask about those runs' filter. Without a processed curve, too few runs, two gains or a rate between
-settings, it is asked as before.
+filter (within 15%, same I0 gain and edge, 2 runs or more each within 15% of their median), the rates fall as the filter
+number rises, and every other reading's runs read at least 2 times away. Scans outside the curve that state another
+filter are named, not weighed. It fills, is not asked, and the end review shows the rates. Do not ask about those runs'
+filter. Without a processed curve, too few or scattered runs, two gains, a rate between settings, rates that do not fall
+with the filter, or once the scientist answered or deferred that disagreement, it is asked as before.
 
 **Still asked:** a history with a bare number no other line settles, or whose lines disagree (mV in one, cycles in
 another, or another bare "1500 CV"), a group whose

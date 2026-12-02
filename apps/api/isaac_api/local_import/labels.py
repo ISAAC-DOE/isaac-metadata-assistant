@@ -409,7 +409,7 @@ def history_reading(literal: str, index: Mapping[str, Mapping[int, Sequence[str]
 # unchanged.
 
 EVIDENCE_RULE_ID = "isaac.fill.condition_label_by_evidence.v1"
-#: 1.30.0 (loop 2): the filter a disagreement's I0 count rate settles (``common_sense.filter_rate_rule``), yellow
+#: 1.31.0 (loop 2): the filter a disagreement's I0 count rate settles (``common_sense.filter_rate_rule``), yellow
 FILTER_RATE_RULE_ID = "isaac.fill.filter_by_i0_rate.v1"
 #: a number written as a COUNT of cycles: "1500 cycles", "1500 CV cycles", "1500 x cycles", "x1500", "1500x", "1500 times"
 _COUNT_FORMS = re.compile(r"\b(?P<n>\d+)\s*(?:x\s*)?(?:CVs?\s*)?(?:cycles?|times)\b|\bx\s*(?P<n2>\d+)\b|\b(?P<n3>\d+)\s*x\b",
@@ -668,7 +668,7 @@ class _Ctx:
         return (v, d) if v not in (None, "") else None
 
     def rate(self, cf: Mapping) -> dict | None:
-        """1.30.0 (loop 2): :func:`common_sense.filter_rate_rule` for filter disagreement ``cf``, read once per context;
+        """1.31.0 (loop 2): :func:`common_sense.filter_rate_rule` for filter disagreement ``cf``, read once per context;
         ``None`` when the scientist decided anything on it (any decision, a reject or defer included, is theirs), when
         no processed curve reads an I0 count rate, or when the rule refuses."""
         if self.decisions.get(("conflict", cf.get("conflict_id"))) is not None:
@@ -732,7 +732,7 @@ class _Facts:
         self.filter_from: set[str] = set()
         #: review of #352, finding 4: the file-name filter(s) a standing rule outranked for this group, and the rule
         self.filter_overruled: dict | None = None
-        #: 1.30.0 (loop 2): the filter disagreements of the group the I0 count rate settled (common_sense.filter_rate_rule)
+        #: 1.31.0 (loop 2): the filter disagreements of the group the I0 count rate settled (common_sense.filter_rate_rule)
         self.filter_by_rate: list[dict] = []
         self.position_unsettled = False
         self.set_aside_at: tuple[int, str] | None = None  # the position and token the grouping set aside
@@ -1102,7 +1102,7 @@ def _filter(ctx: _Ctx, f: _Facts, g: Mapping, own: Mapping, written) -> None:
             return
         hit = _filter_by_rate(ctx, f, own)
         if hit is not None:
-            # 1.30.0 (loop 2): the filter the curve's own scans record, which the I0 count rate settles
+            # 1.31.0 (loop 2): the filter the curve's own scans record, which the I0 count rate settles
             f.filter, f.filter_by_rate = hit
             f.filter_said = [str(f.filter)]
             f.filter_from = {"scan header"}
@@ -1136,7 +1136,7 @@ def _filter(ctx: _Ctx, f: _Facts, g: Mapping, own: Mapping, written) -> None:
                 f.filter_from.add("file name" if loc.startswith("filename") else
                                   "scan header" if "header" in loc else "other")
     if any(ctx.conflicts.get((rid, "filter")) for rid in f.runs):
-        # 1.30.0 (loop 2): a disagreement the I0 count rate settles to the filter the group reads (a file name a
+        # 1.31.0 (loop 2): a disagreement the I0 count rate settles to the filter the group reads (a file name a
         # standing rule outranked, most often) lets the label fill; one it does not settle leaves it asked
         hit = _filter_by_rate(ctx, f, own)
         if hit is not None and hit[0] == f.filter:
@@ -1626,7 +1626,7 @@ def _fills(ctx: _Ctx, p: Mapping, item: Mapping, naming_settled: bool) -> bool:
     if label == "sample_id" and (not naming_settled or said.get("as_given_for_this_electrode")):
         return False
     if label == "filter" and said.get("overruled") and not said.get("by_rate"):
-        return False  # 1.30.0 (loop 2): unless the I0 count rate settles it (FILTER_RATE_RULE_ID)
+        return False  # 1.31.0 (loop 2): unless the I0 count rate settles it (FILTER_RATE_RULE_ID)
     if label == "history" and (said.get("wording_from_answer") or not (
             history_settled(str(said.get("token") or "")) or said.get("by_evidence"))):
         return False
@@ -2925,7 +2925,7 @@ def fill_rule_of(hit: Mapping) -> str:
     written forms settle, else :data:`FILL_RULE_ID`."""
     said = hit.get("said") or {}
     if said.get("by_rate"):
-        return FILTER_RATE_RULE_ID  # 1.30.0 (loop 2): the filter the I0 count rate settles
+        return FILTER_RATE_RULE_ID  # 1.31.0 (loop 2): the filter the I0 count rate settles
     return EVIDENCE_RULE_ID if said.get("by_evidence") else FILL_RULE_ID
 
 

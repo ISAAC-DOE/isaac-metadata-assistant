@@ -13,6 +13,7 @@ files of its own).
 
 from __future__ import annotations
 
+import copy
 import json
 import shutil
 import sys
@@ -82,13 +83,16 @@ def _plan(**over) -> dict[str, list[dict]]:
     return {k: v for k, v in plan.items() if v is not None}
 
 
-def _with_rates(bdir: Path, **over) -> dict:
+def _with_rates(bdir: Path, norm: dict | None = None, **over) -> dict:
+    """``norm``: ``{file prefix: normalization block}`` for a curve normalised at another edge (or none)."""
     b = M.load(bdir)
     for prefix, scans in _plan(**over).items():
         rid = CST._rid(b, prefix)
         stem = next(r["stem"] for r in b["runs"] if r["run_id"] == rid)
         res = DCT._result(CST._group_of(b, rid)["group_id"], stem, state="candidate_extracted")
         res["acquisition"]["scans"] = scans
+        if norm and prefix in norm:
+            res["normalization"] = norm[prefix]
         res["result_id"] = f"proc-syn-{prefix[:2]}"
         res.update(protocol_status="draft_unreviewed", inputs=[], steps=[], comparison=None,
                    qc={"metrics": {}, "verdict": "pass"})
@@ -131,6 +135,10 @@ def test_the_rule_is_registered_yellow_with_its_words_and_in_the_schema():
     assert RULE in json.dumps(schema["$defs"]["taken_by_rule"])
     # the thresholds the rule text states are the ones the code applies
     assert (B.FILTER_RATE_MATCH, B.FILTER_RATE_SEPARATION, B.FILTER_RATE_MIN_RUNS) == (0.15, 2.0, 2)
+    # review of loop 2, fix 6: the rule changes what a 1.30.0 build derives, so it is format 1.31.0, fill rule set 11
+    assert B.FORMAT_VERSION == "1.31.0" and B.FILL_RULE_SET == 11 and B.TAKEN_REVISED_AT == "1.31.0"
+    assert RULE in B.CHANGES_ADDED_IN["1.31.0"] and RULE not in B.CHANGES_ADDED_IN["1.30.0"]
+    assert "1.31.0" in schema["properties"]["format_version"]["enum"]
     assert "15%" in B.FILL_FILTER_RATE_RULE and "2 times" in B.FILL_FILTER_RATE_RULE
 
 
@@ -254,3 +262,77 @@ def test_the_completeness_gate_counts_the_filled_filter_as_in_the_record(bdir):
     gids = {CST._group_of(b, CST._rid(b, p))["group_id"] for p in ("16_", "24_", "25_")}
     assert not [q for q in held if set((q.get("completeness") or {}).get("group_ids") or ()) & gids]
     assert C.GATE_ID
+
+
+# --- the independent review of loop 2 ------------------------------------------------------------------------------
+
+
+def test_fix1_a_deferred_disagreement_takes_no_group_and_fills_no_label(bdir):
+    """A defer leaves the conflict 'conflicting', so the group path saw it as open and released the group ("I took
+    filter 20") while the label slot stayed asked: any decision of the scientist, a defer included, refuses every path."""
+    b = _with_rates(bdir)
+    cid = _conflict(b, "24_")["conflict_id"]
+    M.decide(bdir, target_ids=[cid], decision="defer", value=None, **BY)
+    b = M.load(bdir)
+    assert _rule(b, "24_") is None
+    g = CST._group_of(b, CST._rid(b, "24_"))
+    assert not [n for n in (g.get(B.TAKEN_KEY) or {}).get(B.COMMON_SENSE_KEY) or () if n["rule_id"] == RULE]
+    assert B.taken_rule(g) is None and _label_fill(b, "24_")[0] != RULE
+
+
+def test_fix2_a_reading_with_no_witness_is_a_claim_and_needs_its_own_runs(bdir):
+    b = _with_rates(bdir)
+    cf = copy.deepcopy(_conflict(b, "25_"))
+    for rd in cf["readings"]:
+        if rd["value"] == "15":
+            rd["witnesses"] = []  # no scan can be told for it: no run of this beamtime agrees on filter 15
+    assert CS.filter_rate_rule(b, cf) is None
+    assert _rule(b, "25_")["value"] == "20"  # its witnessed off-curve scans are still named, not weighed
+
+
+def test_fix3_a_scattered_group_is_no_cluster(bdir):
+    """Two filter-20 runs at 5e4 and 1e4: their median is 3e4 and a run at 3e4 would 'match' it."""
+    stems = {s[:3]: s for s in UNITS}
+    b = _with_rates(bdir, **{"22_": [_scan(stems["22_"], k, 20, 1e4) for k in (1, 2)],
+                             "14_": [_scan(stems["14_"], k, 20, 5e4) for k in (1, 2)],
+                             "16_": [_scan(stems["16_"], k, 20, 3e4) for k in (1, 2)]})
+    assert _rule(b, "16_") is None and _label_fill(b, "16_")[0] != RULE
+
+
+def test_fix4a_rates_at_another_edge_are_not_compared(bdir):
+    b = _with_rates(bdir, norm={"16_": {"element": "Ti", "edge": "K", "E_edge_eV": 4966.0}})
+    assert _rule(b, "16_") is None
+    b2 = _with_rates(bdir, norm={"24_": {}})  # a curve that names no edge
+    assert _rule(b2, "24_") is None
+
+
+def test_fix4b_rates_that_do_not_fall_with_the_filter_number_refuse(bdir):
+    stems = {s[:3]: s for s in UNITS}
+    up = {p: [_scan(stems[p], k, 35, 2e5) for k in (1, 2)] for p in ("15_", "23_")}  # filter 35 brighter than 10
+    b = _with_rates(bdir, **up)
+    assert _rule(b, "16_") is None
+
+
+def test_fix6_a_1_30_0_bundle_without_the_rule_is_stale_not_invalid(bdir):
+    """A bundle the loop-1 build (1.30.0, rule set 10) wrote holds no fill and no note of this rule: this build does not
+    hold it to its own derivation (STALE, never INVALID), it does hold a 1.31.0 label, and the next write re-derives."""
+    b = _with_rates(bdir)
+    raw = json.loads(B.bundle_path(bdir).read_text())
+    raw["format_version"], raw["fill_rule_set"] = "1.30.0", 10
+    raw["missing_values"] = [m for m in raw["missing_values"] if (m.get("fill") or {}).get("rule_id") != RULE]
+    for g in raw["record_groups"]:
+        block = g.get(B.TAKEN_KEY)
+        if block and any(n.get("rule_id") == RULE for n in block.get(B.COMMON_SENSE_KEY) or ()):
+            g.pop(B.TAKEN_KEY)  # the 1.30.0 build took no group on this rule
+    own = B.apply_derivations(copy.deepcopy(raw))  # its counts, as the 1.30.0 build stored them for these sections
+    raw["counts"], raw["readiness"] = own["counts"], own["readiness"]
+    errors, _stale = B.validate_allowing_stale(raw)
+    assert errors == [], errors
+    assert B.needs_format_upgrade(raw)
+    held = B.validate_bundle({**raw, "format_version": B.FORMAT_VERSION, "fill_rule_set": B.FILL_RULE_SET})
+    assert held  # under this build's label the missing fills and blocks are errors
+    B.bundle_path(bdir).write_text(json.dumps(raw))
+    M.save_bundle(bdir, M.load(bdir))
+    after = M.load(bdir)
+    assert after["format_version"] == "1.31.0" and after["fill_rule_set"] == 11 and B.validate_bundle(after) == []
+    assert _label_fill(after, "24_") == (RULE, "filter20") and b is not None

@@ -100,7 +100,7 @@ RULE_WORDS: Mapping[str, str] = {
                                      "the cycling token in words)"),
     B.FILL_CONDITION_LABEL_EVIDENCE_RULE_ID: ("a cycling history whose file name writes a bare number, read the one way "
                                               "every other name and logbook line of this beamtime writes that number"),
-    # 1.30.0 (loop 2): the filter the I0 count rate settles between a file name and the scan headers
+    # 1.31.0 (loop 2): the filter the I0 count rate settles between a file name and the scan headers
     B.FILL_FILTER_RATE_RULE_ID: ("the filter the scans of this record's curve record in their headers, which their "
                                  "measured I0 count rate confirms against this beamtime's other runs at each filter"),
 }

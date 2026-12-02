@@ -748,7 +748,7 @@ def condition_weight(bundle: Mapping, entry: Mapping, *, view: Any = None, group
         return None
     used = _grouping_reading(bundle, group, condition, conflict)
     if used is None:
-        # review I6: what the grouping used is not known: a weight cannot confirm it. 1.30.0 (loop 2): except the
+        # review I6: what the grouping used is not known: a weight cannot confirm it. 1.31.0 (loop 2): except the
         # filter the scans of the record's curve record, where the I0 count rate settles it (filter_rate_rule); the
         # grouping read the filter two ways, so there is nothing for the rule to contradict
         if condition == "filter" or str(conflict.get("subject") or "") == "filter":
@@ -812,7 +812,7 @@ def condition_weight(bundle: Mapping, entry: Mapping, *, view: Any = None, group
     return None
 
 
-# --- 4b. the filter, by the I0 count rate (1.30.0, loop 2 of the 2 Dec 2026 audit) -----------------------------------
+# --- 4b. the filter, by the I0 count rate (1.31.0, loop 2 of the 2 Dec 2026 audit) -----------------------------------
 #
 # MEASURED ON A REAL BEAMTIME (BL15-2, Apr 2025): three files named filter35 whose every scan header records the filter
 # motor at 20; a fourth whose first scans record 35 and 5 and whose curve's scans record 20; and runs whose last few
@@ -866,10 +866,20 @@ def _scan_ranges(nums: Iterable[int]) -> str:
     return ", ".join(parts)
 
 
-def filter_rate_clusters(bundle: Mapping, view: Any) -> dict[tuple[int, str], dict]:
-    """``{(filter, gain key): {"median", "runs": [stems], "rates": [per-run medians]}}``: this beamtime's runs whose file
-    name states exactly one filter, every listed scan of whose result records that same filter in its header at one I0
-    gain, and which no filter disagreement names. Each run counts once (the median of its scans' I0 count rates)."""
+def _edge_key(result: Mapping) -> str | None:
+    """The absorption edge a processed curve was normalised at (``Ir L3``), or ``None`` when it does not say: the rates
+    of two edges (two energies) are never compared, since the filters' transmission depends on the energy."""
+    n = (result or {}).get("normalization") or {}
+    element, edge = n.get("element"), n.get("edge")
+    return f"{element} {edge}" if element and edge else None
+
+
+def filter_rate_clusters(bundle: Mapping, view: Any) -> dict[tuple[int, str, str], dict]:
+    """``{(filter, gain key, edge): {"median", "runs": [stems], "rates": [per-run medians], "tight"}}``: this
+    beamtime's runs whose file name states exactly one filter, every listed scan of whose result records that same
+    filter in its header at one I0 gain, whose curve names its edge, and which no filter disagreement names. Each run
+    counts once (the median of its scans' I0 count rates). ``tight``: every run's rate is within
+    :data:`bundle.FILTER_RATE_MATCH` of the group's median (review of loop 2: a median alone hides two runs far apart)."""
     import statistics
 
     from .data_checks import _open_filter_conflicts
@@ -878,29 +888,50 @@ def filter_rate_clusters(bundle: Mapping, view: Any) -> dict[tuple[int, str], di
     stem_of = view.run_stem
     disputed = {stem_of.get(r) for c in _open_filter_conflicts(bundle) for r in c.get("run_ids") or ()}
     seen: set[str] = set()
-    per_run: dict[str, list[tuple[int | None, str | None, float | None]]] = {}
+    per_run: dict[str, list[tuple[int | None, str | None, float | None, str | None]]] = {}
     for gid in view.by_gid:
         r = view.result.get(gid) or {}
+        edge = _edge_key(r)
         for x in (r.get("acquisition") or {}).get("scans") or ():
             if not isinstance(x, Mapping) or str(x.get("scan_id")) in seen or not x.get("run"):
                 continue
             seen.add(str(x.get("scan_id")))
             per_run.setdefault(str(x["run"]), []).append((filter_number(x.get("filter")), _gain_key(x.get("i0_gain")),
-                                                         _rate(x)))
-    runs: dict[tuple[int, str], list[tuple[str, float]]] = {}
+                                                         _rate(x), edge))
+    runs: dict[tuple[int, str, str], list[tuple[str, float]]] = {}
     for stem, scans in per_run.items():
         if stem in disputed:
             continue
-        filters, gains = {f for f, _g, _r in scans}, {g for _f, g, _r in scans}
+        filters, gains, edges = {f for f, *_ in scans}, {g for _f, g, *_ in scans}, {e for *_, e in scans}
         named = _name_filters(stem)
-        if len(filters) != 1 or None in filters or len(gains) != 1 or None in gains or named != filters:
+        if (len(filters) != 1 or None in filters or len(gains) != 1 or None in gains or named != filters
+                or len(edges) != 1 or None in edges):
             continue
-        rates = [r for _f, _g, r in scans if r is not None]
+        rates = [r for _f, _g, r, _e in scans if r is not None]
         if not rates or len(rates) != len(scans):
             continue
-        runs.setdefault((next(iter(filters)), next(iter(gains))), []).append((stem, statistics.median(rates)))
-    return {k: {"median": statistics.median(r for _s, r in v), "runs": sorted(s for s, _r in v),
-                "rates": [r for _s, r in v]} for k, v in sorted(runs.items())}
+        runs.setdefault((next(iter(filters)), next(iter(gains)), next(iter(edges))), []).append(
+            (stem, statistics.median(rates)))
+    out = {}
+    for k, v in sorted(runs.items()):
+        med = statistics.median(r for _s, r in v)
+        out[k] = {"median": med, "runs": sorted(s for s, _r in v), "rates": [r for _s, r in v],
+                  "tight": all(abs(r / med - 1.0) <= B.FILTER_RATE_MATCH for _s, r in v)}
+    return out
+
+
+def _falls_with_filter(at: Mapping[int, Mapping]) -> bool:
+    """Whether the I0 rate of this beamtime's agreeing groups (2 runs or more) falls strictly as the filter number rises:
+    the physics the rule rests on (the filter sits before I0, and a higher number attenuates more). If it does not, the
+    filter is not upstream of I0 here, or the numbers are not ordered by attenuation, and the rate says nothing."""
+    meds = [c["median"] for _f, c in sorted(at.items()) if len(c["runs"]) >= B.FILTER_RATE_MIN_RUNS]
+    return all(a > b for a, b in zip(meds, meds[1:]))
+
+
+def _decided_conflicts(bundle: Mapping) -> set[str]:
+    """The conflicts a scientist said anything on (a defer or a reject included; review of loop 2): the rule never acts
+    on those, on any path (the group, the label), as ``labels._Ctx.rate`` already refused."""
+    return {cid for (kind, cid) in B._decisions_by_target(bundle.get("scientist_decisions") or ()) if kind == "conflict"}
 
 
 def _witness_scan(w: Mapping) -> int | None:
@@ -909,7 +940,7 @@ def _witness_scan(w: Mapping) -> int | None:
 
 
 def filter_rate_rule(bundle: Mapping, conflict: Mapping, *, view: Any = None,
-                     clusters: Mapping[tuple[int, str], Mapping] | None = None) -> dict | None:
+                     clusters: Mapping[tuple[int, str, str], Mapping] | None = None) -> dict | None:
     """:data:`bundle.FILL_FILTER_RATE_RULE_ID` for ONE filter disagreement, or ``None`` (today's behaviour: asked).
 
     ``{"rule_id", "conflict_id", "run_ids", "filter", "value", "over", "rate_per_s", "gain", "scans", "cluster",
@@ -928,12 +959,15 @@ def filter_rate_rule(bundle: Mapping, conflict: Mapping, *, view: Any = None,
 
     if not isinstance(conflict, Mapping):
         return None
+    if str(conflict.get("conflict_id")) in _decided_conflicts(bundle):
+        return None  # review of loop 2: any decision of the scientist on it (a defer included) is theirs
     view = view if view is not None else measured_view(bundle)
     stems = [s for s in (view.run_stem.get(r) for r in conflict.get("run_ids") or ()) if s]
     if not stems:
         return None
     kept: list[Mapping] = []
     seen: set[str] = set()
+    edges: set = set()
     for gid in view.by_gid:
         r = view.result.get(gid) or {}
         for x in (r.get("acquisition") or {}).get("scans") or ():
@@ -941,8 +975,10 @@ def filter_rate_rule(bundle: Mapping, conflict: Mapping, *, view: Any = None,
                     and str(x.get("scan_id")) not in seen):
                 seen.add(str(x.get("scan_id")))
                 kept.append(x)
-    if not kept:
+                edges.add(_edge_key(r))
+    if not kept or len(edges) != 1 or None in edges:
         return None
+    edge = next(iter(edges))
     filters = {filter_number(x.get("filter")) for x in kept}
     gains = {_gain_key(x.get("i0_gain")) for x in kept}
     rates = [_rate(x) for x in kept]
@@ -952,10 +988,12 @@ def filter_rate_rule(bundle: Mapping, conflict: Mapping, *, view: Any = None,
     rate = statistics.median(rates)
     kept_scans = {n for x in kept if isinstance(n := x.get("scan"), int)}
     clusters = clusters if clusters is not None else filter_rate_clusters(bundle, view)
-    at_gain = {ff: c for (ff, g), c in clusters.items() if g == gain}
+    at_gain = {ff: c for (ff, g, e), c in clusters.items() if g == gain and e == edge}
     mine = at_gain.get(f)
-    if mine is None or len(mine["runs"]) < B.FILTER_RATE_MIN_RUNS:
+    if mine is None or len(mine["runs"]) < B.FILTER_RATE_MIN_RUNS or not mine["tight"]:
         return None
+    if not _falls_with_filter(at_gain):
+        return None  # review of loop 2: the physics guard (the rate falls as the filter number rises)
 
     def near(c: Mapping) -> bool:
         return abs(rate / c["median"] - 1.0) <= B.FILTER_RATE_MATCH
@@ -982,11 +1020,12 @@ def filter_rate_rule(bundle: Mapping, conflict: Mapping, *, view: Any = None,
                 off_curve.append(n)
             else:
                 claims = True  # a file name, a header of a kept scan, or a reading no scan can be told for
-        if not claims:
+        if off_curve and not claims:
             outside.append({"filter": v, "scans": sorted(set(off_curve))})
             continue
+        # a file name, a header of a kept scan, or a reading no scan can be told for (no witness at all included)
         theirs = at_gain.get(v)
-        if theirs is None or len(theirs["runs"]) < B.FILTER_RATE_MIN_RUNS:
+        if theirs is None or len(theirs["runs"]) < B.FILTER_RATE_MIN_RUNS or not theirs["tight"]:
             return None
         apart = max(theirs["median"], mine["median"]) / min(theirs["median"], mine["median"])
         if apart < B.FILTER_RATE_SEPARATION:
@@ -997,7 +1036,7 @@ def filter_rate_rule(bundle: Mapping, conflict: Mapping, *, view: Any = None,
         return None
     scans_said = _scan_ranges(kept_scans) if kept_scans else str(len(kept))
     why = (f"I took filter {f}: every scan the record's curve is made from (scan(s) {scans_said}) records filter {f} in "
-           f"its header, and their I0 count rate ({_fmt(rate)} per s at I0 gain {gain}) is within "
+           f"its header, and their I0 count rate ({_fmt(rate)} per s at I0 gain {gain}, {edge}) is within "
            f"{B.FILTER_RATE_MATCH:.0%} of this beamtime's runs whose file name and headers both say filter {f} "
            f"({_fmt(mine['median'])} per s, median of {len(mine['runs'])} runs)")
     for a in against:
@@ -1011,7 +1050,7 @@ def filter_rate_rule(bundle: Mapping, conflict: Mapping, *, view: Any = None,
     why += f" ({B.FILL_FILTER_RATE_RULE_ID}, yellow: you can correct it)"
     return {"rule_id": B.FILL_FILTER_RATE_RULE_ID, "conflict_id": conflict.get("conflict_id"),
             "run_ids": list(conflict.get("run_ids") or ()), "filter": f, "value": value, "over": over,
-            "rate_per_s": round(rate, 1), "gain": gain, "scans": sorted(kept_scans),
+            "rate_per_s": round(rate, 1), "gain": gain, "edge": edge, "scans": sorted(kept_scans),
             "cluster": {"median": round(mine["median"], 1), "runs": len(mine["runs"])},
             "against": against, "outside": outside, "why": why}
 
