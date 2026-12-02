@@ -2130,8 +2130,14 @@ value moves; the taken block is held to this build's derivation from a 1.27.0 la
     selection's (the reading pass records them as a scan note; processing drops them with the reason shown). A negation
     reaches only the two words before a went-wrong word, never across a comma or "but"; `Hg|HgO` is a scale name.
   - I1: a curve whose record carries a went-wrong remark is NOT approved by the end review's one yes
-    (`curves_one_by_one`): it is approved on its own with a QC status in the scientist's words, or rejected; a record's
-    series notes carry only the quoted remark and where, never a workflow instruction.
+    (`curves_one_by_one`); a record's series notes carry only the quoted remark and where, never a workflow
+    instruction. Since 2 Dec 2026 (`remark_review.py`, a derived listing; no format change): a remark whose every
+    instruction is about scans, and whose scan note (same source and line, same words) the curve's own scan decisions
+    carried out (each named scan dropped with that note's logbook reason), is in the one yes, shown with "done: scan(s)
+    N left out" (`curves[].remarks_done`); every other remark is ONE decision over every record it is on (same logbook
+    row, or the same words on the same sample: `remark_decisions[]`, with `result_ids`, `group_ids`, `ask`,
+    `keep_command` (bulk approve with `--qc-status` and `--qc-note` through a `--targets-file`) and
+    `leave_out_command` (reject the record groups)).
   - I2: a reaction-kind fill cites what states the reaction (the file line, the answer, or the reading), and a series
     run cites two of the series' own witnesses (`common_sense.series_context` `reaction_refs`, `witnesses`).
   - I3: the reasons say what the run is — "held at a set potential in an electrolyte (an electrochemical

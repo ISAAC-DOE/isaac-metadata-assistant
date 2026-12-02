@@ -437,7 +437,8 @@ def remark_decision(rd: Mapping) -> dict:
         evidence=[_evidence("The logbook remark" + ("s" if many else ""),
                             quotes=[{"quote": r["text"], "where": r["where"], "note": None}
                                     for r in (rd.get("remarks") or ())[:MAX_QUOTES]])],
-        say=[f"keep {who}: valid", f"keep {who}: compromised because …", f"leave {who} out"],
+        # review I5: an example never states a QC status (it is the scientist's word)
+        say=[f"keep {who}, the QC status is …", f"leave {who} out"],
         say_note="One answer covers every record listed; to treat one of them differently, name it.",
         measurements=records,
         pictures=[dict(p) for p in rd.get("pictures") or ()][:2])

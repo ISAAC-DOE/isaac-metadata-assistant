@@ -303,6 +303,10 @@ curve, an unusable curve, a flag a bulk approval refuses (no energy reference, s
 or a newer or approved result is still put to the scientist. A group's `taken_by_rule` may carry `common_sense` notes:
 a filter disagreement the measured count rate settles, two independent sources against one, a file number two
 differently named runs share, a logbook remark kept. Say each note in its own words ("I took filter 20: ...").
+A curve whose record carries a logbook remark is not approved by the end review's yes, unless the processing already
+did what the remark says (the scan rule dropped the scans its scan note names): then it goes in with the yes, the
+remark and "done: scan 1 left out" beside it. The others are asked once per remark in Step 10 (`remark_decisions`),
+never curve by curve.
 
 Page every result: `<isaac> bundle list <bundle> processing-results --state needs_review --limit 200`.
 Every result's kept and dropped scans, each drop with its reasons, in ONE call: add `--reasons` (no `show` per result).
