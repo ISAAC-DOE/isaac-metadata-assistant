@@ -248,6 +248,9 @@ FORMAT_ID = "isaac.local-import-bundle"
 #: fill a label slot a save adds for them (``labels.take_slots``) and are not asked; a bare cycling number fills only when
 #: the beamtime's other lines all read it one way (:data:`FILL_CONDITION_LABEL_EVIDENCE_RULE_ID`), and a split or a
 #: disagreement is still asked. The schema's rule enum gains the id (same version, same rule set).
+#: Also 1.30.0: THE TAKEN BLOCKS ARE HELD TO THE 1.30.0 DERIVATION (:data:`TAKEN_REVISED_AT`, the remark decisions of
+#: 2 Dec 2026): ``logbook_inferred_note_applied`` is no longer a hard curve flag, and more phrases recognise a logbook
+#: remark, so a 1.27.0-1.29.0 label's stored ``taken_by_rule`` blocks are STALE, never INVALID, until its next write.
 FORMAT_VERSION = "1.30.0"
 #: The electrochemical control mode. Its allowed values are the official schema's enum (read at
 #: runtime by :func:`value_problem`); the schema's conditional rules key the set-point a record
@@ -1226,7 +1229,10 @@ TAKEN_FROM_FORMAT = "1.23.0"
 #: 1.25.0 (slice 5d, finding 13): the format whose taken rule this build derives (a counter question no answer can act
 #: on no longer holds a group). A 1.23.0/1.24.0 label's stored blocks were derived by the older gate: the validator
 #: does not hold them to this build's (STALE, never INVALID), and the next write, which raises the label, re-derives.
-TAKEN_REVISED_AT = "1.27.0"  # slice 5h: common sense takes more groups and warned curves (5f: the counter gate)
+#: 1.30.0 (2 Dec 2026): ``logbook_inferred_note_applied`` is no longer a hard curve flag (such a curve is taken as a
+#: warned curve) and more phrases recognise a logbook remark (a group's ``common_sense`` notes move), so a 1.27.0-
+#: 1.29.0 label's stored blocks are STALE, never INVALID, and its next write re-derives them.
+TAKEN_REVISED_AT = "1.30.0"  # the remark decisions; 1.27.0: slice 5h, common sense and warned curves; 1.26.0: the counter gate
 #: The QC status the END REVIEW's yes states for each clean curve it listed (the scientist's word, bound by the
 #: listing's digest: ``review.accept``); never written by the rule itself.
 CURVE_REVIEW_QC_STATUS = "valid"
@@ -1246,23 +1252,13 @@ _OPEN_CONFLICT_STATES = frozenset({STATE_CONFLICTING, STATE_NEEDS_REVIEW})
 MAX_COMMON_SENSE_NOTES = 50
 
 
-def older_inferred_taken(stored: Mapping, expected: Mapping) -> bool:
-    """2 Dec 2026: ``stored`` is a processing result a 1.27.0-1.29.0 build left without a taken block ONLY because it
-    carried ``logbook_inferred_note_applied`` (then a hard flag: ``common_sense.HARD_CURVE_FLAGS``), which this build
-    takes as a warned curve (``expected``). STALE, never INVALID: the next write re-derives it. No format bump here:
-    when the format that ships this rule raises :data:`TAKEN_REVISED_AT`, this tolerance can go."""
-    if stored.get(TAKEN_KEY) is not None or (expected.get(TAKEN_KEY) or {}).get("rule_id") != CURVE_WARNED_RULE_ID:
-        return False
-    flags = set(stored.get("review_flags") or ()) | set((stored.get("qc") or {}).get("reasons") or ())
-    return "logbook_inferred_note_applied" in flags
-
-
 def taken_revised_at(version: str | None) -> bool:
-    """Whether a bundle labelled ``version`` is derived under the 1.27.0 taking rules (common sense; warned curves):
-    an older label keeps the older blocks until its next write raises it."""
+    """Whether a bundle labelled ``version`` is derived under this build's taking rules (:data:`TAKEN_REVISED_AT`:
+    common sense and warned curves since 1.27.0; the 1.30.0 remark rules): an older label keeps the older blocks until
+    its next write raises it."""
     if version not in _VERSION_ORDER:
         return False
-    return _VERSION_ORDER.index(version) >= _VERSION_ORDER.index("1.27.0")
+    return _VERSION_ORDER.index(version) >= _VERSION_ORDER.index(TAKEN_REVISED_AT)
 
 
 def taken_stored_at(version: str | None) -> bool:
@@ -13000,8 +12996,7 @@ def validate_bundle(bundle: Any, *, max_errors: int = 50, encoded: bytes | None 
     for r, e in zip(bundle.get("processing_results") or (), expected.get("processing_results") or ()):
         if r["state"] != e["state"]:
             errors.append(f"state: processing result for {r['group_id']} is {r['state']} but only {e['state']} is supported")
-        if (taken_checked and json.dumps(r.get(TAKEN_KEY), sort_keys=True) != json.dumps(e.get(TAKEN_KEY), sort_keys=True)
-                and not older_inferred_taken(r, e)):
+        if taken_checked and json.dumps(r.get(TAKEN_KEY), sort_keys=True) != json.dumps(e.get(TAKEN_KEY), sort_keys=True):
             errors.append(f"state: processing result {processing_id(r)} {TAKEN_KEY} {r.get(TAKEN_KEY)!r} is not what "
                           f"{CURVE_CLEAN_RULE_ID} gives ({e.get(TAKEN_KEY)!r})")
         for part in ("athena_result_of_record", "athena_result_of_record_basis", "review_flags", "questions"):

@@ -2158,9 +2158,9 @@ value moves; the taken block is held to this build's derivation from a 1.27.0 la
     left out on an inferred reading of a logbook line) is no longer one: such a curve is taken as a warned curve, the
     flag kept and said in words ("scans 1 and 2 left out on my reading of the logbook line '…' (file, line N)",
     `remark_review.inferred_note_words`), and `set_scan_decision` still overrides it. This changes the derived taken
-    block; with no format bump, a 1.27.0-1.29.0 bundle that stored such a curve untaken is STALE, not INVALID
-    (`bundle.older_inferred_taken`), and its next write takes it. The format that ships this should raise
-    `TAKEN_REVISED_AT` and drop that tolerance.
+    block, so 1.30.0 raises `TAKEN_REVISED_AT` (§9 "What 1.30.0 added", format and rule set): a 1.27.0-1.29.0 bundle
+    that stored such a curve untaken is not held to this derivation (STALE, not INVALID), and its next write, which
+    raises the label, takes it.
   - 2 Dec 2026: a went-wrong remark is also recognised in a scientist's own words (`common_sense.TROUBLE_PHRASES`,
     negation-aware: "went a bit crazy", "did 2.5V (max)", "ran away", "came off", "no signal", "lost the beam", "beam
     dropped", "the cell broke"; and the words crazy, haywire, overload, unstable, detached, delaminated, shorted), never
@@ -2374,6 +2374,12 @@ invented, and a conflict is never settled by a reading.
   set 9 bundle holding such a reading is STALE where a value moves, and its next write fills it — no reading need be
   loaded again (`format_upgrades` notes "1.30.0: an electrolyte read as a whole …"). Schema changes, all additive:
   `format_version` enum `1.30.0` (and its `processed_outputs` requirement), `fill.split`, and descriptions.
+- **Taken blocks are held to the 1.30.0 derivation** (`bundle.TAKEN_REVISED_AT` = `1.30.0`, from the remark decisions
+  of 2 Dec 2026): `logbook_inferred_note_applied` is no longer a hard curve flag (a curve whose only extra flag it is
+  is taken as a warned curve, I7 above), and more phrases recognise a logbook remark (`common_sense.TROUBLE_PHRASES`
+  and the added trouble words), so a group's `common_sense` notes can move. A 1.27.0-1.29.0 label's stored
+  `taken_by_rule` blocks are not held to this derivation (STALE, never INVALID); its next write raises the label and
+  re-derives them.
 - **Not changed:** the truth plane (`schema/`, `src/isaac_records`); question ids; how a reading is loaded and stored
   (its `proposed_value` stays the file's whole statement, its `reading_sha256` unchanged); the template's and the
   scan-header comment rule's electrolyte grammar.

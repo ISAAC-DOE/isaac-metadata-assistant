@@ -415,18 +415,50 @@ def test_an_inferred_note_with_another_hard_flag_is_still_asked(taken):
     assert B.TAKEN_KEY not in RPT._result(M.load(bdir), "p-2") and r
 
 
-def test_an_older_builds_bundle_without_the_taken_block_is_stale_not_invalid(taken):
-    """A 1.27.0-1.29.0 build stored such a curve untaken (the flag was hard): this build's validator does not refuse
-    it, and the next write takes it."""
+def test_a_1_29_0_bundle_whose_taken_blocks_differ_only_by_the_remark_rules_is_stale_not_invalid(taken):
+    """1.30.0 raises ``TAKEN_REVISED_AT``: a 1.29.0 build stored an inferred-note curve UNTAKEN (the flag was hard) and
+    a group taken WITHOUT the common-sense note of a remark only the new trouble phrases recognise. This build's
+    validator does not hold that label to its derivation (STALE, never INVALID), it does hold a 1.30.0 label, and the
+    next write raises the label and re-derives both blocks."""
+    assert B.TAKEN_REVISED_AT == "1.30.0" == B.FORMAT_VERSION and B.taken_revised_at("1.30.0")
+    assert not B.taken_revised_at("1.29.0") and not B.taken_revised_at("1.27.0")
     bdir, groups = taken
     _inferred_curve(bdir, groups["run-002"], "p-2", "run-002")
+    assert not CS.WRONG_PHRASES.search(CRAZY)  # recognised only by the 2 Dec 2026 phrases (TROUBLE_PHRASES, WRONG_WORDS)
+    _remark(bdir, ["run-007"], CRAZY, 93, "dq-907")
+    b = M.load(bdir)
+    assert RPT._result(b, "p-2")[B.TAKEN_KEY]["rule_id"] == B.CURVE_WARNED_RULE_ID
+    g7 = next(g for g in b["record_groups"] if g["group_id"] == groups["run-007"])
+    [note] = [n for n in g7[B.TAKEN_KEY].get(B.COMMON_SENSE_KEY) or () if n.get("note_id") == "dq-907"]
+    assert note["rule_id"] == B.LOGBOOK_REMARK_RULE_ID and note["text"] == CRAZY
+    # what a 1.29.0 build stored: the curve untaken, the group taken without the note, the older label and rule set
     path = B.bundle_path(bdir)
     raw = json.loads(path.read_text())
+    raw["format_version"] = "1.29.0"
+    raw["fill_rule_set"] = 9
     next(r for r in raw["processing_results"] if r["result_id"] == "p-2").pop(B.TAKEN_KEY)
+    g = next(g for g in raw["record_groups"] if g["group_id"] == groups["run-007"])
+    kept = [n for n in g[B.TAKEN_KEY][B.COMMON_SENSE_KEY] if n.get("note_id") != "dq-907"]
+    if kept:
+        g[B.TAKEN_KEY][B.COMMON_SENSE_KEY] = kept
+    else:
+        g[B.TAKEN_KEY].pop(B.COMMON_SENSE_KEY)
     path.write_text(json.dumps(raw))
-    assert not [e for e in B.validate_bundle(json.loads(path.read_text())) if "p-2" in e]
+    older = json.loads(path.read_text())
+    errors, _stale = B.validate_allowing_stale(older)
+    assert errors == [], errors  # not INVALID
+    assert B.needs_format_upgrade(older)  # STALE: this build has not yet re-derived it
+    # the same blocks under a 1.30.0 label are held to this build's derivation: both differences are errors
+    held = B.validate_bundle({**older, "format_version": B.FORMAT_VERSION, "fill_rule_set": B.FILL_RULE_SET})
+    assert [e for e in held if "p-2" in e and B.TAKEN_KEY in e]
+    assert [e for e in held if groups["run-007"] in e and B.TAKEN_KEY in e]
+    # the next write raises the label and re-derives both
     M.save_bundle(bdir, M.load(bdir))
-    assert RPT._result(M.load(bdir), "p-2")[B.TAKEN_KEY]["rule_id"] == B.CURVE_WARNED_RULE_ID
+    b = M.load(bdir)
+    assert b["format_version"] == B.FORMAT_VERSION and B.validate_bundle(b) == []
+    assert RPT._result(b, "p-2")[B.TAKEN_KEY]["rule_id"] == B.CURVE_WARNED_RULE_ID
+    g7 = next(g for g in b["record_groups"] if g["group_id"] == groups["run-007"])
+    assert [n for n in g7[B.TAKEN_KEY][B.COMMON_SENSE_KEY] if n.get("note_id") == "dq-907"] == [note]
 
 
 # --- B: a logbook remark that something went wrong, in a scientist's own words --------------------------------------

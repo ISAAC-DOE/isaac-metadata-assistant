@@ -974,7 +974,8 @@ _SOFT_WARNING_STARTS = ("its QC verdict is warn", "its QC names ", "it carries a
 #: ``logbook_inferred_note_applied`` (scans left out on an INFERRED reading of a logbook line, "probably need to discard
 #: first 2 scans or so") is no longer one: such a curve is taken like a warned curve, the flag kept and said in words
 #: (which scans, on my reading of which line), so the scientist's one yes covers it unless they leave it out, and
-#: ``set_scan_decision`` still overrides it. See :data:`INFERRED_NOTE_FLAG` and ``bundle.older_inferred_taken``.
+#: ``set_scan_decision`` still overrides it. See :data:`INFERRED_NOTE_FLAG`; a 1.27.0-1.29.0 label's taken blocks are
+#: not held to this (``bundle.TAKEN_REVISED_AT`` 1.30.0).
 HARD_CURVE_FLAGS = frozenset({"override_not_applied", "outside_foil_timeline", "most_scans_dropped",
                               "kept_scan_not_merged"})
 #: the QC reason an inferred logbook note applied puts on a curve (processing.engine_xas)

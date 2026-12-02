@@ -354,7 +354,7 @@ def test_an_older_labels_taken_block_is_stale_not_invalid(bdir):
     """FILL_RULE_SET 6 and the narrower counter gate (finding 13): a 1.24.0 bundle whose stored taken block the older
     gate derived is not INVALID under this build; the next write re-derives it and raises the label."""
     b = M.load(bdir)
-    assert B.FILL_RULE_SET == 10 and B.TAKEN_REVISED_AT == "1.27.0"  # 10: the electrolyte split (1.30.0, no taking rule moved); 9: slice 5i (DEC-107, no taking rule moved); 8 and 1.27.0: slice 5h (DEC-106; 7 and 1.26.0: slice 5f)
+    assert B.FILL_RULE_SET == 10 and B.TAKEN_REVISED_AT == "1.30.0"  # 10 and 1.30.0: the electrolyte split and the condition labels (fills), the remark decisions (taking: an inferred-note curve is taken, more trouble phrases); 9: slice 5i (DEC-107, no taking rule moved); 8 and 1.27.0: slice 5h (DEC-106; 7 and 1.26.0: slice 5f)
     old = json.loads(json.dumps(b))
     old["format_version"] = "1.24.0"
     for g in old.get("record_groups") or ():
@@ -366,9 +366,12 @@ def test_an_older_labels_taken_block_is_stale_not_invalid(bdir):
     assert not [e for e in B.validate_bundle({**old, "format_version": "1.25.0"}) if B.TAKEN_KEY in e]
     # slice 5h (inverted): nor a 1.26.0 label (common sense takes more groups and warned curves)
     assert not [e for e in B.validate_bundle({**old, "format_version": "1.26.0"}) if B.TAKEN_KEY in e]
+    # 1.30.0 (inverted): nor a 1.27.0-1.29.0 label (the remark decisions moved the taking rules again)
+    for older in ("1.27.0", "1.28.0", "1.29.0"):
+        assert not [e for e in B.validate_bundle({**old, "format_version": older}) if B.TAKEN_KEY in e], older
     current = json.loads(json.dumps(old))
     current["format_version"] = B.FORMAT_VERSION
-    assert [e for e in B.validate_bundle(current) if B.TAKEN_KEY in e]  # a 1.27.0 label is held to it
+    assert [e for e in B.validate_bundle(current) if B.TAKEN_KEY in e]  # a 1.30.0 label is held to it
 
 
 # --- review of slice 5d (I1-I5 and minors) ------------------------------------------------------------------------------
