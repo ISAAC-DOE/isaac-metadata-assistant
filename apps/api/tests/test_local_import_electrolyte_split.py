@@ -338,9 +338,11 @@ def test_an_unsplit_value_beside_a_split_one_stops_both(bdir, src):
 
 
 def test_a_stated_and_an_inferred_reading_that_disagree_fill_nothing_and_both_are_shown(bdir, src):
-    _apply(bdir, src, _finding("0.1 M KOH", 3), _finding("0.5 M H2SO4", 7, strength="inferred"))
+    """On a run whose names say no acid / base word (run-007): nothing weighs one over the other, both are asked
+    (a run whose names do say one is the file-word rule's, below)."""
+    _apply(bdir, src, _finding("0.1 M KOH", 3, runs=(RUN_K,)), _finding("0.5 M H2SO4", 7, runs=(RUN_K,), strength="inferred"))
     b = M.load(bdir)
-    name, conc = _value(b, NAME), _value(b, CONC)
+    name, conc = _value(b, NAME, "run-007"), _value(b, CONC, "run-007")
     assert _unfilled(name) and _unfilled(conc)
     qs = [q for q in Q.consolidate(b)["questions"] if _id(name) in {t["id"] for t in q.get("targets") or ()}]
     assert qs
@@ -726,7 +728,8 @@ def test_a_valueless_not_proposable_beamtime_candidate_stating_the_same_electrol
 
 
 @pytest.mark.parametrize("literal, fills", [
-    ("the synthetic electrolyte was 0.5 M H2SO4 throughout", False),        # another electrolyte: nothing fills
+    # another electrolyte, an acid: run-004's own names say base, so the file-word rule takes the KOH (yellow)
+    ("the synthetic electrolyte was 0.5 M H2SO4 throughout", "word"),
     ("electrolyte H2SO4 in every synthetic cell", False),                    # a listed formula that is not the reading's
     ("In ALL synthetic experiments we used 0.1 M koh from one batch", True),  # the same words, another case
     # review C1: tolerated only on POSITIVE agreement; anything it cannot read as the same statement still dissents
@@ -740,7 +743,9 @@ def test_the_beamtime_candidate_stands_against_the_split_only_when_it_names_anot
     _apply(bdir, src, _finding("0.1 M KOH", 3))
     once = B.apply_derivations(_with_beamtime_candidate(M.load(bdir), literal))
     name, conc = _value(once, NAME, "run-004"), _value(once, CONC, "run-004")
-    if fills:
+    if fills == "word":
+        assert _by_word(name, "KOH") and _by_word(conc, 0.1)
+    elif fills:
         assert _green(name, "KOH") and _green(conc, 0.1)
     else:
         assert _unfilled(name) and _unfilled(conc)
@@ -1007,7 +1012,7 @@ def test_the_section_rule_is_registered_yellow_a_deduction():
     assert rule not in B.GUESS_RULES and B.value_colour(B.STATE_FILLED, rule) == B.COLOUR_YELLOW
     schema = B.bundle_schema()
     assert rule in schema["$defs"]["fill"]["properties"]["rule_id"]["enum"]
-    assert schema["$defs"]["fill"]["properties"][B.WEIGHED_KEY]["properties"]["rule_id"]["enum"] == [rule]
+    assert rule in schema["$defs"]["fill"]["properties"][B.WEIGHED_KEY]["properties"]["rule_id"]["enum"]
     assert RV._kind_of(rule) == "deduction" and rule in RV.RULE_WORDS
 
 
@@ -1150,6 +1155,101 @@ def test_the_review_lists_the_weighed_values_as_deductions_with_the_disagreement
     assert "I used the section" in text
     page = RP.render_page(RP.page_data(sdir))
     assert "I used the section" in page
+
+
+# --- the run's own file names' acid / base word weighed between two readings (isaac.fill.electrolyte_by_file_word.v1) ----
+
+
+def _by_word(o: dict, value) -> bool:
+    return (o["value_state"] == B.STATE_FILLED and o["fill"]["rule_id"] == B.FILL_ELECTROLYTE_FILE_WORD_RULE_ID
+            and o["fill"]["value"] == value)
+
+
+def test_the_file_word_rule_is_registered_yellow_a_deduction():
+    rule = B.FILL_ELECTROLYTE_FILE_WORD_RULE_ID
+    assert rule in B.FILL_RULES and B.FILL_RULE_COLOURS[rule] == B.COLOUR_YELLOW and rule in B.DEDUCTION_RULES
+    schema = B.bundle_schema()
+    assert rule in schema["$defs"]["fill"]["properties"]["rule_id"]["enum"]
+    assert rule in schema["$defs"]["fill"]["properties"][B.WEIGHED_KEY]["properties"]["rule_id"]["enum"]
+    assert RV._kind_of(rule) == "deduction" and rule in RV.RULE_WORDS
+
+
+def test_an_acid_run_with_a_stated_base_and_an_inferred_acid_takes_the_acid_yellow(bdir, src):
+    """The real acid runs' shape: a stated "0.1 M KOH" from the general line and an inferred "0.5 M H2SO4" from a
+    preparation line; the run's own file names say acid. The H2SO4 fills both members, yellow, with both quotes and the
+    file word said."""
+    _apply(bdir, src, _finding("0.1 M KOH", 3, runs=(RUN_A,)), _finding("0.5 M H2SO4", 7, runs=(RUN_A,), strength="inferred"))
+    b = M.load(bdir)
+    name, conc = _value(b, NAME, "run-001"), _value(b, CONC, "run-001")
+    assert _by_word(name, "H2SO4") and _by_word(conc, 0.5)
+    for o in (name, conc):
+        assert B.value_colour(o["value_state"], o["fill"]["rule_id"]) == B.COLOUR_YELLOW
+        w = o["fill"][B.WEIGHED_KEY]
+        assert w["word"]["word"] == "acid" and RUN_A in w["word"]["file"]
+        assert w["section"]["quote"] == MEMO_LINES[7] and [a["said"] for a in w["against"]] == [MEMO_LINES[3]]
+        assert w["against"][0]["reading_sha256"]
+    words = B.weighed_words(name["fill"][B.WEIGHED_KEY])
+    assert "\u201cacid\u201d" in words and "0.1 M KOH" in words and "0.5 M H2SO4" in words and words.endswith(
+        "I used the H2SO4.")
+    assert B.validate_bundle(b) == []
+    # only the run whose names say it: run-002 is acid too but read nothing, run-004's names say base
+    assert _unfilled(_value(b, NAME, "run-002"))
+
+
+def test_a_base_run_with_a_stated_base_and_an_inferred_acid_takes_the_base(bdir, src):
+    _apply(bdir, src, _finding("0.1 M KOH", 3), _finding("0.5 M H2SO4", 7, strength="inferred"))
+    b = M.load(bdir)
+    assert _by_word(_value(b, NAME), "KOH") and _by_word(_value(b, CONC), 0.1)
+
+
+def test_the_beamtime_candidate_alone_against_an_acid_reading_is_weighed_too(bdir, src):
+    _apply(bdir, src, _finding("0.5 M H2SO4", 7, runs=(RUN_A,), strength="inferred"))
+    once = B.apply_derivations(_with_beamtime_candidate(M.load(bdir), ALL_KOH))
+    name = _value(once, NAME, "run-001")
+    assert _by_word(name, "H2SO4") and _by_word(_value(once, CONC, "run-001"), 0.5)
+    assert [a["kind"] for a in name["fill"][B.WEIGHED_KEY]["against"]] == ["candidate"]
+
+
+@pytest.mark.parametrize("findings", [
+    # the agreeing reading fails its own tie (its line says 0.1 M NaOH): never
+    lambda: [_finding("0.1 M KOH", 3, runs=(RUN_A,)), _finding("0.5 M H2SO4", 19, runs=(RUN_A,), strength="inferred")],
+    # both readings are of the file word's kind: the word decides nothing
+    lambda: [_finding("0.1 M KOH", 3), _finding("0.1 M NaOH", 19, strength="inferred")],
+    # a third electrolyte of no clear kind
+    lambda: [_finding("0.1 M KOH", 3, runs=(RUN_A,)), _finding("0.5 M H2SO4", 7, runs=(RUN_A,), strength="inferred"),
+             _finding("0.1 M KCl", 21, runs=(RUN_A,), strength="inferred")],
+])
+def test_the_file_word_decides_only_one_agreeing_reading_against_contradicted_ones(bdir, src, findings):
+    _apply(bdir, src, *findings())
+    b = M.load(bdir)
+    for rid in ("run-001", "run-004"):
+        for path in (NAME, CONC):
+            assert (_value(b, path, rid).get("fill") or {}).get("rule_id") != B.FILL_ELECTROLYTE_FILE_WORD_RULE_ID
+
+
+def test_an_answer_still_wins_over_the_file_word(bdir, src):
+    b = M.load(bdir)
+    M.decide(bdir, target_ids=[_id(_value(b, CONC, "run-001"))], decision="correct", value=0.1, **BY)
+    _apply(bdir, src, _finding("0.1 M KOH", 3, runs=(RUN_A,)), _finding("0.5 M H2SO4", 7, runs=(RUN_A,), strength="inferred"))
+    b = M.load(bdir)
+    assert _unfilled(_value(b, NAME, "run-001"))  # the answer says 0.1, not the H2SO4's 0.5: the name stays asked
+
+
+def test_the_review_says_the_file_word_and_both_lines(bdir, src):
+    gid = _confirm_run_group(bdir, "run-001")
+    _answer_the_required(bdir, "ex_situ", gid, run_id="run-001")
+    _reject_local_starts(bdir, "run-001")
+    _apply(bdir, src, _finding("0.1 M KOH", 3, runs=(RUN_A,)), _finding("0.5 M H2SO4", 7, runs=(RUN_A,), strength="inferred"))
+    R.build_records(bdir)
+    out = RV.review(bdir)
+    rows = {f["path"]: f for f in out["fields"]}
+    [v] = [v for v in rows[NAME]["values"] if v["rule_id"] == B.FILL_ELECTROLYTE_FILE_WORD_RULE_ID]
+    assert v["kind"] == "deduction" and v["value"] == "H2SO4" and v["witness"]["quote"] == MEMO_LINES[7]
+    said = " ".join(r["reason"] for r in v.get("reasons") or ())
+    assert "acid" in said and "0.1 M KOH" in said and "I used the H2SO4" in said
+    draft = json.loads((bdir / "drafts" / f"{gid}.draft.json").read_text())
+    [d] = [e for e in draft["fields"][NAME]["evidence"] if e.get("source_type") == "derivation"]
+    assert d["rule"] == B.FILL_ELECTROLYTE_FILE_WORD_RULE_ID and "I used the H2SO4" in d["note"]
 
 
 # --- an older bundle ----------------------------------------------------------------------------------------------------

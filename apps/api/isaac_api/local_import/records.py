@@ -667,15 +667,18 @@ def fill_derivation(obj: Mapping, id_key: str, note: str | None = None, index: M
             lines = f.get("lines")
             if isinstance(lines, list) and lines:
                 entry["lines"] = lines[:5]
-    if rule_id == B.FILL_ELECTROLYTE_SECTION_RULE_ID and fill.get(B.WEIGHED_KEY):
+    if rule_id in B.ELECTROLYTE_WEIGHT_RULES and fill.get(B.WEIGHED_KEY):
         # 1.30.0: the run's own section weighed over a beamtime-wide line: both quoted, the disagreement said
         weighed = json.loads(json.dumps(fill[B.WEIGHED_KEY]))
         entry[B.WEIGHED_KEY] = weighed
         entry["readings"] = list(fill.get("readings") or ())
         entry["reading_pass_ids"] = list(fill.get("reading_pass_ids") or ())
-        entry["basis"] = ("worked out by weighing the evidence: the sample's own logbook section states it, a general "
-                          "line for the whole beamtime says another electrolyte; no scientist decided it. The scientist "
-                          "reviews it at the end, and any decision replaces it")
+        entry["basis"] = (("worked out by weighing the evidence: the sample's own logbook section states it, a general "
+                           "line for the whole beamtime says another electrolyte")
+                          if rule_id == B.FILL_ELECTROLYTE_SECTION_RULE_ID else
+                          ("worked out by weighing the evidence: two readings of the electrolyte disagree, and the "
+                           "run's own file names say the kind of medium only one of them is")) + (
+                          "; no scientist decided it. The scientist reviews it at the end, and any decision replaces it")
         said = B.weighed_words(weighed)
         note = f"{note} {said}" if note else said
     if fill.get(B.SPLIT_KEY):

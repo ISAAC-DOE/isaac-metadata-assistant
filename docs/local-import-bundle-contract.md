@@ -2321,7 +2321,18 @@ invented, and a conflict is never settled by a reading.
   “0.1 M NaOH”; the general line (…) says “… 0.1 M KOH …”; I used the section."), and the end review and the review
   page list it among the deductions with that sentence. Anything of the run itself, an answer or a disagreement of the
   sources against it still stops it, a reading not from the run's own section is not weighed, and the acid / base
-  check of the run's file name still applies. On a
+  check of the run's file name still applies.
+- **The run's own file names' word weighed between readings** (`isaac.fill.electrolyte_by_file_word.v1`, YELLOW, a
+  deduction; `bundle.file_word_split_fill_for`). Where a run's split electrolyte readings (stated or inferred, each
+  checked) disagree and the run's own file names say one kind of medium (`acid`, or `base` / `alkaline`: the
+  acid / base check's words), the ONE reading whose electrolyte is clearly that kind (on `CLEAR_ACID_ELECTROLYTES` /
+  `CLEAR_BASE_ELECTROLYTES`) fills both members when every other reading, and every beamtime candidate with no value
+  the run has about it, is clearly the other kind; the agreeing reading must state both parts word for word in its own
+  quote, and every other gate of its own rule (stated or guess) holds with the contradicted ones set aside. The
+  `weighed` block carries the word (`word {word, file}`), the reading used (`section`) and the contradicted ones
+  (`against`); the review says, for example, "Your file names say “acid” (…); memo, line 3 says “… 0.1 M KOH …”;
+  memo, line 7 says “… 0.5 M H2SO4 …”; I used the H2SO4." Never where a third electrolyte of no clear kind, an answer
+  or a disagreement of the sources stands against it, nor where the run's names say both kinds. On a
   real beamtime the name slot is often a parser CANDIDATE with no value, its file-name literal only `acid` or `base`
   (`electrolyte_or_medium`, needs_review), beside a concentration MISSING VALUE; both fill, or neither does.
 - **The acid / base safety check** (one small table in `bundle.py`: `FILE_NAME_ACID_WORDS`, `FILE_NAME_BASE_WORDS`,

@@ -100,7 +100,8 @@ def test_every_rule_has_exactly_one_colour_and_the_table_is_the_owners():
               B.FILL_SAME_SAMPLE_RULE_ID, B.FILL_SIBLING_ANSWER_RULE_ID, B.FILL_EARLIER_ANSWER_RULE_ID,  # 1.24.0
               B.FILL_OPERANDO_RULE_ID, B.FILL_SCALE_RULE_ID, B.FILL_REACTION_KIND_RULE_ID,  # 1.27.0 (DEC-106)
               B.FILL_KNOWLEDGE_RULE_ID,  # 1.28.0 (DEC-107): a guess of its own kind, yellow
-              B.FILL_ELECTROLYTE_SECTION_RULE_ID}  # 1.30.0: the run's own section weighed, a deduction
+              B.FILL_ELECTROLYTE_SECTION_RULE_ID,  # 1.30.0: the run's own section weighed, a deduction
+              B.FILL_ELECTROLYTE_FILE_WORD_RULE_ID}  # 1.30.0: the run's file names' word weighed, a deduction
     assert {r for r, c in B.FILL_RULE_COLOURS.items() if c == B.COLOUR_GREEN} == green
     assert {r for r, c in B.FILL_RULE_COLOURS.items() if c == B.COLOUR_YELLOW} == yellow
     assert B.DEDUCTION_RULES == yellow - B.GUESS_RULES

@@ -64,6 +64,8 @@ RULE_WORDS: Mapping[str, str] = {
     # 1.30.0: the run's own logbook section weighed over a general line that names another electrolyte
     B.FILL_ELECTROLYTE_SECTION_RULE_ID: ("the sample's own logbook section states it, and a general line for the whole "
                                          "beamtime says another electrolyte: I used the section"),
+    B.FILL_ELECTROLYTE_FILE_WORD_RULE_ID: ("two lines of your files disagree about the electrolyte, and the run's own "
+                                           "file names say acid or base, which only one of them is: I used that one"),
     # 1.23.0 (DEC-101): the grouping and the curve a rule took
     B.GROUP_CLEAN_RULE_ID: ("the grouping rule proposed these measurements as one record and found nothing that "
                             "needs you (no condition read two ways, no open merge or counter question)"),
@@ -296,7 +298,7 @@ def witness(rule: str | None, path: str, value: Any, evidence: Sequence[Mapping]
         if folder is not None and line is not None:
             out["also"] = _quoted(line)
         return out
-    if rule in B.READING_FILL_RULES or rule == B.FILL_ELECTROLYTE_SECTION_RULE_ID:
+    if rule in B.READING_FILL_RULES or rule in B.ELECTROLYTE_WEIGHT_RULES:
         # 1.30.0: a value a Claude reading filled is witnessed by that reading's own quote, never by a shorter file line
         # of the same target that states another thing (a file name's "acid" beside a logbook's "0.1 M KOH")
         read = _shortest([e for e in quoted if e.get("method") == "ai_interpretation" and e.get("quote")])

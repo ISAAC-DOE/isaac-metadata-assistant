@@ -668,6 +668,20 @@ FILL_ELECTROLYTE_SECTION_RULE = (
 )
 #: 1.30.0: the fill block's key naming what :data:`FILL_ELECTROLYTE_SECTION_RULE_ID` weighed ``{section, against}``.
 WEIGHED_KEY = "weighed"
+#: 1.30.0: two readings of a run's electrolyte disagree and the run's own file names' acid / base word agrees with
+#: exactly one of them (see :data:`FILL_ELECTROLYTE_FILE_WORD_RULE`).
+FILL_ELECTROLYTE_FILE_WORD_RULE_ID = "isaac.fill.electrolyte_by_file_word.v1"
+FILL_ELECTROLYTE_FILE_WORD_RULE = (
+    f"{FILL_ELECTROLYTE_FILE_WORD_RULE_ID}: where the split electrolyte readings of a run (stated or inferred, each "
+    "checked) disagree and the run's own file names say one kind of medium (acid, or base / alkaline), the one reading "
+    "whose electrolyte is clearly that kind (on the acid / base lists) fills both members, YELLOW, a deduction, when "
+    "every other reading or beamtime candidate the run has about it is clearly the other kind, the agreeing reading "
+    "states both parts word for word in its own quote and every other gate of its own rule holds with the "
+    "contradicted ones set aside; the file word, both quotes and the choice are said; never where a third electrolyte, "
+    "an answer or a disagreement of the sources stands against it."
+)
+#: 1.30.0: the two rules that weigh the evidence of a split electrolyte reading (both yellow, both a deduction)
+ELECTROLYTE_WEIGHT_RULES = frozenset({FILL_ELECTROLYTE_SECTION_RULE_ID, FILL_ELECTROLYTE_FILE_WORD_RULE_ID})
 #: 1.30.0: why a reading of the electrolyte as a whole that is not one plain statement never fills (unchanged since 1.19.0)
 UNSPLIT_REFUSAL = "offered unsplit on several fields (the scientist splits it)"
 #: 1.30.0: THE ACID / BASE SAFETY CHECK of a split, in ONE place and kept small. The words a run's own FILE NAME uses for
@@ -941,6 +955,7 @@ FILL_RULES: Mapping[str, str] = {
     FILL_REACTION_KIND_RULE_ID: FILL_REACTION_KIND_RULE,
     FILL_KNOWLEDGE_RULE_ID: FILL_KNOWLEDGE_RULE,
     FILL_ELECTROLYTE_SECTION_RULE_ID: FILL_ELECTROLYTE_SECTION_RULE,  # 1.30.0
+    FILL_ELECTROLYTE_FILE_WORD_RULE_ID: FILL_ELECTROLYTE_FILE_WORD_RULE,  # 1.30.0
 }
 
 # --- one colour for every value (1.22.0, DEC-100) ----------------------------------------------------------------
@@ -987,6 +1002,8 @@ FILL_RULE_COLOURS: Mapping[str, str] = {
     FILL_KNOWLEDGE_RULE_ID: COLOUR_YELLOW,
     # 1.30.0: the run's own section weighed over a beamtime-wide line: a deduction, yellow, never green
     FILL_ELECTROLYTE_SECTION_RULE_ID: COLOUR_YELLOW,
+    # 1.30.0: the run's own file names' acid / base word weighed between two readings: a deduction, yellow
+    FILL_ELECTROLYTE_FILE_WORD_RULE_ID: COLOUR_YELLOW,
 }
 #: The rules whose fill is yellow because the rule DEDUCES the value (not a guess, not a read).
 DEDUCTION_RULES = frozenset(r for r, c in FILL_RULE_COLOURS.items() if c == COLOUR_YELLOW) - GUESS_RULES
@@ -4362,9 +4379,9 @@ def split_pair_problem(bundle: Mapping, kind: str, obj: Mapping, path: str, ctx:
             ctx["_split_nopair"] = True  # its OWN gates: never this pairing, never its derived state
             try:
                 got = fill_rule_for(bundle, skey[0], o, None, ctx)
-                if (got is not None and got[0] == FILL_ELECTROLYTE_SECTION_RULE_ID and not ctx.get("_weighing")
+                if (got is not None and got[0] in ELECTROLYTE_WEIGHT_RULES and not ctx.get("_weighing")
                         and _same_fill_value(other, got[1], part)):
-                    why = why or "it rests on the run's own section weighed over a beamtime-wide line"
+                    why = why or "it rests on the evidence weighed (the run's own section, or its file names' word)"
                     continue  # both parts are then weighed, yellow (never one green beside one weighed)
                 if got is not None and _same_fill_value(other, got[1], part):
                     held = True
@@ -4477,6 +4494,27 @@ def beamtime_wide_candidate(c: Mapping) -> bool:
             and (c.get("state_basis") or {}).get("proposable") is False)
 
 
+def _context_without(bundle: Mapping, ctx: Mapping, exclude: frozenset, drop_candidate) -> dict:
+    """1.30.0: ``ctx`` with the readings ``exclude`` names and the electrolyte members' beamtime candidates
+    ``drop_candidate`` accepts set aside, every other input kept (what a rule that weighs the evidence judges in)."""
+    where = ctx.get("target_of") or {}
+    w = dict(ctx)
+    labels = ctx.get("sample_labels") or _sample_labels_by_run(bundle)
+    w.update(_reading_context(bundle, ctx.get("source_of") or {}, labels, exclude=exclude))
+    w["ai"] = _ai_index(bundle, _target_place_index(bundle), labels, exclude=exclude)
+    readings_of = dict(ctx.get("readings_of") or {})
+    for path in ELECTROLYTE_MEMBERS:
+        if (None, path) in readings_of:
+            readings_of[(None, path)] = [(cid, v) for cid, v in readings_of[(None, path)]
+                                         if not drop_candidate(where.get(("candidate", str(cid))) or {})]
+    w["readings_of"] = readings_of
+    w["_weighing"] = True
+    w["_split_pair"] = {}
+    w["_split_nopair"] = False
+    w["_excluded_wide"] = exclude
+    return w
+
+
 def weighed_context(bundle: Mapping, ctx: Mapping) -> dict:
     """1.30.0: ``ctx`` with the BEAMTIME-WIDE things said about the electrolyte set aside (the readings of its members
     :func:`beamtime_wide_reading` says are about the whole beamtime, and the :func:`beamtime_wide_candidate` file
@@ -4490,20 +4528,7 @@ def weighed_context(bundle: Mapping, ctx: Mapping) -> dict:
         if isinstance(i, Mapping) and isinstance(i.get("target"), Mapping)
         and (where.get((str(i["target"].get("kind")), str(i["target"].get("id")))) or {}).get("target_field_path")
         in ELECTROLYTE_MEMBERS and beamtime_wide_reading(i, ctx))
-    w = dict(ctx)
-    labels = ctx.get("sample_labels") or _sample_labels_by_run(bundle)
-    w.update(_reading_context(bundle, ctx.get("source_of") or {}, labels, exclude=exclude))
-    w["ai"] = _ai_index(bundle, _target_place_index(bundle), labels, exclude=exclude)
-    readings_of = dict(ctx.get("readings_of") or {})
-    for path in ELECTROLYTE_MEMBERS:
-        if (None, path) in readings_of:
-            readings_of[(None, path)] = [(cid, v) for cid, v in readings_of[(None, path)]
-                                         if not beamtime_wide_candidate(where.get(("candidate", str(cid))) or {})]
-    w["readings_of"] = readings_of
-    w["_weighing"] = True
-    w["_split_pair"] = {}
-    w["_split_nopair"] = False
-    w["_excluded_wide"] = exclude
+    w = _context_without(bundle, ctx, exclude, beamtime_wide_candidate)
     ctx["_weighed_ctx"] = w  # type: ignore[index]
     return w
 
@@ -4539,7 +4564,8 @@ def weighed_split_fill_for(bundle: Mapping, kind: str, obj: Mapping, ctx: Mappin
 MAX_WEIGHED_AGAINST = 5
 
 
-def weighed_against(bundle: Mapping, obj: Mapping, path: str, own: Mapping, ctx: Mapping) -> list[dict]:
+def weighed_against(bundle: Mapping, obj: Mapping, path: str, own: Mapping, ctx: Mapping,
+                    excluded: frozenset | None = None, drop_candidate=None) -> list[dict]:
     """1.30.0: the beamtime-wide things that say ANOTHER electrolyte than the run's own section, for either member of
     ``obj``'s run: ``[{kind, id, said, where}]`` (a reading: its value and quote; a candidate: its literal), sorted."""
     from .reading_tie import split_part
@@ -4548,7 +4574,8 @@ def weighed_against(bundle: Mapping, obj: Mapping, path: str, own: Mapping, ctx:
     value = own.get("proposed_value")
     out: list[dict] = []
     where_of = ctx.get("target_of") or {}
-    excluded = (ctx.get("_weighed_ctx") or {}).get("_excluded_wide") or frozenset()
+    if excluded is None:
+        excluded = (ctx.get("_weighed_ctx") or {}).get("_excluded_wide") or frozenset()
     for i in bundle.get("ai_interpretations") or ():
         if not isinstance(i, Mapping) or str(i.get("interpretation_id")) not in excluded:
             continue
@@ -4569,7 +4596,8 @@ def weighed_against(bundle: Mapping, obj: Mapping, path: str, own: Mapping, ctx:
     for member in ELECTROLYTE_MEMBERS:
         for cid, _v in (ctx.get("readings_of") or {}).get((None, member), ()):
             c = where_of.get(("candidate", str(cid))) or {}
-            if beamtime_wide_candidate(c) and not split_tolerates(c, value):
+            if (drop_candidate(c) if drop_candidate is not None
+                    else beamtime_wide_candidate(c) and not split_tolerates(c, value)):
                 e = next(iter(c.get("evidence") or ()), {})
                 out.append({"kind": "candidate", "id": str(cid),
                             "said": str(next(iter(c.get("observed_literals") or ()), ""))[:300],
@@ -4577,10 +4605,85 @@ def weighed_against(bundle: Mapping, obj: Mapping, path: str, own: Mapping, ctx:
                             or "the files"})
     seen, unique = set(), []
     for x in sorted(out, key=lambda x: (x["kind"], x["id"])):
-        if (x["kind"], x["id"]) not in seen:
-            seen.add((x["kind"], x["id"]))
+        # one finding reaches both members (two readings): said once, by what it says and where
+        if (x["kind"], x["said"], x["where"]) not in seen:
+            seen.add((x["kind"], x["said"], x["where"]))
             unique.append(x)
     return unique
+
+
+def _candidate_classes(c: Mapping) -> set:
+    """1.30.0: the acid / base kinds the electrolytes a beamtime candidate's literals state are (without case)."""
+    from .reading_tie import statement_mentions
+
+    by_word = {n.casefold(): n for n in CLEAR_ACID_ELECTROLYTES | CLEAR_BASE_ELECTROLYTES}
+    out = set()
+    for literal in c.get("observed_literals") or ():
+        for m in statement_mentions(literal):
+            out.add(electrolyte_class(by_word.get(str(m["word"]).casefold())))
+    return out
+
+
+def file_word_split_fill_for(bundle: Mapping, kind: str, obj: Mapping, ctx: Mapping) -> tuple | None:
+    """1.30.0: :data:`FILL_ELECTROLYTE_FILE_WORD_RULE` for ONE undecided electrolyte member no other rule filled: the
+    fill tuple (rule, value, readings, passes, None, split block, weighed block), else ``None``."""
+    path = obj.get("target_field_path")
+    rid = obj.get("run_id")
+    if ctx.get("_weighing") or path not in ELECTROLYTE_MEMBERS or rid is None or not ctx.get("apply"):
+        return None
+    words = (ctx.get("medium_words") or {}).get(rid) or ()
+    kinds = {medium_word_class(w) for w, _f in words} - {None}
+    if len(kinds) != 1:
+        return None  # no word, or the run's names say both
+    word_kind = next(iter(kinds))
+    pools = (ctx.get("checked") or {}, ctx.get("checked_inferred") or {})
+    readings = [i for m in ELECTROLYTE_MEMBERS for skey in (ctx.get("targets_at") or {}).get((rid, m), ())
+                for pool in pools for i in pool.get(skey) or () if reading_split(i) is not None]
+    statements = {}
+    for i in readings:
+        got = reading_split(i)
+        statements.setdefault((got["name"], got["concentration_M"]), []).append(i)
+    agree = [st for st in statements if electrolyte_class(st[0]) == word_kind]
+    contra = [st for st in statements if electrolyte_class(st[0]) not in (None, word_kind)]
+    if len(agree) != 1 or len(agree) + len(contra) != len(statements):
+        return None  # not exactly one agreeing statement, or a third electrolyte of no clear kind
+    where = ctx.get("target_of") or {}
+
+    def drop(c: Mapping) -> bool:
+        classes = _candidate_classes(c)
+        return beamtime_wide_candidate(c) and bool(classes) and classes.isdisjoint({word_kind, None})
+
+    against_candidates = [cid for m in ELECTROLYTE_MEMBERS for cid, _v in (ctx.get("readings_of") or {}).get((None, m), ())
+                          if drop(where.get(("candidate", str(cid))) or {})]
+    if not contra and not against_candidates:
+        return None  # nothing contradicted: the reading rules decide
+    key = (kind, str(obj.get("candidate_id") if kind == "candidate" else obj.get("value_id")))
+    own = [i for pool in pools for i in pool.get(key) or ()
+           if reading_split(i) is not None and (reading_split(i)["name"], reading_split(i)["concentration_M"]) == agree[0]
+           and reading_ties(i, str(path))]
+    if not own:
+        return None  # the agreeing reading fails its own tie: never
+    exclude = frozenset(str(i.get("interpretation_id")) for st in contra for i in statements[st])
+    cache = ctx.setdefault("_file_word_ctx", {})
+    if rid not in cache:
+        cache[rid] = _context_without(bundle, ctx, exclude, drop)
+    w = cache[rid]
+    stated = any(i.get("strength") == "stated" for i in own)
+    got = reading_fill_for(bundle, kind, obj, w) if stated else None
+    got = got or reading_inferred_fill_for(bundle, kind, obj, w)
+    if got is None or not _same_fill_value(path, got[1], reading_value(own[0], path)):
+        return None
+    sid, first, file = _quote_line(own[0])
+    block = {"rule_id": FILL_ELECTROLYTE_FILE_WORD_RULE_ID,
+             "section": {"value": str(own[0].get("proposed_value"))[:300], "quote": str(own[0].get("quote"))[:300],
+                         "where": f"{file}, line {first}" if first is not None else file},
+             "word": {"word": str(words[0][0])[:40], "file": str(words[0][1])[:500]},
+             "against": weighed_against(bundle, obj, str(path), own[0], ctx, excluded=exclude,
+                                        drop_candidate=drop)[:MAX_WEIGHED_AGAINST]}
+    if not block["against"]:
+        return None
+    used = [i for i in got[2] if i in own] or own
+    return _with_readings(FILL_ELECTROLYTE_FILE_WORD_RULE_ID, got[1], used, split_block(used, path), weighed=block)
 
 
 def weighed_words(block: Mapping) -> str:
@@ -4588,6 +4691,14 @@ def weighed_words(block: Mapping) -> str:
     choice."""
     section = block.get("section") or {}
     against = block.get("against") or []
+    if block.get("rule_id") == FILL_ELECTROLYTE_FILE_WORD_RULE_ID:
+        from .reading_tie import electrolyte_split
+
+        word = block.get("word") or {}
+        others = "; ".join(f"{a.get('where')} says \u201c{a.get('said')}\u201d" for a in against[:2])
+        name = (electrolyte_split(section.get("value")) or {}).get("name") or section.get("value")
+        return (f"Your file names say \u201c{word.get('word')}\u201d ({word.get('file')}); {others}; "
+                f"{section.get('where')} says \u201c{section.get('quote')}\u201d; I used the {name}.")
     general = "; ".join(f"the general line ({a.get('where')}) says \u201c{a.get('said')}\u201d" for a in against[:2])
     return (f"Your logbook's own section for this sample ({section.get('where')}) says "
             f"\u201c{section.get('value')}\u201d; {general}; I used the section.")
@@ -5038,7 +5149,7 @@ def _with_readings(rule_id: str, value: Any, readings: Sequence[Mapping], split:
     the section rule's :data:`WEIGHED_KEY` block as the seventh."""
     ids = sorted({str(i.get("interpretation_id")) for i in readings})[:MAX_FILL_READINGS]
     passes = sorted({str((i.get("quote_check") or {}).get("reading_pass_id")) for i in readings})[:MAX_FILL_READINGS]
-    if weighed and rule_id == FILL_ELECTROLYTE_SECTION_RULE_ID:
+    if weighed and rule_id in ELECTROLYTE_WEIGHT_RULES:
         return rule_id, value, ids, passes, None, dict(split) if split else None, dict(weighed)
     if split and rule_id in READING_FILL_RULES:
         return rule_id, value, ids, passes, None, dict(split)
@@ -6982,6 +7093,8 @@ def fill_rule_for(bundle: Mapping, kind: str, obj: Mapping, decision: Mapping | 
                                   _agreeing_readings(kind, obj, obj.get("value"), ctx))
         if got is None and (weighed := weighed_split_fill_for(bundle, kind, obj, ctx)) is not None:
             return weighed  # 1.30.0: the run's own section weighed over a beamtime-wide line, yellow
+        if got is None and (weighed := file_word_split_fill_for(bundle, kind, obj, ctx)) is not None:
+            return weighed  # 1.30.0: the run's own file names' acid / base word weighed between readings, yellow
         got = got or reading_inferred_fill_for(bundle, kind, obj, ctx)
         if got:
             return _with_readings(*got)
@@ -7012,6 +7125,8 @@ def fill_rule_for(bundle: Mapping, kind: str, obj: Mapping, decision: Mapping | 
         got = reading_fill_for(bundle, kind, obj, ctx)
         if got is None and (weighed := weighed_split_fill_for(bundle, kind, obj, ctx)) is not None:
             return weighed  # 1.30.0: the run's own section weighed over a beamtime-wide line, yellow
+        if got is None and (weighed := file_word_split_fill_for(bundle, kind, obj, ctx)) is not None:
+            return weighed  # 1.30.0: the run's own file names' acid / base word weighed between readings, yellow
         if got is None:
             # 1.27.0 (DEC-106): common sense, yellow, after a stated reading and before a guess
             cs = common_sense_fill_for(bundle, obj, ctx)
@@ -7297,9 +7412,9 @@ def review_changed_since(bundle: Mapping) -> list[dict]:
 REVIEW_RULES_BY_KIND: Mapping[str, frozenset] = {
     "candidate": frozenset({FILL_PARSER_EXACT_RULE_ID, FILL_STORED_CONVENTION_RULE_ID, FILL_READING_STATED_RULE_ID,
                             FILL_READING_INFERRED_RULE_ID, FILL_SETPOINT_NAME_RULE_ID, FILL_CONTROL_MODE_RULE_ID,
-                            FILL_OPERANDO_RULE_ID, FILL_KNOWLEDGE_RULE_ID, FILL_ELECTROLYTE_SECTION_RULE_ID} | CARRY_RULES),
+                            FILL_OPERANDO_RULE_ID, FILL_KNOWLEDGE_RULE_ID} | ELECTROLYTE_WEIGHT_RULES | CARRY_RULES),
     "missing_value": frozenset({FILL_DOMAIN_RULE_ID, FILL_READING_STATED_RULE_ID, FILL_READING_INFERRED_RULE_ID,
-                                FILL_CONTROL_MODE_RULE_ID, FILL_KNOWLEDGE_RULE_ID, FILL_ELECTROLYTE_SECTION_RULE_ID}
+                                FILL_CONTROL_MODE_RULE_ID, FILL_KNOWLEDGE_RULE_ID} | ELECTROLYTE_WEIGHT_RULES
                                | FOLDER_FILL_RULES | CARRY_RULES | COMMON_SENSE_FILL_RULES),
 }
 REVIEW_RULE_PATHS: Mapping[str, frozenset] = {
@@ -7321,6 +7436,7 @@ REVIEW_RULE_PATHS: Mapping[str, frozenset] = {
     # 1.28.0 (DEC-107): knowledge reaches only its own fields
     FILL_KNOWLEDGE_RULE_ID: frozenset(KNOWLEDGE_FIELDS),
     FILL_ELECTROLYTE_SECTION_RULE_ID: frozenset(ELECTROLYTE_MEMBERS),  # 1.30.0
+    FILL_ELECTROLYTE_FILE_WORD_RULE_ID: frozenset(ELECTROLYTE_MEMBERS),  # 1.30.0
 }
 
 
@@ -7343,12 +7459,13 @@ def _review_item_fillable(bundle: Mapping, kind: str, obj: Mapping, rule: str, v
         key = (kind, str(obj.get("candidate_id") if kind == "candidate" else obj.get("value_id")))
         return any(i.get("strength") == KNOWLEDGE and isinstance(i.get("anchor"), Mapping)
                    for i in readings_of_target.get(key, ()))
-    if rule in READING_FILL_RULES or rule == FILL_ELECTROLYTE_SECTION_RULE_ID:
+    if rule in READING_FILL_RULES or rule in ELECTROLYTE_WEIGHT_RULES:
         # the reading rule needs a STATED reading of this target with its check; 1.22.0, a guess an INFERRED one;
-        # 1.30.0, the section rule a stated one
-        strength = "inferred" if rule == FILL_READING_INFERRED_RULE_ID else "stated"
+        # 1.30.0, the section rule a stated one, the file-word rule either
+        strengths = ({"inferred"} if rule == FILL_READING_INFERRED_RULE_ID else {"stated", "inferred"}
+                     if rule == FILL_ELECTROLYTE_FILE_WORD_RULE_ID else {"stated"})
         key = (kind, str(obj.get("candidate_id") if kind == "candidate" else obj.get("value_id")))
-        return any(i.get("strength") == strength and isinstance(i.get("quote_check"), Mapping)
+        return any(i.get("strength") in strengths and isinstance(i.get("quote_check"), Mapping)
                    for i in readings_of_target.get(key, ()))
     return True
 
