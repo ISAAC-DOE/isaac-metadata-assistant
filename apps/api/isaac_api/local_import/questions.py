@@ -1764,6 +1764,7 @@ def consolidate(bundle: Mapping, *, compositions_out: dict | None = None, includ
         completeness = {**CP.summary(gate_of), **CP.answers_needed(questions)}
     questions.sort(key=order)
     _quote_passing_once(questions, passing_of)
+    _say_electrolyte_disagreements(bundle, questions)
     for q in questions:
         q.setdefault("allowed_decisions", list(ALLOWED_DECISIONS.get(q["kind"], ())))
     return {
@@ -1775,6 +1776,21 @@ def consolidate(bundle: Mapping, *, compositions_out: dict | None = None, includ
         **({"record_completeness": completeness} if completeness is not None else {}),
         "questions": questions,
     }
+
+
+def _say_electrolyte_disagreements(bundle: Mapping, questions: list[dict]) -> None:
+    """1.30.0: a question asking an electrolyte member whose split reading a run's own file name disagrees with
+    (``bundle.electrolyte_disagreements``: the name says acid, the reading a base, or the other way) says so, with the
+    file name's word and the reading, in its text and in ``electrolyte_disagreements`` (the review page shows it)."""
+    said = B.electrolyte_disagreements(bundle)
+    if not said:
+        return
+    for q in questions:
+        found = list(dict.fromkeys(s for t in q.get("targets") or () for s in said.get(str(t.get("id")), ())))
+        if found:
+            q["electrolyte_disagreements"] = found[:5]
+            q["text"] = str(q.get("text") or "") + " " + found[0] + (
+                f" ({len(found) - 1} more like it)" if len(found) > 1 else "")
 
 
 #: finding 4 (audit of 18 Nov 2026): the processing rule isaac.xas.dose_damage.v2 asks, per result, whether a change

@@ -654,6 +654,15 @@ FILL_ELECTROLYTE_SPLIT_RULE = (
 SPLIT_KEY = "split"
 #: 1.30.0: why a reading of the electrolyte as a whole that is not one plain statement never fills (unchanged since 1.19.0)
 UNSPLIT_REFUSAL = "offered unsplit on several fields (the scientist splits it)"
+#: 1.30.0: THE ACID / BASE SAFETY CHECK of a split, in ONE place and kept small. The words a run's own FILE NAME uses for
+#: its medium (the file-name reader's ``electrolyte_or_medium`` token, compared without case) ...
+FILE_NAME_ACID_WORDS = frozenset({"acid", "acidic"})
+FILE_NAME_BASE_WORDS = frozenset({"base", "basic", "alkaline", "alk"})
+#: ... and the electrolyte formulas that are CLEARLY an acid or a base (as the split writes the name). A name on neither
+#: list gets no check (a bicarbonate, a buffer salt, a neutral salt such as KCl or Na2SO4).
+CLEAR_ACID_ELECTROLYTES = frozenset({"H2SO4", "HClO4", "HCl", "HNO3", "H3PO4", "HBr"})
+CLEAR_BASE_ELECTROLYTES = frozenset({"KOH", "NaOH", "LiOH", "CsOH", "RbOH", "NH4OH", "Ca(OH)2", "Sr(OH)2", "Ba(OH)2",
+                                     "Li2CO3", "Na2CO3", "K2CO3", "Cs2CO3"})
 #: 1.22.0 (fix round, the real-beamtime replay R2): a run's set-point from ONE potential token of its own file name, read by
 #: the file-name reader, which leaves it for review (see :data:`FILL_SETPOINT_NAME_RULE`). A deduction: yellow.
 FILL_SETPOINT_NAME_RULE_ID = "isaac.fill.setpoint_from_file_name.v1"
@@ -3516,7 +3525,8 @@ def fill_context(bundle: Mapping, decision_of: Mapping | None = None) -> dict:
         # 1.19.0 (DEC-97): the readings a reading fill may rest on, and every reading of a field for a run
         **(_reading_context(bundle, source_of, labels_by_run) if apply else {"checked": {}, "checked_inferred": {}, "ai_field": {},
                                                              "run_sources": {}, "target_of": {}, "knowledge": {},
-                                                             "knowledge_by_path": {}, "targets_at": {}}),
+                                                             "knowledge_by_path": {}, "targets_at": {},
+                                                             "medium_words": {}}),
         "source_of": source_of,
         # D3 / D5: each run's own sample labels, and whether the beamtime has exactly one sample
         "sample_labels": labels_by_run if apply else {},
@@ -3701,7 +3711,7 @@ def _reading_context(bundle: Mapping, source_of: Mapping, labels_by_run: Mapping
             targets_at.setdefault((rid, path), []).append(key)
     return {"checked": checked, "checked_inferred": checked_inferred, "ai_field": ai_field, "run_sources": run_sources,
             "target_of": target_of, "knowledge": knowledge, "knowledge_by_path": knowledge_by_path,
-            "targets_at": targets_at}
+            "targets_at": targets_at, "medium_words": run_medium_words(bundle)}
 
 
 def _readings_of(bundle: Mapping, decision_of: Mapping) -> dict[tuple[str | None, str], list[tuple[str, Any]]]:
@@ -4117,6 +4127,9 @@ def split_problem(i: Mapping, obj: Mapping, path: str, ctx: Mapping) -> str | No
     from .reading_tie import split_part
 
     rid = obj.get("run_id")
+    medium = medium_disagreement(got["name"], (ctx.get("medium_words") or {}).get(rid, ()))
+    if medium is not None:
+        return medium["reason"]
     value = i.get("proposed_value")
     decision_of = ctx.get("decision_of") or {}
     bundle = ctx.get("_bundle")
@@ -4143,6 +4156,148 @@ def split_problem(i: Mapping, obj: Mapping, path: str, ctx: Mapping) -> str | No
                 if d.get("decision") == "reject" or final is None or not _same_fill_value(other, final, part):
                     return f"{said} was answered otherwise for this run: one statement, so neither part fills"
     return None
+
+
+def electrolyte_class(name: Any) -> str | None:
+    """1.30.0: ``"acid"`` or ``"base"`` for a name on :data:`CLEAR_ACID_ELECTROLYTES` / :data:`CLEAR_BASE_ELECTROLYTES`,
+    else ``None`` (no check)."""
+    return "acid" if name in CLEAR_ACID_ELECTROLYTES else "base" if name in CLEAR_BASE_ELECTROLYTES else None
+
+
+def medium_word_class(word: Any) -> str | None:
+    """1.30.0: ``"acid"`` or ``"base"`` for a file name's medium word (:data:`FILE_NAME_ACID_WORDS`,
+    :data:`FILE_NAME_BASE_WORDS`), else ``None``."""
+    w = str(word or "").strip().casefold()
+    return "acid" if w in FILE_NAME_ACID_WORDS else "base" if w in FILE_NAME_BASE_WORDS else None
+
+
+def run_medium_words(bundle: Mapping) -> dict[str, list[tuple[str, str]]]:
+    """1.30.0: ``run_id -> [(word, file)]``: the medium word each run's OWN file names write, as the file-name reader
+    read it (a deterministic witness of an ``electrolyte_or_medium`` candidate cited at a file-name token), for the
+    acid / base safety check of a split (:func:`medium_disagreement`)."""
+    out: dict[str, list[tuple[str, str]]] = {}
+    for c in bundle.get("candidates") or ():
+        rid = c.get("run_id")
+        if not rid or c.get("statement_key") != "electrolyte_or_medium":
+            continue
+        for e in c.get("evidence") or ():
+            if (e.get("method") == "deterministic_parser" and str(e.get("locator") or "").casefold().startswith(
+                    ("filename", "file name")) and medium_word_class(e.get("literal_value")) is not None):
+                pair = (str(e.get("literal_value")), str(e.get("relative_path") or ""))
+                if pair not in out.setdefault(rid, []):
+                    out[rid].append(pair)
+    return out
+
+
+def medium_disagreement(name: Any, words: Sequence[tuple[str, str]]) -> dict | None:
+    """1.30.0: the acid / base safety check of a split: ``{word, file, name, said, reason}`` when the run's own file
+    name says ``acid`` and the split name is a clear base, or says ``base`` / ``alkaline`` and it is a clear acid; else
+    ``None`` (a consistent pair, or a name or word neither list holds)."""
+    kind = electrolyte_class(name)
+    if kind is None:
+        return None
+    for word, file in words:
+        other = medium_word_class(word)
+        if other is not None and other != kind:
+            said = "an acid" if kind == "acid" else "a base"
+            return {"word": word, "file": file, "name": name, "said": said,
+                    "reason": (f"the run's own file name says '{word}' ({file}), and the reading names {name}, {said}: "
+                               "they disagree, so neither the name nor the concentration fills (asked with both)")}
+    return None
+
+
+def electrolyte_disagreements(bundle: Mapping) -> dict[str, list[str]]:
+    """1.30.0: ``target id -> [sentence]`` for each electrolyte member target a split reading reached on a run whose
+    own file name says the other kind of medium (:func:`medium_disagreement`): what a question and the review page say
+    beside it, the file name's word and the reading, so the scientist sees why it is asked."""
+    words = run_medium_words(bundle)
+    if not words:
+        return {}
+    where = {("candidate", str(c.get("candidate_id"))): c.get("run_id") for c in bundle.get("candidates") or ()}
+    where.update({("missing_value", str(m.get("value_id"))): m.get("run_id") for m in bundle.get("missing_values") or ()})
+    out: dict[str, list[str]] = {}
+    for i in bundle.get("ai_interpretations") or ():
+        got = reading_split(i)
+        t = i.get("target") if isinstance(i, Mapping) else None
+        if got is None or not isinstance(t, Mapping):
+            continue
+        rid = where.get((str(t.get("kind")), str(t.get("id"))))
+        found = medium_disagreement(got["name"], words.get(rid, ()))
+        if found is None:
+            continue
+        where_read = ", ".join(str(x) for x in (i.get("source_path"), i.get("excerpt_locator")) if x)
+        sentence = (f"The file name {found['file']} says '{found['word']}', but a reading of "
+                    f"{where_read or 'the files'} says '{i.get('proposed_value')}' ({found['name']} is {found['said']}): "
+                    "they disagree, so the electrolyte is asked.")
+        if sentence not in out.setdefault(str(t.get("id")), []):
+            out[str(t.get("id"))].append(sentence)
+    return out
+
+
+def split_pair_problem(bundle: Mapping, kind: str, obj: Mapping, path: str, ctx: Mapping) -> str | None:
+    """1.30.0: ONE STATEMENT, BOTH MEMBERS. Why a part of a split electrolyte reading may not fill member ``path`` of
+    ``obj`` because of the OTHER member, else ``None``: the other member's own target for the same run (a candidate or
+    a missing value, whichever the run has) must end up holding the agreeing part — filled by any rule
+    (:func:`fill_rule_for`) or answered with it by the scientist. Whatever stops one member (a conflict, another reading,
+    a file value, a gate of its own) therefore stops both. Evaluated once per target per derivation (memoised in
+    ``ctx``); the other member's own check is not re-entered while this one runs."""
+    from .reading_tie import split_part
+
+    key = (kind, str(obj.get("candidate_id") if kind == "candidate" else obj.get("value_id")))
+    guard = ctx.setdefault("_split_guard", set())
+    if key in guard:
+        return None  # the outer evaluation of this very target decides
+    cache = ctx.setdefault("_split_pair", {})
+    if key in cache:
+        return cache[key]
+    readings = [i for i in (*((ctx.get("checked") or {}).get(key) or ()), *((ctx.get("checked_inferred") or {}).get(key) or ()))
+                if reading_split(i) is not None]
+    if not readings:
+        return None
+    value = readings[0].get("proposed_value")
+    rid = obj.get("run_id")
+    decision_of = ctx.get("decision_of") or {}
+    problem = None
+    guard.add(key)
+    try:
+        for other in ELECTROLYTE_MEMBERS:
+            if other == path:
+                continue
+            part = split_part(value, other)
+            said = f"the electrolyte's {other.rsplit('.', 1)[-1].replace('_', ' ')}"
+            held = False
+            for skey in (ctx.get("targets_at") or {}).get((rid, other), ()):
+                o = (ctx.get("target_of") or {}).get(skey)
+                if o is None:
+                    continue
+                d = (candidate_decision(bundle, o, decision_of, ctx.get("conflict_ids_of")) if skey[0] == "candidate"
+                     else decision_of.get(skey))
+                if d is not None:
+                    final = final_value(o.get("value") if skey[0] == "candidate" else None, d, o.get("readings"))
+                    held = held or (d.get("decision") not in NEUTRAL_DECISIONS and final is not None
+                                    and _same_fill_value(other, final, part))
+                    continue
+                got = fill_rule_for(bundle, skey[0], o, None, ctx)
+                held = held or (got is not None and _same_fill_value(other, got[1], part))
+            if not held:
+                problem = (f"{said} of the same statement cannot be filled for this run (it is asked, or there is no "
+                           "place for it): one statement, so neither part fills")
+                break
+    finally:
+        guard.discard(key)
+    cache[key] = problem
+    return problem
+
+
+def _pair_usable(bundle: Mapping, kind: str, obj: Mapping, path: str, ctx: Mapping,
+                 usable: list[Mapping]) -> list[Mapping]:
+    """1.30.0: ``usable`` without its split readings when :func:`split_pair_problem` stops them (a reading of the
+    member itself still fills as it always did)."""
+    if path not in ELECTROLYTE_MEMBERS or not any(reading_split(i) is not None for i in usable):
+        return usable
+    if split_pair_problem(bundle, kind, obj, path, ctx) is None:
+        return usable
+    return [i for i in usable if reading_split(i) is None]
 
 
 def split_block(readings: Sequence[Mapping], path: str | None) -> dict | None:
@@ -4392,6 +4547,9 @@ def _dissented_findings(bundle: Mapping, ctx: Mapping, decision_of: Mapping) -> 
                 continue
             if _target_dissents(bundle, key, obj, reading_value(i, obj.get("target_field_path")), ctx, decision):
                 out.add(_finding_key(i))
+            elif (got := reading_split(i)) is not None and medium_disagreement(
+                    got["name"], (ctx.get("medium_words") or {}).get(obj.get("run_id"), ())) is not None:
+                out.add(_finding_key(i))  # 1.30.0: a run's own file name says the other kind of medium: it dissents
     return out
 
 
@@ -4416,6 +4574,9 @@ def reading_fill_for(bundle: Mapping, kind: str, obj: Mapping, ctx: Mapping) -> 
     if not usable or fill_value_problem(path, value, obj.get("run_id"), ctx, [str(i.get("quote")) for i in readings]):
         return None
     if not _reading_target_open(bundle, kind, key, obj, value, ctx):
+        return None
+    usable = _pair_usable(bundle, kind, obj, path, ctx, usable)  # 1.30.0: one statement, both members
+    if not usable:
         return None
     return FILL_READING_STATED_RULE_ID, value, usable, split_block(usable, path)
 
@@ -4486,6 +4647,10 @@ def guess_refusal(bundle: Mapping, kind: str, obj: Mapping, ctx: Mapping) -> str
         return "a sample's own label or code is not its material"
     if not _reading_target_open(bundle, kind, key, obj, value, ctx):
         return "another reading, a file value or a disagreement of the sources stands against it"
+    usable = [i for i in readings if reading_scope_problem(i, obj, path, ctx) is None]
+    if path in ELECTROLYTE_MEMBERS and usable and all(reading_split(i) is not None for i in usable):
+        if (pair := split_pair_problem(bundle, kind, obj, path, ctx)) is not None:
+            return pair  # 1.30.0: one statement, both members
     return None
 
 
@@ -4498,6 +4663,9 @@ def reading_inferred_fill_for(bundle: Mapping, kind: str, obj: Mapping,
     key = (kind, str(obj.get("candidate_id") if kind == "candidate" else obj.get("value_id")))
     path = str(obj.get("target_field_path"))
     usable = [i for i in ctx["checked_inferred"][key] if reading_scope_problem(i, obj, path, ctx) is None]
+    usable = _pair_usable(bundle, kind, obj, path, ctx, usable)  # 1.30.0: one statement, both members
+    if not usable:
+        return None
     return FILL_READING_INFERRED_RULE_ID, reading_value(usable[0], path), usable, split_block(usable, path)
 
 

@@ -16,7 +16,17 @@ beamtime whose logbook states its electrolyte carried none. Now:
 * anything else (two solutes, no unit, a pH, a range, a word that is not a formula) is not split: asked, unsplit, with
   today's reason;
 * a decision always wins; the drafts carry both members with the quote and a derivation naming the split; the end
-  review and the review page show them; an in-situ record whose electrolyte is now filled no longer warns about it.
+  review and the review page show them; an in-situ record whose electrolyte is now filled no longer warns about it;
+* the real-beamtime shape (coordinator, 2 Dec 2026): the NAME slot is a parser candidate with no value whose file-name
+  literal is only ``base`` / ``acid`` (``electrolyte_or_medium``, needs_review) and the CONCENTRATION slot a missing
+  value: a split fills both, and BOTH STOP TOGETHER — whatever keeps one member from filling (a decision, a conflict,
+  another reading, a gate of its own) keeps the other unfilled too (``bundle.split_pair_problem``);
+* the ACID / BASE SAFETY CHECK: a run whose own file name says ``acid`` is never filled with a clear base (KOH, NaOH,
+  ...) nor one saying ``base`` with a clear acid (H2SO4, HClO4, ...): neither member fills, and the question and the
+  review page say the file name's word beside the reading. A consistent pair fills; a name on neither list is unchecked.
+
+The corpus's runs: run-001..003 are ``..._acid_...`` (a name candidate with the literal ``acid``), run-004..006
+``..._base_...`` (literal ``base``), run-007..009 ``..._alk_...`` (both members missing values, no literal read).
 """
 
 from __future__ import annotations
@@ -48,8 +58,11 @@ MEMO = "SYN_electrolyte_memo.txt"
 MODEL = "syn-reader-model"
 WHO = "SYN Quillfeather"
 BY = dict(by=WHO, orcid=None)
-RUN1 = "01_01_ZZ1_acid_after500Cycling_filter10_100mV"
-RUN2 = "02_01_ZZ1_acid_after500Cycling_filter10_200mV"
+RUN_A = "01_01_ZZ1_acid_after500Cycling_filter10_100mV"  # run-001: its file name says acid
+RUN_A2 = "02_01_ZZ1_acid_after500Cycling_filter10_200mV"  # run-002
+RUN_B = "04_02_ZZ2_base_after500Cycling_filter20_800mV"  # run-004: its file name says base
+RUN_B2 = "05_02_ZZ2_base_after400Cycling_filter20_800mV"  # run-005
+RUN_K = "06_03_ZZ3_alk_fresh_f30_900mV"  # run-007: no medium literal read (both members missing values)
 WHOLE = "context.electrochemistry.electrolyte"
 NAME = "context.electrochemistry.electrolyte.name"
 CONC = "context.electrochemistry.electrolyte.concentration_M"
@@ -58,7 +71,7 @@ CONC = "context.electrochemistry.electrolyte.concentration_M"
 MEMO_LINES = {
     1: "# SYNTHETIC FIXTURE -- NOT INSTRUMENT OUTPUT. Every value below is invented.",
     3: "In ALL synthetic experiments we used 0.1 M KOH from the same synthetic solution",
-    5: "the synthetic acid runs were measured in 1 mM NaOH (SYNTHETIC)",
+    5: "the synthetic base runs were measured in 1 mM NaOH (SYNTHETIC)",
     7: "the synthetic cell held 0.5 M H2SO4 for the acid runs (SYNTHETIC)",
     9: "the synthetic electrolyte was 0.1 M KOH + 0.1 M KCl",
     11: "the synthetic electrolyte was 0.1 KOH (SYNTHETIC)",
@@ -66,6 +79,8 @@ MEMO_LINES = {
     15: "synthetic runs used 0.1 mol·L⁻¹ KOH",
     17: "the synthetic electrolyte, 0.1 M NaOH, pH = 13",
     19: "the synthetic electrolyte was 0.1 M NaOH (SYNTHETIC)",
+    21: "In ALL synthetic experiments the cell held 0.1 M KCl (SYNTHETIC)",
+    23: "the synthetic acid sample ran in 0.5 M H2SO4 (SYNTHETIC)",
 }
 
 
@@ -82,7 +97,7 @@ def _name_deductions_off():
 def src(tmp_path_factory) -> Path:
     folder = tmp_path_factory.mktemp("split-src") / FOLDER
     shutil.copytree(SEMANTICS, folder)
-    (folder / MEMO).write_text("\n".join(MEMO_LINES.get(n, f"synthetic memo filler line {n}") for n in range(1, 22))
+    (folder / MEMO).write_text("\n".join(MEMO_LINES.get(n, f"synthetic memo filler line {n}") for n in range(1, 26))
                                + "\n", encoding="utf-8")
     return folder
 
@@ -117,7 +132,7 @@ def ungrouped(imported, tmp_path) -> Path:
     return target
 
 
-def _finding(value, line: int, *, path: str = WHOLE, runs=(RUN1,), strength="stated", quote: str | None = None) -> dict:
+def _finding(value, line: int, *, path: str = WHOLE, runs=(RUN_B,), strength="stated", quote: str | None = None) -> dict:
     return {"field_path": path, "value": value,
             "applies_to": {"scope": "runs", "runs": list(runs)} if runs else {"scope": "experiment"},
             "source": {"path": MEMO, "locator": f"line {line}"},
@@ -129,7 +144,7 @@ def _apply(bdir: Path, src: Path, *findings) -> dict:
                                     apply=True, root=src)
 
 
-def _value(b: dict, path: str, run_id: str = "run-001") -> dict:
+def _value(b: dict, path: str, run_id: str = "run-004") -> dict:
     """The missing value (else the candidate) of ``path`` for ``run_id``."""
     got = [m for m in b["missing_values"] if m["target_field_path"] == path and m["run_id"] == run_id
            and not B.is_answer_slot(m)]
@@ -250,8 +265,8 @@ def test_a_stated_whole_electrolyte_fills_its_name_and_concentration_green(bdir,
                                           "value": "0.1 M KOH", "member": member}
     assert name["fill"]["readings"] == [ri["interpretation_id"]] and conc["fill"]["readings"] == [rc["interpretation_id"]]
     # only the runs it names
-    assert _unfilled(_value(b, NAME, "run-002")) and _unfilled(_value(b, CONC, "run-002"))
-    # neither member is asked for run-001 any more
+    assert _unfilled(_value(b, NAME, "run-005")) and _unfilled(_value(b, CONC, "run-005"))
+    # neither member is asked for run-004 any more
     targets = {t["id"] for q in Q.consolidate(b)["questions"] for t in q.get("targets") or ()}
     assert _id(name) not in targets and _id(conc) not in targets
     # right after loading, both fills are counted, and as split
@@ -355,19 +370,28 @@ def test_an_agreeing_member_reading_fills_beside_the_split(bdir, src):
 
 def test_a_beamtime_reading_fills_every_run_as_any_beamtime_reading_of_the_electrolyte_does(bdir, src):
     """The electrolyte is no run-level field (``bundle.reading_run_level``): a beamtime reading fills it on every run,
-    as an unsplit-free reading of the name would."""
+    as a reading of the name itself would (KCl is on neither acid/base list, so no run's file name is checked)."""
     assert not B.reading_run_level(NAME, {"one_sample": False}) and not B.reading_run_level(CONC, {"one_sample": False})
-    _apply(bdir, src, _finding("0.1 M KOH", 3, runs=()))
+    _apply(bdir, src, _finding("0.1 M KCl", 21, runs=()))
     b = M.load(bdir)
     for r in ("run-001", "run-004", "run-007", "run-009"):
-        assert _green(_value(b, NAME, r), "KOH") and _green(_value(b, CONC, r), 0.1)
+        assert _green(_value(b, NAME, r), "KCl") and _green(_value(b, CONC, r), 0.1)
     assert B.validate_bundle(b) == []
 
 
 def test_one_dissenting_run_stops_a_whole_beamtime_reading(bdir, src):
-    _apply(bdir, src, _finding("0.1 M KOH", 3, runs=()), _finding("0.5 M H2SO4", 7, runs=(RUN2,)))
+    _apply(bdir, src, _finding("0.1 M KCl", 21, runs=()), _finding("0.5 M H2SO4", 23, runs=(RUN_A2,)))
     b = M.load(bdir)
-    for r in ("run-001", "run-002", "run-007"):
+    for r in ("run-001", "run-002", "run-004", "run-007"):
+        assert _unfilled(_value(b, NAME, r)) and _unfilled(_value(b, CONC, r))
+
+
+def test_a_beamtime_base_line_that_acid_named_runs_contradict_fills_none(bdir, src):
+    """D6 with the acid / base check: "In ALL experiments we used 0.1 M KOH" is contradicted by the runs whose own file
+    names say acid, so the beamtime finding fills NONE of its targets (not even the base runs): asked."""
+    _apply(bdir, src, _finding("0.1 M KOH", 3, runs=()))
+    b = M.load(bdir)
+    for r in ("run-001", "run-004", "run-007"):
         assert _unfilled(_value(b, NAME, r)) and _unfilled(_value(b, CONC, r))
 
 
@@ -409,7 +433,30 @@ def test_an_answer_that_differs_from_one_part_stops_the_other(bdir, src):
 # --- the drafts, the review, the page, the in-situ warning ----------------------------------------------------------------
 
 
-def _answer_the_required(bdir: Path, environment: str = "ex_situ") -> None:
+def _confirm_run_group(bdir: Path, run_id: str = "run-004") -> str:
+    """The proposed group holding ``run_id`` in a GROUPED bundle (the naming settled), with a processed curve: its id."""
+    import hashlib
+
+    b = M.load(bdir)
+    run = next(r for r in b["runs"] if r["run_id"] == run_id)
+    g = next(g for g in b["record_groups"] if run["run_key"] in g["member_run_keys"])
+    (bdir / "processing").mkdir(exist_ok=True)
+    spec = bdir / "processing" / "split_norm.txt"
+    spec.write_text("# SYNTHETIC\n" + "\n".join(f"{1000 + 5 * i} {min(1.0, i / 10):.3f}" for i in range(21)) + "\n")
+    b["processing_results"].append(
+        {"result_id": "p1", "group_id": g["group_id"], "protocol_id": "isaac.xas.synthetic", "protocol_version": "0.1",
+         "protocol_status": "draft_unreviewed", "source": "isaac_protocol",
+         "inputs": [{"source_id": run["scans"][0]["source_id"], "scan": 1, "channel": "vortDT"}],
+         "steps": [{"step": "normalize", "params": {}, "outcome": {}, "flags": []}],
+         "outputs": {"files": [{"role": "normalized_spectrum", "relative_path": "processing/split_norm.txt",
+                                "sha256": hashlib.sha256(spec.read_bytes()).hexdigest()}],
+                     "e0_eV": 1012.0, "edge_step": 1.0, "points": 21},
+         "qc": {"metrics": {}, "verdict": "pass"}, "comparison": None, "state": "candidate_extracted"})
+    M.save_bundle(bdir, b)
+    return g["group_id"]
+
+
+def _answer_the_required(bdir: Path, environment: str = "ex_situ", gid: str = "g1", run_id: str = "run-004") -> None:
     b = M.load(bdir)
 
     def miss(path, run_id):
@@ -418,35 +465,38 @@ def _answer_the_required(bdir: Path, environment: str = "ex_situ") -> None:
     def cand(path, run_id):
         return next(c["candidate_id"] for c in b["candidates"] if c["target_field_path"] == path and c["run_id"] == run_id)
 
-    M.decide(bdir, target_ids=["g1"], decision="confirm", value=None, **BY)
+    M.decide(bdir, target_ids=[gid], decision="confirm", value=None, **BY)
     M.decide(bdir, target_ids=["p1"], decision="approve", value=None, qc_status="valid", **BY)
-    M.decide(bdir, target_ids=[cand("sample.material.name", "run-001")], decision="correct", value="ZZ1 synthetic", **BY)
+    M.decide(bdir, target_ids=[cand("sample.material.name", run_id)], decision="correct", value="ZZ2 synthetic", **BY)
     M.decide(bdir, target_ids=[cand("system.technique", None)], decision="correct", value="HERFD-XAS", **BY)
     for path, value in [("attribution.produced_by.group", "SYN group"),
                         ("attribution.produced_by.organization", "SYN University")]:
         M.decide(bdir, target_ids=[miss(path, None)], decision="correct", value=value, **BY)
     for path, value in [("sample.sample_form", "pellet"), ("context.environment", environment),
                         ("context.temperature_K", 298.0)]:
-        M.decide(bdir, target_ids=[miss(path, "run-001")], decision="correct", value=value, **BY)
+        M.decide(bdir, target_ids=[miss(path, run_id)], decision="correct", value=value, **BY)
 
 
-def _built(ungrouped: Path, src: Path, *, environment: str = "ex_situ", strength: str = "stated") -> dict:
-    _add_group(ungrouped)
-    _answer_the_required(ungrouped, environment)
-    _reject_local_starts(ungrouped, "run-001")
-    # the logbook's beamtime-wide line ("In ALL ... experiments"): a beamtime reading, which needs no naming to reach a run
-    _apply(ungrouped, src, _finding("0.1 M KOH", 3, strength=strength, runs=()))
-    return R.build_records(ungrouped)
+def _built(bdir: Path, src: Path, *, environment: str = "ex_situ", strength: str = "stated") -> str:
+    """run-004 (file name: base; name a candidate with no value, concentration a missing value) in its own confirmed
+    group, read "0.1 M KOH" for that run: the group's id, records built."""
+    gid = _confirm_run_group(bdir)
+    _answer_the_required(bdir, environment, gid)
+    _reject_local_starts(bdir, "run-004")
+    _apply(bdir, src, _finding("0.1 M KOH", 3, strength=strength))
+    R.build_records(bdir)
+    return gid
 
 
-def test_the_draft_carries_both_members_with_the_quote_and_the_split(ungrouped, src, fake_upstream_env):
+def test_the_draft_carries_both_members_with_the_quote_and_the_split(bdir, src, fake_upstream_env):
     from isaac_records.draft_validator import validate_draft
     from isaac_records.export import export_draft
 
-    _built(ungrouped, src)
-    b = M.load(ungrouped)
+    gid = _built(bdir, src)
+    b = M.load(bdir)
+    assert _kind(_value(b, NAME)) == "candidate" and _kind(_value(b, CONC)) == "missing_value"  # the real shape
     assert _green(_value(b, NAME), "KOH") and _green(_value(b, CONC), 0.1)
-    draft = json.loads((ungrouped / "drafts" / "g1.draft.json").read_text())
+    draft = json.loads((bdir / "drafts" / f"{gid}.draft.json").read_text())
     for path, value in ((NAME, "KOH"), (CONC, 0.1)):
         env = draft["fields"][path]
         assert env["value"] == value and env["status"] == "inferred"
@@ -465,9 +515,9 @@ def test_the_draft_carries_both_members_with_the_quote_and_the_split(ungrouped, 
     assert B.FILL_ELECTROLYTE_SPLIT_RULE_ID in json.dumps(result.sidecar)
 
 
-def test_the_end_review_lists_both_with_the_quote(ungrouped, src):
-    _built(ungrouped, src)
-    out = RV.review(ungrouped)
+def test_the_end_review_lists_both_with_the_quote(bdir, src):
+    _built(bdir, src)
+    out = RV.review(bdir)
     rows = {f["path"]: f for f in out["fields"]}
     assert NAME in rows and CONC in rows, sorted(rows)
     for path, value in ((NAME, "KOH"), (CONC, 0.1)):
@@ -484,17 +534,19 @@ def _portal(record):
             "verdict": "publish"}
 
 
-def test_a_split_guess_is_counted_as_a_guess_in_the_review_and_the_final_check(ungrouped, src, fake_upstream_env):
-    _built(ungrouped, src, strength="inferred")
-    out = RV.review(ungrouped)
+def test_a_split_guess_is_counted_as_a_guess_in_the_review_and_the_final_check(bdir, src, fake_upstream_env):
+    gid = _built(bdir, src, strength="inferred")
+    out = RV.review(bdir)
     rows = {f["path"]: f for f in out["fields"]}
     for path in (NAME, CONC):
         [v] = rows[path]["values"]
         assert v["kind"] == "guess" and v["colour"] == B.COLOUR_YELLOW and v["witness"]["quote"] == MEMO_LINES[3]
-    records = ungrouped.parent / "records"
-    res = R.export_records(ungrouped, records, run_portal=_portal)
-    assert not res["refused"] and res["exported"], res["refused"]
-    check = RV.final_check(records, ungrouped)
+    records = bdir.parent / "records"
+    # the corpus's other base runs make run-004's record look like theirs (the local completeness gate holds it): the
+    # scientist's export-anyway, as the skill records it
+    res = R.export_records(bdir, records, run_portal=_portal, allow_indistinguishable=True, by=WHO)
+    assert gid in {r["group_id"] for r in res["exported"]}, res["refused"]
+    check = RV.final_check(records, bdir)
     mine = {i["path"]: i for i in check["items"] if i["path"] in (NAME, CONC)}
     assert set(mine) == {NAME, CONC}
     assert (mine[NAME]["value"], mine[CONC]["value"]) == ("KOH", 0.1)
@@ -506,27 +558,187 @@ def test_a_split_guess_is_counted_as_a_guess_in_the_review_and_the_final_check(u
     assert check["values"] == check["guesses"] + check["deductions"] + check.get("unknown", 0)
 
 
-def test_the_review_page_shows_the_electrolyte_with_its_quote(ungrouped, src):
-    _built(ungrouped, src)
-    page = RP.render_page(RP.page_data(ungrouped))
+def test_the_review_page_shows_the_electrolyte_with_its_quote(bdir, src):
+    _built(bdir, src)
+    page = RP.render_page(RP.page_data(bdir))
     assert "KOH" in page and "0.1 M KOH from the same synthetic solution" in page
 
 
-def test_an_in_situ_record_whose_electrolyte_is_filled_no_longer_warns_about_it(ungrouped, src):
-    _add_group(ungrouped)
-    _answer_the_required(ungrouped, "in_situ")
-    _reject_local_starts(ungrouped, "run-001")
-    b = M.load(ungrouped)
+@pytest.mark.parametrize("environment", ["in_situ", "operando"])
+def test_an_in_situ_record_whose_electrolyte_is_filled_no_longer_warns_about_it(bdir, src, environment):
+    gid = _confirm_run_group(bdir)
+    _answer_the_required(bdir, environment, gid)
+    _reject_local_starts(bdir, "run-004")
+    b = M.load(bdir)
     for path, value in ((B.CONTROL_MODE_PATH, "potentiostatic"), ("context.electrochemistry.cell_type", "h_cell")):
-        target = next(m["value_id"] for m in b["missing_values"] if m["target_field_path"] == path and m["run_id"] == "run-001")
-        M.decide(ungrouped, target_ids=[target], decision="correct", value=value, **BY)
-    before = [w for w in R.build_records(ungrouped)["warnings"] if w["code"] == R.IN_SITU_WARNING]
+        target = next(m["value_id"] for m in b["missing_values"] if m["target_field_path"] == path and m["run_id"] == "run-004")
+        M.decide(bdir, target_ids=[target], decision="correct", value=value, **BY)
+    mine = lambda built: [w for w in built.get("warnings") or () if w["code"] == R.IN_SITU_WARNING and w["group_id"] == gid]
+    before = mine(R.build_records(bdir))
     assert len(before) == 1 and "electrolyte" in before[0]["text"]
-    _apply(ungrouped, src, _finding("0.1 M KOH", 3, runs=()))
-    after = [w for w in R.build_records(ungrouped).get("warnings") or () if w["code"] == R.IN_SITU_WARNING]
-    assert after == []  # electrolyte, cell type and control mode all carried: nothing what it was measured in is absent
-    draft = json.loads((ungrouped / "drafts" / "g1.draft.json").read_text())
+    _apply(bdir, src, _finding("0.1 M KOH", 3))
+    assert mine(R.build_records(bdir)) == []  # electrolyte, cell type and control mode all carried
+    draft = json.loads((bdir / "drafts" / f"{gid}.draft.json").read_text())
     assert draft["fields"][NAME]["value"] == "KOH" and draft["fields"][CONC]["value"] == 0.1
+
+
+# --- the real-beamtime shape: a name CANDIDATE (file-name literal only) beside a concentration MISSING VALUE -----------
+
+
+def _is_the_real_shape(b: dict, run_id: str, word: str) -> None:
+    name, conc = _value(b, NAME, run_id), _value(b, CONC, run_id)
+    assert _kind(name) == "candidate" and name["value"] is None and name["observed_literals"] == [word]
+    assert name["statement_key"] == "electrolyte_or_medium" and name["extracted_state"] == B.STATE_NEEDS_REVIEW
+    assert (name["state_basis"]["proposable"], name["readings"]) == (False, [])
+    assert _kind(conc) == "missing_value"
+
+
+def test_the_name_candidate_with_only_a_base_literal_fills_beside_the_concentration_missing_value(bdir, src):
+    _is_the_real_shape(M.load(bdir), "run-004", "base")
+    _apply(bdir, src, _finding("0.1 M KOH", 3), _finding("1 mM NaOH", 5, runs=(RUN_B2,)))
+    b = M.load(bdir)
+    assert _green(_value(b, NAME, "run-004"), "KOH") and _green(_value(b, CONC, "run-004"), 0.1)
+    assert _green(_value(b, NAME, "run-005"), "NaOH") and _green(_value(b, CONC, "run-005"), 0.001)
+    assert B.validate_bundle(b) == []
+    # and as a guess, the same
+    _apply(bdir, src, _finding("0.1 M KOH", 13, runs=(RUN_B,), strength="inferred"))  # agrees: still green (stated)
+    assert _green(_value(M.load(bdir), NAME, "run-004"), "KOH")
+
+
+def test_an_inferred_split_fills_the_candidate_shape_as_guesses(bdir, src):
+    _apply(bdir, src, _finding("0.1 M KOH", 3, strength="inferred"))
+    b = M.load(bdir)
+    assert _guess(_value(b, NAME), "KOH") and _guess(_value(b, CONC), 0.1)
+
+
+def test_a_consistent_acid_fills_the_acid_runs_candidate_shape(bdir, src):
+    _is_the_real_shape(M.load(bdir), "run-001", "acid")
+    _apply(bdir, src, _finding("0.5 M H2SO4", 23, runs=(RUN_A,)))
+    b = M.load(bdir)
+    assert _green(_value(b, NAME, "run-001"), "H2SO4") and _green(_value(b, CONC, "run-001"), 0.5)
+
+
+# --- the acid / base safety check -------------------------------------------------------------------------------------
+
+
+def test_the_lists_are_small_explicit_and_in_one_place():
+    assert {"KOH", "NaOH", "LiOH", "CsOH", "K2CO3"} <= B.CLEAR_BASE_ELECTROLYTES
+    assert {"H2SO4", "HClO4", "HCl", "HNO3", "H3PO4"} <= B.CLEAR_ACID_ELECTROLYTES
+    assert not B.CLEAR_ACID_ELECTROLYTES & B.CLEAR_BASE_ELECTROLYTES
+    assert len(B.CLEAR_ACID_ELECTROLYTES) <= 10 and len(B.CLEAR_BASE_ELECTROLYTES) <= 15
+    assert B.FILE_NAME_ACID_WORDS == {"acid", "acidic"} and {"base", "alkaline"} <= B.FILE_NAME_BASE_WORDS
+    for name in ("KHCO3", "KCl", "Na2SO4", "K2HPO4"):  # not clearly one or the other: never checked
+        assert B.electrolyte_class(name) is None
+    # every listed name is one the split can give
+    assert all(T.electrolyte_split(f"0.1 M {n}") is not None for n in B.CLEAR_ACID_ELECTROLYTES | B.CLEAR_BASE_ELECTROLYTES)
+    assert B.medium_disagreement("KOH", [("acid", "f")])["said"] == "a base"
+    assert B.medium_disagreement("H2SO4", [("Base", "f")])["said"] == "an acid"
+    assert B.medium_disagreement("KOH", [("base", "f")]) is None and B.medium_disagreement("KCl", [("acid", "f")]) is None
+
+
+@pytest.mark.parametrize("value, line, run, run_id, word", [
+    ("0.1 M KOH", 3, RUN_A, "run-001", "acid"),        # an acid-named run read as a base
+    ("0.5 M H2SO4", 23, RUN_B, "run-004", "base"),     # a base-named run read as an acid
+])
+def test_a_file_name_that_says_the_other_kind_of_medium_stops_both_members(bdir, src, value, line, run, run_id, word):
+    _apply(bdir, src, _finding(value, line, runs=(run,)))
+    b = M.load(bdir)
+    name, conc = _value(b, NAME, run_id), _value(b, CONC, run_id)
+    assert _unfilled(name) and _unfilled(conc)
+    ctx = B.fill_context(b)
+    for o, path in ((name, NAME), (conc, CONC)):
+        problem = B.reading_scope_problem(_readings_of(b, o)[0], o, path, ctx)
+        assert problem and f"'{word}'" in problem and "neither" in problem
+    # the question says the file name's word beside the reading, and asks both members
+    qs = [q for q in Q.consolidate(b)["questions"] if {_id(name), _id(conc)} & {t["id"] for t in q.get("targets") or ()}]
+    said = [s for q in qs for s in q.get("electrolyte_disagreements") or ()]
+    assert said and all(f"says '{word}'" in s and value in s for s in said)
+    assert any(f"says '{word}'" in q["text"] for q in qs)
+    targets = {t["id"] for q in qs for t in q.get("targets") or ()}
+    assert {_id(name), _id(conc)} <= targets
+
+
+def test_the_review_page_shows_the_file_names_word_beside_the_reading(bdir, src):
+    from isaac_api.local_import import review_decisions as RD
+
+    _apply(bdir, src, _finding("0.1 M KOH", 3, runs=(RUN_A,)))
+    b = M.load(bdir)
+    qs = Q.consolidate(b)["questions"]
+    decisions = RD.question_decisions(b, qs, [])
+    shown = [e for d in decisions for e in d["evidence"] if e["label"] == "The file name and the reading disagree"]
+    assert shown and "says 'acid'" in shown[0]["text"] and "0.1 M KOH" in shown[0]["text"]
+
+
+def test_a_name_on_neither_list_is_not_checked(bdir, src):
+    _apply(bdir, src, _finding("0.1 M KCl", 21, runs=(RUN_A,)))
+    b = M.load(bdir)
+    assert _green(_value(b, NAME, "run-001"), "KCl") and _green(_value(b, CONC, "run-001"), 0.1)
+
+
+def test_a_run_with_no_medium_word_is_not_checked(bdir, src):
+    _apply(bdir, src, _finding("0.1 M KOH", 3, runs=(RUN_K,)))
+    b = M.load(bdir)
+    assert _green(_value(b, NAME, "run-007"), "KOH") and _green(_value(b, CONC, "run-007"), 0.1)
+
+
+# --- both members stop together, across a candidate and a missing value ------------------------------------------------
+
+
+@pytest.mark.parametrize("hold", [NAME, CONC])
+def test_a_deferred_member_stops_the_other_member(bdir, src, hold):
+    """The scientist defers ONE member (a decision that states no value): it cannot fill, so the other does not either,
+    whichever of the two is the candidate and which the missing value."""
+    b = M.load(bdir)
+    M.decide(bdir, target_ids=[_id(_value(b, hold))], decision="defer", value=None, **BY)
+    _apply(bdir, src, _finding("0.1 M KOH", 3))
+    b = M.load(bdir)
+    other = CONC if hold == NAME else NAME
+    o = _value(b, other)
+    assert _unfilled(o) and _unfilled(_value(b, hold))
+    ctx = B.fill_context(b)
+    problem = B.split_pair_problem(b, _kind(o), o, other, ctx)
+    assert problem and "neither part fills" in problem
+    # after loading, the reason is said for the member that waits
+    assert B.validate_bundle(b) == []
+
+
+def test_a_conflict_on_the_name_candidate_stops_the_concentration(bdir, src):
+    """A disagreement of the sources about the NAME (a conflict naming its candidate) keeps the name asked; before the
+    fix the concentration, a missing value, still filled. Now neither does."""
+    _apply(bdir, src, _finding("0.1 M KOH", 3))
+    b = M.load(bdir)
+    name = _value(b, NAME)
+    assert _green(name, "KOH") and _green(_value(b, CONC), 0.1)
+    b["candidates"][b["candidates"].index(name)]["extracted_state"] = B.STATE_CONFLICTING  # in memory, re-derived
+    got = B.apply_derivations(json.loads(json.dumps(b)))
+    assert _unfilled(_value(got, NAME)) and _unfilled(_value(got, CONC))
+
+
+def test_an_open_second_name_reading_of_the_run_stops_the_concentration(bdir, src):
+    """Another candidate of the name for the same run with no value (what a second reader of the run's names gives) is
+    a dissent of the name: the name is asked, and so the concentration."""
+    _apply(bdir, src, _finding("0.1 M KOH", 3))
+    b = M.load(bdir)
+    name = _value(b, NAME)
+    twin = json.loads(json.dumps(name))
+    twin["candidate_id"] = "cand-9999"
+    twin["engine_candidate_id"] = name["engine_candidate_id"] + "#second"
+    for i, e in enumerate(twin["evidence"]):
+        e["evidence_id"] = f"cand-9999.e{i + 1:03d}"
+    twin.pop("fill", None)
+    b["candidates"].append(twin)
+    got = B.apply_derivations(json.loads(json.dumps(b)))
+    assert _unfilled(next(c for c in got["candidates"] if c["candidate_id"] == name["candidate_id"]))
+    assert _unfilled(_value(got, CONC))
+
+
+def test_both_fill_when_nothing_stops_either(bdir, src):
+    _apply(bdir, src, _finding("0.1 M KOH", 3))
+    b = M.load(bdir)
+    ctx = B.fill_context(b)
+    for path in (NAME, CONC):
+        o = _value(b, path)
+        assert B.split_pair_problem(b, _kind(o), o, path, ctx) is None
 
 
 # --- an older bundle ----------------------------------------------------------------------------------------------------

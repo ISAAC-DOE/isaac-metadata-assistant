@@ -1374,6 +1374,10 @@ def _why_reading_not_filled(bundle: Mapping, ctx: Mapping, kind: str, obj: Mappi
             return WAITS_ON_COUNTER
         if scope:
             return scope
+    if path in B.ELECTROLYTE_MEMBERS and any(B.reading_split(r) is not None for r in stated):
+        pair = B.split_pair_problem(bundle, kind, obj, path, ctx)  # 1.30.0: one statement, both members
+        if pair:
+            return pair
     # 1.30.0: a split electrolyte reading is compared by the part it states for this member (bundle.reading_value)
     values = {json.dumps(B.reading_value(r, path), sort_keys=True, default=str) for r in readings}
     if len(values) > 1:

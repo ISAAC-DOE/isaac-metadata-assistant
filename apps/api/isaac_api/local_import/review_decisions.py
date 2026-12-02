@@ -236,6 +236,10 @@ def question_decisions(bundle: Mapping, questions: Sequence[Mapping], records: S
         evidence = _context_evidence(qs)
         if (sug := _suggestion_evidence(q0)) is not None:
             evidence.insert(0, sug)
+        disagree = list(dict.fromkeys(s for q in qs for s in q.get("electrolyte_disagreements") or ()))
+        if disagree:
+            # 1.30.0: the run's own file name and the reading disagree about the electrolyte (acid against base)
+            evidence.insert(0, _evidence("The file name and the reading disagree", text=" ".join(disagree[:3])))
         if (k := _known_evidence(known)) is not None:
             evidence.append(k)
         earlier = list(dict.fromkeys(str(q["earlier_answers_statement"]) for q in qs if q.get("earlier_answers_statement")))
