@@ -2102,6 +2102,9 @@ value moves; the taken block is held to this build's derivation from a 1.27.0 la
     acquisition's own record (headers, exports, the `#F` line and the macro are one chain), the logbook (its note for
     that file writing the reading's words) — agree on one reading and the other has one kind only, not among them. The
     note says "I took X: ... say so; ... said Y"; the conflict stays open and shown. An even split is asked.
+  - `isaac.fill.filter_by_i0_rate.v1` (1.30.0, loop 2 of the 2 Dec 2026 audit): a filter disagreement the group's
+    basis reads two ways (the grouping used no one reading) is settled by `common_sense.filter_rate_rule`, below; the
+    note names the filter the curve's scans record and the rates it rests on.
   - `isaac.group.duplicate_number_distinct_names.v1`: a deduced file number two runs share whose names differ in the
     rest holds neither group (both kept, the number named); the same name apart from the number is still asked.
   - `isaac.group.logbook_remark_kept.v1`: a logbook remark that something went wrong (a row's Notes cell such as
@@ -2427,6 +2430,36 @@ fills yellow and goes to the end review; ask only what cannot be inferred or is 
   (`labels.label_questions`): a question whose every proposed group fills drops out of the open list (it is still
   found by id, with `filled_groups` and each such proposal marked `filled_by_rule`), and any answer to it (confirm,
   correct, reject) replaces the fill. A bulk confirm records every fill as the scientist's answer.
+- **The filter by the I0 count rate** (`bundle.FILL_FILTER_RATE_RULE_ID` = `isaac.fill.filter_by_i0_rate.v1`, 1.30.0,
+  loop 2 of the 2 Dec 2026 audit; yellow, a deduction; in `LABEL_FILL_RULES`, `COMMON_SENSE_NOTE_RULES`, `fill.rule_id`'s
+  and the `common_sense` note's enums; same format, same rule set). Measured on a real BL15-2 beamtime: one fact (the
+  filter of a few runs) was asked four ways, a `condition_label` question for files named `filter35` whose every scan
+  header records the filter motor at 20, and three `resolve_conflict` questions for runs whose last scans (never merged
+  into the curve) moved the filter. The filter sits before I0 there, so the I0 count rate per second at one I0 gain
+  separates the settings about six times. `common_sense.filter_rate_rule(bundle, conflict)` settles ONE filter
+  disagreement, and refuses (today's behaviour: asked) unless every condition holds:
+  - the disagreement's runs have a usable processed curve (`common_sense.measured_view`: the approved result, else the
+    latest usable one), and every scan the curve is made from (`acquisition.scans[].kept`) states one filter in its
+    header, one I0 gain and an I0 count rate (`i0_per_s`); that filter is the value, always the curve's own recording;
+  - **the cluster** (`common_sense.filter_rate_clusters`): this beamtime's runs whose file name states exactly one
+    filter, whose every listed scan records that filter at one gain, and which no filter disagreement names, each
+    counted once by its median rate. The value's cluster at the same gain holds `FILTER_RATE_MIN_RUNS` (2) runs or
+    more, and the curve's median rate is within `FILTER_RATE_MATCH` (15%) of its median and of no other cluster's;
+  - every other reading that claims the curve's scans (a file name, a header of a kept scan, a reading no scan number
+    can be read for) names a filter whose own cluster at that gain holds 2 runs or more and reads at least
+    `FILTER_RATE_SEPARATION` (2) times away; a reading ONLY headers of scans the curve is not made from state (the
+    scan number from the locator's `(scan N)` or the export's `_NNN.dat`) is named in the reason, not weighed;
+  - the scientist decided nothing on the disagreement (any decision, a reject or defer included, is theirs).
+  Where it holds: the group whose basis read the filter two ways is no longer held by it (a `common_sense` note on its
+  taken block, the conflict still open and shown); the filter label fills `system.configuration.beam_attenuator`
+  (`said.by_rate`: the conflict ids and the reason), including a filter a standing rule took over a file name's
+  (`said.overruled`), so the label question and the conflict's question no longer hold the record (the completeness
+  gate counts the fill as in the record); the reason, quoted in the record's note and the end review, says "I took
+  filter N: every scan the record's curve is made from (scan(s) ...) records filter N in its header, and their I0
+  count rate (R per s at I0 gain G) is within 15% of this beamtime's runs whose file name and headers both say filter
+  N (M per s, median of K runs); such runs at filter X read ... times apart, so the reading filter X does not fit;
+  scan(s) ... record filter Y, but the curve is not made from them". A bundle with no processed curve reads exactly as
+  before.
 - **A bare cycling number by its evidence** (`bundle.FILL_CONDITION_LABEL_EVIDENCE_RULE_ID` =
   `isaac.fill.condition_label_by_evidence.v1`, yellow, a deduction; `bundle.LABEL_FILL_RULES` holds both label rules).
   A history token whose number is bare (`after1500Cycling`) is asked because the token does not say mV or cycles. The

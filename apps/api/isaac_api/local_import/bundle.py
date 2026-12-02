@@ -248,6 +248,10 @@ FORMAT_ID = "isaac.local-import-bundle"
 #: fill a label slot a save adds for them (``labels.take_slots``) and are not asked; a bare cycling number fills only when
 #: the beamtime's other lines all read it one way (:data:`FILL_CONDITION_LABEL_EVIDENCE_RULE_ID`), and a split or a
 #: disagreement is still asked. The schema's rule enum gains the id (same version, same rule set).
+#: Also 1.30.0 (loop 2 of the 2 Dec 2026 audit): THE FILTER BY THE I0 COUNT RATE (:data:`FILL_FILTER_RATE_RULE_ID`,
+#: yellow): a filter disagreement whose curve's scans state one filter, and whose I0 count rate matches this beamtime's
+#: runs that agree on it and is far from every other reading's, fills the filter label and is a ``common_sense`` note on
+#: the group's taken block; the schema's two rule enums gain the id (same version, same rule set).
 #: Also 1.30.0: THE TAKEN BLOCKS ARE HELD TO THE 1.30.0 DERIVATION (:data:`TAKEN_REVISED_AT`, the remark decisions of
 #: 2 Dec 2026): ``logbook_inferred_note_applied`` is no longer a hard curve flag, and more phrases recognise a logbook
 #: remark, so a 1.27.0-1.29.0 label's stored ``taken_by_rule`` blocks are STALE, never INVALID, until its next write.
@@ -353,7 +357,9 @@ CHANGES_ADDED_IN: Mapping[str, str] = {
     "1.30.0": ("1.30.0: an electrolyte read as a whole, one plain statement, is split into name and concentration "
                "(isaac.fill.electrolyte_split.v1) and fills both as its reading would; a condition label proposed "
                "from the files fills yellow, not asked (isaac.fill.condition_label_proposed.v1; a bare cycling number "
-               "the beamtime's other lines all read one way, isaac.fill.condition_label_by_evidence.v1)"),
+               "the beamtime's other lines all read one way, isaac.fill.condition_label_by_evidence.v1); a filter "
+               "disagreement the I0 count rate settles takes the filter the curve's own scans record, yellow, not asked "
+               "(isaac.fill.filter_by_i0_rate.v1)"),
 }
 #: A field composed into a draft only beside another of the SAME run (interim decision for the
 #: set-point, pending domain-owner review; ``records.compose_group`` applies it). The CURRENT
@@ -926,6 +932,29 @@ CONDITION_WEIGHT_RULE = (
     "and the other reading has one kind only, not among them. The disagreement stays shown in the review; an even split "
     "is asked."
 )
+#: 1.30.0 (loop 2 of the 2 Dec 2026 audit): THE FILTER BY THE I0 COUNT RATE, a deduction, yellow
+#: (``common_sense.filter_rate_rule``). Measured on a real beamtime: files named filter35 whose curve's scan headers record
+#: the filter motor at 20, and runs whose other scans (never merged) moved the filter; I0 sits after the filter there,
+#: so the I0 count rate per second (same I0 gain) separates the settings by about six times. Thresholds below.
+FILL_FILTER_RATE_RULE_ID = "isaac.fill.filter_by_i0_rate.v1"
+#: the run's rate matches a setting when within this fraction of that setting's median rate ...
+FILTER_RATE_MATCH = 0.15
+#: ... every other reading's setting must read at least this factor away from it ...
+FILTER_RATE_SEPARATION = 2.0
+#: ... and each setting compared needs this many runs of the beamtime whose file name and scan headers both state it
+FILTER_RATE_MIN_RUNS = 2
+FILL_FILTER_RATE_RULE = (
+    f"{FILL_FILTER_RATE_RULE_ID}: a disagreement about the filter of a run (its file name against its scan headers, or "
+    "scan headers against each other) is settled, yellow, for the filter every scan the record's curve is made from "
+    "records in its header, and that filter fills system.configuration.beam_attenuator and holds the group no more, "
+    "when those scans state one filter and one I0 gain, their median I0 count rate per second is within "
+    f"{FILTER_RATE_MATCH:.0%} of the median of this beamtime's runs at that gain whose file name and scan headers both "
+    f"state that filter ({FILTER_RATE_MIN_RUNS} runs or more) and of no other filter's, and every other reading that "
+    "claims the record's scans (a file name, a header of a merged scan) names a filter whose own such runs, at the same "
+    f"gain and {FILTER_RATE_MIN_RUNS} or more, read at least {FILTER_RATE_SEPARATION:g} times away; a reading only the "
+    "headers of scans the curve is not made from state is shown, not weighed; never with no curve, two gains, too few "
+    "runs, a rate between settings, or any answer of the scientist on the filter, which replaces it."
+)
 DUPLICATE_NUMBER_RULE_ID = "isaac.group.duplicate_number_distinct_names.v1"
 DUPLICATE_NUMBER_RULE = (
     f"{DUPLICATE_NUMBER_RULE_ID}: a deduced file number two runs share, whose names differ in the rest, holds neither "
@@ -938,6 +967,7 @@ LOGBOOK_REMARK_RULE = (
     "remark that says to discard it is asked."
 )
 COMMON_SENSE_NOTE_RULES: Mapping[str, str] = {CONDITION_WEIGHT_RULE_ID: CONDITION_WEIGHT_RULE,
+                                              FILL_FILTER_RATE_RULE_ID: FILL_FILTER_RATE_RULE,  # 1.30.0
                                               DUPLICATE_NUMBER_RULE_ID: DUPLICATE_NUMBER_RULE,
                                               LOGBOOK_REMARK_RULE_ID: LOGBOOK_REMARK_RULE}
 #: the key of those notes in a taken group's block, and of a warned curve's warnings
@@ -981,7 +1011,8 @@ FILL_CONDITION_LABEL_EVIDENCE_RULE = (
     "call), over a wording taken from an answer, or over any decision on the slot."
 )
 #: 1.30.0: the rules a condition label's slot fills by (``labels.label_fill_for``)
-LABEL_FILL_RULES = frozenset({FILL_CONDITION_LABEL_RULE_ID, FILL_CONDITION_LABEL_EVIDENCE_RULE_ID})
+LABEL_FILL_RULES = frozenset({FILL_CONDITION_LABEL_RULE_ID, FILL_CONDITION_LABEL_EVIDENCE_RULE_ID,
+                              FILL_FILTER_RATE_RULE_ID})  # 1.30.0 (loop 2): the filter by the I0 count rate
 
 #: THE REGISTERED FILL RULES, ``rule id -> rule text``. A stored ``fill.rule_id`` outside it is refused by the schema.
 FILL_RULES: Mapping[str, str] = {
@@ -1007,6 +1038,7 @@ FILL_RULES: Mapping[str, str] = {
     FILL_ELECTROLYTE_FILE_WORD_RULE_ID: FILL_ELECTROLYTE_FILE_WORD_RULE,  # 1.30.0
     FILL_CONDITION_LABEL_RULE_ID: FILL_CONDITION_LABEL_RULE,
     FILL_CONDITION_LABEL_EVIDENCE_RULE_ID: FILL_CONDITION_LABEL_EVIDENCE_RULE,
+    FILL_FILTER_RATE_RULE_ID: FILL_FILTER_RATE_RULE,  # 1.30.0 (loop 2)
 }
 
 # --- one colour for every value (1.22.0, DEC-100) ----------------------------------------------------------------
@@ -1060,6 +1092,8 @@ FILL_RULE_COLOURS: Mapping[str, str] = {
     FILL_CONDITION_LABEL_RULE_ID: COLOUR_YELLOW,
     # 1.30.0: one-sided evidence read for a bare cycling number: a deduction, yellow
     FILL_CONDITION_LABEL_EVIDENCE_RULE_ID: COLOUR_YELLOW,
+    # 1.30.0 (loop 2): the filter the I0 count rate settles between readings: a deduction, yellow
+    FILL_FILTER_RATE_RULE_ID: COLOUR_YELLOW,
 }
 #: The rules whose fill is yellow because the rule DEDUCES the value (not a guess, not a read).
 DEDUCTION_RULES = frozenset(r for r, c in FILL_RULE_COLOURS.items() if c == COLOUR_YELLOW) - GUESS_RULES
@@ -7548,8 +7582,7 @@ REVIEW_RULES_BY_KIND: Mapping[str, frozenset] = {
                             FILL_READING_INFERRED_RULE_ID, FILL_SETPOINT_NAME_RULE_ID, FILL_CONTROL_MODE_RULE_ID,
                             FILL_OPERANDO_RULE_ID, FILL_KNOWLEDGE_RULE_ID} | ELECTROLYTE_WEIGHT_RULES | CARRY_RULES),
     "missing_value": frozenset({FILL_DOMAIN_RULE_ID, FILL_READING_STATED_RULE_ID, FILL_READING_INFERRED_RULE_ID,
-                                FILL_CONTROL_MODE_RULE_ID, FILL_KNOWLEDGE_RULE_ID, FILL_CONDITION_LABEL_RULE_ID,
-                                FILL_CONDITION_LABEL_EVIDENCE_RULE_ID}
+                                FILL_CONTROL_MODE_RULE_ID, FILL_KNOWLEDGE_RULE_ID} | LABEL_FILL_RULES
                                | ELECTROLYTE_WEIGHT_RULES | FOLDER_FILL_RULES | CARRY_RULES | COMMON_SENSE_FILL_RULES),
 }
 REVIEW_RULE_PATHS: Mapping[str, frozenset] = {
@@ -7576,6 +7609,7 @@ REVIEW_RULE_PATHS: Mapping[str, frozenset] = {
     FILL_CONDITION_LABEL_RULE_ID: frozenset({"sample.sample_id", "system.configuration.beam_attenuator",
                                              "context.electrochemistry.notes"}),
     FILL_CONDITION_LABEL_EVIDENCE_RULE_ID: frozenset({"context.electrochemistry.notes"}),
+    FILL_FILTER_RATE_RULE_ID: frozenset({"system.configuration.beam_attenuator"}),  # 1.30.0 (loop 2)
 }
 
 
