@@ -118,6 +118,21 @@ CURVES_ONE_BY_ONE_ASK = ("These curves' records carry a logbook remark that some
 WARNED_CURVES_ASK = ("These {n} curve{s} have a warning: say which to leave out (`isaac bundle decide <bundle_dir> "
                      "--target <result_id> --decision reject --by \"<your name>\"`, then review again), or \"looks "
                      "right\" keeps them.")
+#: loop 3 of the 2 Dec 2026 audit: what the review says of the curves a warning keeps out of their record
+CURVES_WAITING_ASK = ("{n} curve{s} {have} a warning, so {it_they} out of {its_their} record{s} and your one yes "
+                      "does not approve {them}: show each with its warning and its plot, and ask keep or leave out. Keep: "
+                      "`isaac bundle decide <bundle_dir> --target <result_id> --decision approve --qc-status "
+                      "<valid|compromised|failed> --by \"<your name>\"` (compromised or failed also needs --qc-note "
+                      "\"<what and why>\"); leave out: the same with --decision reject. Then review again.")
+
+
+def waiting_ask(n: int) -> str:
+    one = n == 1
+    return CURVES_WAITING_ASK.format(n=n, s="" if one else "s", have="has" if one else "have",
+                                     it_they="it stays" if one else "they stay", its_their="its" if one else "their",
+                                     them="it" if one else "them")
+
+
 #: 1.22.0 (DEC-100): the three parts of the listing, in order: (key, heading, which values)
 SECTIONS = (
     ("guesses", "Guesses — the skill's best reading, please check", "guess"),
@@ -454,7 +469,7 @@ def _acquisition_files(bundle: Mapping, run_ids: Iterable[str]) -> int:
     return len({(runs.get(rid) or {}).get("acquisition_source_id") for rid in run_ids if rid in runs} - {None})
 
 
-def _listing(bundle_dir: Path, bundle: Mapping, *, fields: Sequence[str] | None) -> dict:
+def _listing(bundle_dir: Path, bundle: Mapping, *, fields: Sequence[str] | None, optional: bool = False) -> dict:
     """What the review lists, composed NOW from the validated bundle (the drafts ``build-records`` wrote are compared
     with it). ``fields``: canonical paths (``canonical_field``), or ``None`` for every field. Refused (exit 2) when a
     named field is in no built record at all (a mistyped path), naming the fields that are."""
@@ -612,7 +627,10 @@ def _listing(bundle_dir: Path, bundle: Mapping, *, fields: Sequence[str] | None)
                            "values_total": sum(v["values"] for v in values),
                            "records_total": len({g for r in mine for g in r["groups"]})})
     # 1.23.0 (DEC-101): the groupings and curves a rule took, in the WHOLE listing only (a --field listing shows values)
-    groupings, curves = _taken_items(bundle, composed, labels) if wanted is None else ([], [])
+    # loop 3 of the 2 Dec 2026 audit: ONE selection (``curve_selection``) for the listing, its counts, the page and the yes
+    sel = (curve_selection(bundle, composed, labels) if wanted is None else
+           {"groupings": [], "curves": [], "yes": [], "yes_warned": [], "remarked": [], "waiting": []})
+    groupings, curves = sel["groupings"], sel["curves"]
     # 2 Dec 2026 (remark_review): the remarks still open, one decision per remark over every record it is on
     remark_rows = [c.pop("_remark_row") for c in curves if c.get("_remark_row")]
     for c in curves:
@@ -630,6 +648,9 @@ def _listing(bundle_dir: Path, bundle: Mapping, *, fields: Sequence[str] | None)
             "changed_since": [{**c, "listed": c["id"] in listed} for c in changed],
             "scan_decisions": _scan_decisions(bundle, [gid for gid, _, _ in composed], labels),
             "groupings": groupings, "curves": curves, "taken": taken,
+            "yes_curves": sel["yes"], "yes_warned": sel["yes_warned"], "remarked": sel["remarked"],
+            "waiting": sel["waiting"],
+            "optional_additions": optional_additions(bundle, composed) if optional and wanted is None else None,
             "dropped_answers": [{**x, "group": labels.get(x["group_id"])} for x in R.ex_situ_dropped_answers(bundle, composed)],
             # 1.27.0 (DEC-106): every logbook remark the built records keep, quoted, with the record it is in
             "logbook_remarks": [{**x, "group_id": gid, "record": labels.get(gid, gid)} for gid, _, comp in composed
@@ -662,6 +683,11 @@ def _taken_items(bundle: Mapping, composed: Sequence[tuple], labels: Mapping[str
                                                    for n in sense]} if sense else {})})
         proc = comp.get("processing") or {}
         if proc.get("by_rule") and draft.get("series") and proc.get("result") in results:
+            rm = remarked.get(gid)
+            # loop 3 of the 2 Dec 2026 audit: a warning that is only the inferred logbook note its own done remark is
+            # the reading of is that remark, said in the yes ("done: scans 1 and 2 left out"), not a second ask
+            stated = bool(proc.get("warnings")) and bool(rm) and not rm["open"] and RR.warning_is_done_remark(
+                results[proc["result"]], rm["done"])
             curves.append({"group_id": gid, "record": labels.get(gid, gid), "result_id": proc.get("result"),
                            "colour": B.COLOUR_YELLOW, "rule_id": proc["by_rule"], "rule": RULE_WORDS[proc["by_rule"]],
                            "files": approval_files(results[proc["result"]]),
@@ -669,15 +695,111 @@ def _taken_items(bundle: Mapping, composed: Sequence[tuple], labels: Mapping[str
                                # 2 Dec 2026: the same warnings in plain words (which scans, on my reading of which
                                # logbook line), as the page says them
                                "warning_words": _warning_words(bundle, results[proc["result"]])}
-                              if proc.get("warnings") else {}),
+                              if proc.get("warnings") and not stated else {}),
+                           **({"warnings_stated": list(proc["warnings"])} if stated else {}),
                            # review I1 / 2 Dec 2026 (remark_review): a curve of a record with a logbook remark that
                            # something went wrong is NOT approved by the one yes: it is decided with its remark (one
                            # decision per remark), unless the processing already carried the remark out ("done")
                            **({"remarks": [x["text"] for x in rm["open"]], "_remark_row": rm["row"]}
-                              if (rm := remarked.get(gid)) and rm["open"] else {}),
+                              if rm and rm["open"] else {}),
                            **({"remarks_done": [{k: x[k] for k in ("text", "where", "done")} for x in rm["done"]]}
                               if rm and rm["done"] else {})})
     return groupings, curves
+
+
+def waiting_curves(bundle: Mapping, composed: Sequence[tuple], labels: Mapping[str, str]) -> list[dict]:
+    """Loop 3 of the 2 Dec 2026 audit: the built records whose latest curve has a warning that keeps it OUT of the record
+    (not taken by rule): ``[{"group_id", "record", "result_id", "why"}]``, ``why`` in plain words. Exactly the curves
+    the review page's "Left for you" asks keep or leave out (``review_page.page_data`` ``curves_waiting``): one
+    selection, read by both. The one yes approves none of them."""
+    from .review_page import curve_warning_words, waiting_curve
+
+    out = []
+    results = {B.processing_id(r): r for r in bundle.get("processing_results") or ()}
+    for gid, draft, comp in composed:
+        proc = comp.get("processing") or {}
+        if proc.get("result") in results and draft.get("series"):
+            continue
+        waiting, why = waiting_curve(bundle, gid)
+        if waiting is None:
+            continue
+        words = curve_warning_words(bundle, waiting)
+        if not words:
+            continue
+        out.append({"group_id": gid, "record": labels.get(gid, gid), "result_id": B.processing_id(waiting),
+                    "why": words})
+    return out
+
+
+def curve_selection(bundle: Mapping, composed: Sequence[tuple], labels: Mapping[str, str]) -> dict:
+    """Loop 3 of the 2 Dec 2026 audit: THE ONE SELECTION of curves that ``review --json``, its plain text, the review
+    page and ``review --accept`` all read, so what each says and what the yes approves are the same:
+
+    * ``curves``: every curve a rule took into its record (``_taken_items``);
+    * ``yes``: those the one yes approves (no open logbook remark): ``next`` and ``--accept`` count these;
+    * ``yes_warned``: those of ``yes`` the yes keeps with a warning, said (``warned_curves``);
+    * ``remarked``: those decided with their logbook remark (``remark_decisions``), never by the yes;
+    * ``waiting``: the curves kept OUT of their record by a warning (:func:`waiting_curves`, ``curves_waiting``)."""
+    groupings, curves = _taken_items(bundle, composed, labels)
+    yes = [c for c in curves if not c.get("remarks")]
+    return {"groupings": groupings, "curves": curves, "yes": yes, "yes_warned": [c for c in yes if c.get("warnings")],
+            "remarked": [c for c in curves if c.get("remarks")], "waiting": waiting_curves(bundle, composed, labels)}
+
+
+#: loop 3 of the 2 Dec 2026 audit: the record path the portal reads the data owner from (``NO_DATA_OWNER`` when absent)
+DATA_OWNER_PATH = "attribution.contributors"
+#: what the review says of the optional additions, once
+OPTIONAL_ADDITIONS_ASK = ("Optional: add if you know. Nothing waits on these: every record is written and uploads "
+                          "without them, and none is a question to ask one by one. Say them once as one optional line "
+                          "(\"if you know {what}, say it\"); an answer lands through each item's `question_ids` "
+                          "(`example` is one command).")
+
+
+def optional_additions(bundle: Mapping, composed: Sequence[tuple], payload: Mapping | None = None) -> dict | None:
+    """Loop 3 of the 2 Dec 2026 audit: the fields a built record could carry, that no file states and no record needs,
+    which the export would otherwise name as warnings with a question per record (what it was measured in: the cell
+    type, the pH, ... of an in-situ or operando record, ``records.IN_SITU_WARNING``; the data owner the portal warns
+    of, ``NO_DATA_OWNER``). ONE optional block, never a question to answer, blocking nothing; each item keeps its
+    question ids so an answer still applies: ``{"ask", "blocks_nothing": True, "records", "items": [{"field", "path",
+    "records", "group_ids", "question_ids", "example"}]}``; ``None`` when there is none. ``payload``: the consolidated
+    questions, when the caller has them (the page does)."""
+    from . import records as R
+
+    warned = [w for _, _, comp in composed for w in comp.get("warnings") or ()
+              if isinstance(w, Mapping) and w.get("code") == R.IN_SITU_WARNING and w.get("fields")]
+    required = {gid: {m.get("path") for m in comp.get("missing_required") or ()} for gid, _, comp in composed}
+    if warned:
+        try:
+            warned = R.with_question_commands(bundle, [dict(w) for w in warned], payload)
+        except Exception:  # noqa: BLE001 - the block still lists the fields, without their question ids
+            pass
+    items: dict[str, dict] = {}
+    for w in warned:
+        for f in w.get("fields") or ():
+            if f.get("path") in required.get(w["group_id"], ()):
+                continue  # a field the record needs is asked as such, never here
+            it = items.setdefault(f["path"], {"field": f.get("word") or field_words(f["path"]), "path": f["path"],
+                                              "group_ids": [], "question_ids": [], "example": None})
+            if w["group_id"] not in it["group_ids"]:
+                it["group_ids"].append(w["group_id"])
+            m = re.search(r"--question (Q-[0-9a-f]+)", str(f.get("command") or ""))
+            if m and m.group(1) not in it["question_ids"]:
+                it["question_ids"].append(m.group(1))
+                it["example"] = it["example"] or f["command"]
+    out = [{**it, "records": len(it["group_ids"])} for it in items.values()]
+    owner = [gid for gid, draft, _ in composed
+             if not any(str(p).startswith(DATA_OWNER_PATH) for p in (draft.get("fields") or {}))]
+    if owner:
+        out.append({"field": "data owner", "path": f"{DATA_OWNER_PATH} (role data_owner)", "records": len(owner),
+                    "group_ids": owner, "question_ids": [], "example": None, "portal_warning": "NO_DATA_OWNER",
+                    "how": ("no question of this import writes it (it has no field for it yet): the portal warns "
+                            "NO_DATA_OWNER on these records and still takes them")})
+    if not out:
+        return None
+    what = ", ".join(f"the {it['field']}" for it in out)
+    return {"ask": OPTIONAL_ADDITIONS_ASK.format(what=what), "blocks_nothing": True,
+            "records": len({g for it in out for g in it["group_ids"]}),
+            "questions_total": sum(len(it["question_ids"]) for it in out), "items": out}
 
 
 def _with_version(rds: Sequence[Mapping], version: str) -> list[dict]:
@@ -743,7 +865,7 @@ def review(bundle_dir: Path, *, fields: Sequence[str] | str | None = None, limit
         bundle = _load(bundle_dir)
     if not _drafts_built(bundle_dir):
         raise ReviewRefused(_not_built(bundle, d), code=1)
-    out = _listing(bundle_dir, bundle, fields=wanted)
+    out = _listing(bundle_dir, bundle, fields=wanted, optional=True)
     if not out["records"]:
         # slice 5d (finding 16): build-records ran and built no record: refused, exit 1, saying plainly why
         raise ReviewRefused(_not_built(bundle, d, built=True), code=1)
@@ -780,16 +902,25 @@ def review(bundle_dir: Path, *, fields: Sequence[str] | str | None = None, limit
         "groupings": out["groupings"],
         "curves": out["curves"],
         # 1.27.0 (DEC-106): the curves taken with a warning, and the one ask about them; the logbook remarks kept
+        # loop 3 of the 2 Dec 2026 audit: the curves the one yes KEEPS with a warning (never a remarked curve, never a
+        # warning that is only a done remark's inferred note), as the page's "Taken in by your one looks right" says
         **({"warned_curves": {"total": len(warned), "result_ids": [c["result_id"] for c in warned],
+                              "records": [c["record"] for c in warned],
                               "ask": WARNED_CURVES_ASK.format(n=len(warned), s="s" if len(warned) != 1 else "")}}
-           if (warned := [c for c in out["curves"] if c.get("warnings")]) else {}),
+           if (warned := out["yes_warned"]) else {}),
+        # loop 3: the curves a warning keeps OUT of their record, as the page's "Left for you" asks them: keep (approve,
+        # the QC status in the scientist's words) or leave out; the one yes approves none of them
+        **({"curves_waiting": {"total": len(waiting), "result_ids": [c["result_id"] for c in waiting],
+                               "records": [c["record"] for c in waiting], "curves": waiting,
+                               "ask": waiting_ask(len(waiting))}}
+           if (waiting := out["waiting"]) else {}),
         **({"logbook_remarks": out["logbook_remarks"]} if out.get("logbook_remarks") else {}),
         # 2 Dec 2026 (remark_review): ONE decision per logbook remark the processing did not carry out, over every
         # record it is on, answered with one command each way; the one yes approves none of their curves.
         # ``curves_one_by_one`` (review I1) stays: the same result ids, all of them, and the ask now points here
         **({"remark_decisions": _with_version(out["remark_decisions"], version),
             "curves_one_by_one": {"result_ids": [c["result_id"] for c in remarked], "ask": CURVES_ONE_BY_ONE_ASK}}
-           if (remarked := [c for c in out["curves"] if c.get("remarks")]) else {}),
+           if (remarked := out["remarked"]) else {}),
         "bundle_version": version,
         # slice 5e (DEC-104): what the measured data shows across the beamtime: information, outside the listing's
         # digest (the yes binds the listed values only) and never a reason to hold anything
@@ -800,6 +931,9 @@ def review(bundle_dir: Path, *, fields: Sequence[str] | str | None = None, limit
         # slice 5f (DEC-105): the file-name counter deduced from a file sequence (yellow; outside the digest): the
         # scientist's answer to the counter question confirms or replaces it
         **({"counter_deduction": cd} if (cd := _counter_deduction(bundle)) else {}),
+        # loop 3 of the 2 Dec 2026 audit: the optional fields no record needs (cell type, pH, data owner, ...), ONE
+        # "add if you know" block with their question ids; outside the listing's digest; never a question, never a hold
+        **({"optional_additions": oa} if (oa := out.get("optional_additions")) else {}),
         # slice 5f (final review): an answer an ex situ record leaves out (a reaction without its drive and catalysis)
         **({"answers_not_in_records": dropped} if (dropped := out.get("dropped_answers")) else {}),
         **({"listing": out["digest"]} if (out["items"] or out["taken"]) and len(shown) == len(out["fields"]) else {}),
@@ -883,8 +1017,10 @@ def _next(out: Mapping, d: str, fields: Sequence[str] | None, *, complete: bool 
         return ("Nothing filled is waiting for review" + (f" in {', '.join(fields)}" if fields else "") + ".")
     if not complete:
         return "Show every field first (drop --limit): the accept command needs the whole listing."
-    also = taken_sentence(len(out.get("curves") or ()), len(out.get("groupings") or ())).replace(", and would also",
-                                                                                                    " (it also will")
+    # loop 3 of the 2 Dec 2026 audit: the curves the yes approves (``curve_selection`` ``yes``, what --accept records),
+    # never every taken curve (a remarked curve is decided with its remark)
+    also = taken_sentence(len(out.get("yes_curves") or ()), len(out.get("groupings") or ())).replace(
+        ", and would also", " (it also will")
     return (f"If it all looks right{also + ')' if also else ''}: `isaac bundle review {q}{_field_args(fields)} --accept "
             f"--by \"<your name>\" --listing {out['digest']}` (a preview), then the same with --apply. To change a value: `isaac bundle "
             f"decide` with the correction, then `isaac bundle build-records {q}` again.")
@@ -932,7 +1068,7 @@ def accept(bundle_dir: Path, *, by: str, orcid: str | None = None, note: str | N
                                 "the scientist what it lists now. Nothing was recorded.", code=1)
         items = out["items"]
         groupings = out["groupings"]
-        curves = [c for c in out["curves"] if not c.get("remarks")]  # review I1: these are approved one by one
+        curves = out["yes_curves"]  # review I1: a remarked curve is decided with its remark; loop 3: the ONE selection
         if not items and not groupings and not curves:
             return {"recorded": False, "values": 0,
                     "statement": "Nothing filled is waiting for review; nothing was recorded."}
@@ -1056,8 +1192,9 @@ def _review_takes(bundle: dict, decisions: list, groupings: Sequence[Mapping], c
         qc = r.get("qc") or {}
         entry["qc_status"] = B.CURVE_REVIEW_QC_STATUS
         # 1.27.0 (DEC-106): a curve taken with a warning is kept by this yes; its warnings are said on the approval
-        entry["qc_note"] = (("Kept in the end review with its warning(s): " + "; ".join(c["warnings"]))[:2000]
-                            if c.get("warnings") else None)
+        kept = c.get("warnings") or c.get("warnings_stated")  # loop 3: a done remark's note is still said here
+        entry["qc_note"] = (("Kept in the end review with its warning(s): " + "; ".join(kept))[:2000]
+                            if kept else None)
         entry["qc_evidence"] = {"verdict": qc.get("verdict"), "metrics": qc.get("metrics") or {}}
         decisions.append(entry)
 
@@ -1170,9 +1307,28 @@ def render(result: Mapping) -> str:
                 lines.append(f"    Logbook remark ({x['where']}): \u201c{x['text']}\u201d; {x['done']}")
         if len(rows) > 20:
             lines.append(f"  ...and {len(rows) - 20} more.")
-        warned = [r for r in rows if r.get("warnings")]
-        if key == "curves" and warned:
-            lines.append("  " + WARNED_CURVES_ASK.format(n=len(warned), s="s" if len(warned) != 1 else ""))
+        warned = result.get("warned_curves") or {}
+        if key == "curves" and warned.get("total"):
+            lines.append("  " + warned["ask"])
+    waiting = result.get("curves_waiting") or {}
+    if waiting.get("total"):
+        # loop 3 of the 2 Dec 2026 audit: the curves a warning keeps out of their record (the page's "Left for you")
+        lines.append("")
+        lines.append(f"Curves with a warning, out of their records ({waiting['total']}; your yes approves none):")
+        for c in waiting.get("curves") or ():
+            lines.append(f"  {c['record']}")
+            for w in c.get("why") or ():
+                lines.append(f"    ! WARNING: {w}")
+        lines.append("  " + waiting["ask"])
+    oa = result.get("optional_additions") or {}
+    if oa.get("items"):
+        # loop 3 of the 2 Dec 2026 audit: ONE optional block, never a question each
+        lines.append("")
+        lines.append("Add if you know (optional; nothing waits on these):")
+        for it in oa["items"]:
+            ids = it.get("question_ids") or ()
+            lines.append(f"  {it['field']}: {it['records']} record(s)"
+                         + (f" ({len(ids)} question id(s), e.g. {ids[0]})" if ids else f" ({it.get('how')})"))
     rds = result.get("remark_decisions") or []
     if rds:
         # 2 Dec 2026 (remark_review): one decision per remark, one command each way

@@ -495,6 +495,37 @@ def motor_scan_reason(table, choice, sa, code) -> str | None:
     return None
 
 
+#: the QC statement (no reason, no warning) said when most scans were left out and every one by a stated logbook note
+LOGBOOK_DROPS_STATEMENT = "scans_dropped_by_the_logbook"
+
+
+def logbook_dropped_row(row: Mapping) -> bool:
+    """Loop 3 of the 2 Dec 2026 audit: a scan the RULE dropped with a logbook reason the logbook STATES (a scan note of
+    strength ``stated``: "start from scan 5", "last scan went to open circuit"), whatever other reason it also carries.
+    An inferred reading ("probably need to discard ...") is not one: it carries its own flag. A scientist's drop is
+    not one either (it is theirs, never the logbook's)."""
+    return row.get("decided_by") == "rule" and row.get("decision") == "drop" and any(
+        isinstance(r, Mapping) and r.get("source") == "logbook" and r.get("strength") == "stated"
+        for r in row.get("reasons") or ())
+
+
+def most_scans_dropped(table: Mapping) -> tuple[bool, str | None]:
+    """``(flag, statement)``: whether more scans were dropped than kept (``most_scans_dropped``; a motor / alignment
+    scan is never counted, slice 5d finding 14). Loop 3 of the 2 Dec 2026 audit: when EVERY counted drop is
+    :func:`logbook_dropped_row` (the logbook states it), it is the logbook's own instruction carried out, not a warning
+    about the curve: no flag, and the statement says so (the QC statement :data:`LOGBOOK_DROPS_STATEMENT`)."""
+    counts = table.get("counts") or {}
+    rows = [x for x in table.get("rows") or () if isinstance(x, Mapping)]
+    if int(counts.get("dropped") or 0) - sum(1 for x in rows if is_motor_scan_row(x)) <= int(counts.get("kept") or 0):
+        return False, None
+    dropped = [x for x in rows if x.get("decision") == "drop" and not is_motor_scan_row(x)]
+    if dropped and all(logbook_dropped_row(x) for x in dropped):
+        return False, (f"{len(dropped)} of the {len(dropped) + int(counts.get('kept') or 0)} scans were left out, each "
+                       "because the logbook states it (the scan decisions say which line): the logbook's instruction "
+                       "carried out, not a warning about the curve.")
+    return True, None
+
+
 def is_motor_scan_row(row: Mapping) -> bool:
     """A decision-table row of a motor / alignment scan (:func:`motor_scan_reason`): never counted as a dropped scan
     of the spectrum (``most_scans_dropped``)."""
@@ -4120,9 +4151,14 @@ def _qc(res, recs, kept, table, nm, E, y, e0, absorber, bt, np):
     if route0 == "none":
         reasons_warn.append(NO_REFERENCE_FLAG)
         st[NO_REFERENCE_FLAG] = (bt.get("routes") or [{}])[0].get("statement")
-    # slice 5d (finding 14): a motor / alignment scan in a run file is not a dropped scan of this spectrum
-    if table["counts"]["dropped"] - sum(1 for x in table["rows"] if is_motor_scan_row(x)) > table["counts"]["kept"]:
+    # slice 5d (finding 14): a motor / alignment scan in a run file is not a dropped scan of this spectrum. Loop 3 of the
+    # 2 Dec 2026 audit: when EVERY dropped scan was dropped because the logbook STATES it (``logbook_dropped_row``),
+    # the drops are the scientist's own instruction carried out, not a warning about the curve: said, never flagged
+    most, said = most_scans_dropped(table)
+    if most:
         reasons_warn.append("most_scans_dropped")
+    elif said:
+        st[LOGBOOK_DROPS_STATEMENT] = said
     if table["counts"].get("kept_not_merged"):
         reasons_warn.append("kept_scan_not_merged")
         st["kept_scan_not_merged"] = "; ".join(f"{x['scan_id']}: {x['cannot_merge']}" for x in table["rows"]

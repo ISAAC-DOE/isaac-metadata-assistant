@@ -511,7 +511,10 @@ def test_c2_a_procedure_clause_does_not_block_and_the_cv_remark_on_its_inferred_
     out = RV.review(bdir)
     [curve] = [c for c in out["curves"] if c["result_id"] == "p-2"]
     assert curve["remarks_done"][0]["done"] == "done: scans 1 and 2 left out" and "remarks" not in curve
-    assert "p-2" in out["warned_curves"]["result_ids"] and not out.get("remark_decisions")
+    # loop 3 of the 2 Dec 2026 audit: its only warning is the inferred note its done remark is the reading of: ONE
+    # fact, said in the yes beside the curve, never also a warned curve
+    assert "warned_curves" not in out and not out.get("remark_decisions")
+    assert curve.get("warnings_stated") and "warnings" not in curve
 
 
 @pytest.mark.parametrize("text, ok", [

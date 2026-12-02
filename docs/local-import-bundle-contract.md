@@ -2118,7 +2118,9 @@ value moves; the taken block is held to this build's derivation from a 1.27.0 la
   a group whose only warnings are a QC `warn`, its QC reasons or a review flag (never a QC `fail`, no curve, an unusable
   curve, a caveat a bulk approval refuses such as no energy reference, an open question, a newer or approved result, or
   processing not ISAAC's own) goes into its record, yellow, its `warnings` kept on the taken block, the record's curve
-  derivation and the composition. `bundle review` lists each with its warnings and asks once (`warned_curves.ask`):
+  derivation and the composition. `bundle review` lists each with its warnings and asks once (`warned_curves.ask`;
+  since loop 3 of the 2 Dec 2026 audit only the curves the yes keeps, and the curves a warning keeps out of their
+  record are `curves_waiting`, §9 "What 1.31.0 added"):
   "these N curves have a warning: say which to leave out, or 'looks right' keeps them"; its `--accept` approves each
   listed curve (QC status `valid`, the scientist's word) with a `qc_note` naming the warnings, which the record's
   `measurement.qc.evidence` then carries. A reject leaves it out.
@@ -2492,6 +2494,44 @@ The fill and `common_sense` note rule enums gain `isaac.fill.filter_by_i0_rate.v
   N (M per s, median of K runs); such runs at filter X read ... times apart, so the reading filter X does not fit;
   scan(s) ... record filter Y, but the curve is not made from them". A bundle with no processed curve reads exactly as
   before.
+
+**Loop 3 of the 2 Dec 2026 audit (no format change: `review --json` output and derived listings only; the processing
+engine's QC rule moves one flag).** Measured on the real IrOxBase beamtime: the JSON and the page disagreed about which
+curves wait, `next` said the yes approves 87 curves while `--accept` approved 74, one remark was asked twice, and the
+optional fields were asked as a question per record.
+
+- **One selection** (`review.curve_selection`): `review --json`, its plain text, the page (`review_page.page_data`) and
+  `review --accept` read the same curves. `next`'s "approve N processed curves" counts the curves the yes approves (no
+  open logbook remark), exactly what `--accept --apply` records (`curves_approved`) and what the page's "Taken in by
+  your one looks right" lists.
+  - `warned_curves` `{total, result_ids, records, ask}`: the curves the one yes KEEPS with a warning (taken by
+    `isaac.processing.warned_curve.v1`, no open remark): the page's "taken with a warning" line. A remarked curve is
+    never in it (it is in `remark_decisions`).
+  - **`curves_waiting`** (new) `{total, result_ids, records, curves: [{group_id, record, result_id, why}], ask}`: the
+    curves a warning keeps OUT of their record (not taken by rule): the page's "Left for you" curve decision, the same
+    records. The yes approves none of them; keep = `decide --target <result_id> --decision approve --qc-status ...`,
+    leave out = `--decision reject`.
+- **A remark the processing carried out is one fact** (`remark_review`): a logbook Notes cell that runs over several
+  lines is located at its first line, so its lines are that line plus one per line break in its text
+  (`remark_review.remark_span`); a scan note on those lines with the same words is its reading. And when a taken
+  curve's only warning is the inferred logbook note its own done remark is the reading of
+  (`remark_review.warning_is_done_remark`: QC reasons exactly `logbook_inferred_note_applied`, no other flag, every
+  applied inferred note a done remark's), the warning is that remark: the curve is in the yes with the remark and
+  "done: scans N left out" beside it (`curves[].remarks_done`, `curves[].warnings_stated`), never also in
+  `warned_curves`; the approval's `qc_note` still names it.
+- **Drops the logbook states are not a warning** (`processing.engine_xas.most_scans_dropped`): when more scans were
+  dropped than kept and EVERY counted drop (motor scans aside) was dropped by the rule with a logbook reason of
+  strength `stated`, `most_scans_dropped` is not set; the QC statement `scans_dropped_by_the_logbook` says so. A rule
+  drop for another reason, an inferred note's drop or a scientist's drop keeps the flag (a hard flag: asked). The QC
+  enters the result's run id, so a re-processed result gets a new id.
+- **`optional_additions`** (new, `review.optional_additions`, outside the listing's digest; on the page as "Add if you
+  know (optional)", never in "Left for you"): `{ask, blocks_nothing: true, records, questions_total, items: [{field,
+  path, records, group_ids, question_ids, example, portal_warning?, how?}]}`. The items are the fields of each built
+  record's in-situ warning (`records.IN_SITU_WARNING`: cell type, pH, ...) that the record does not need (a field in
+  its `missing_required` is asked as such, never here), each with the group-scoped question ids that still answer it
+  (`example` is one `decide --question` command), and the data owner (`attribution.contributors` role `data_owner`,
+  the portal's `NO_DATA_OWNER`) on every record that names none: no question of this import writes it
+  (`question_ids` `[]`). Nothing here blocks, holds or is asked one by one; an answer still lands through its id.
 
 ## 10. Exit codes (`isaac import` / `isaac bundle`)
 
