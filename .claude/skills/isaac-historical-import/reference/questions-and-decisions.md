@@ -94,7 +94,7 @@ Read `condition-labels.md` first.
 | absorbing element and edge | the question `confirm_absorber` | `--question <Q> --decision set_absorber --element <El> --edge <edge>` |
 | potential set-points | one confirm question per value ("The files give `0.06` V (from: '060mV')") | its `same_reading_command`, once per value |
 | potential scale | ask once: "all potential holds here are quoted against which reference?" | see "The potential scale" below |
-| cycling history, filter, sample ids, tag | the OPEN `condition_label` questions (a bare-number history, a disagreement, the tag, follows) | `--question <Q> --decision confirm`, or their own wording |
+| cycling history, filter, sample ids, tag | the OPEN `condition_label` questions (a bare-number history no other line settles, a disagreement, the tag, follows) | `--question <Q> --decision confirm`, or their own wording |
 
 - Say each value back as the question states it ("0.06 V", "filter20", "Ir L3").
 - The absorber needs a clear yes to the pair. "Probably" is not a yes.

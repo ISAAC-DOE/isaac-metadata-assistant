@@ -65,9 +65,9 @@ Open `validation/<group id>.json` only for a group those leave unexplained.
 **Record completeness** (`record_completeness`, gate `isaac.local.record_completeness.v1`) is a local gate beside the
 verdicts and never changes one. A condition grouping used to keep two records of one sample apart (the potential,
 the cycling history, the filter, which electrode) must be in the record or declined (`reject`) before `export` writes
-it; two records that would say the same thing are held too. A condition label filled from the files (yellow, rule
-`isaac.fill.condition_label_proposed.v1`) counts as in the record, like any fill: such records are not held for it,
-and the end review lists the label. A label still asked (a bare-number history, a disagreement) keeps its record held.
+it; two records that would say the same thing are held too. A condition label filled from the files (yellow, rules
+`isaac.fill.condition_label_proposed.v1` and `isaac.fill.condition_label_by_evidence.v1`) counts as in the record, like any fill: such records are not held for it,
+and the end review lists the label. A label still asked (a bare-number history no other line settles, a disagreement) keeps its record held.
 - `validate` gives `ready_to_export`, what is open and `answer_first`. `bundle questions` lists those questions right
   after the blocking ones (each has `completeness`).
 - `export` lists a held record under `refused` with `verdict: held_by_record_completeness` and

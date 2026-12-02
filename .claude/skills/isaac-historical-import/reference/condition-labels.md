@@ -72,5 +72,5 @@ How answers behave here:
 - `validate` warns when a ready record lacks a label ISAAC could not propose, and when two ready records carry one
   sample id and every condition the same.
 - A filled label counts as in the record for the completeness gate, like any other fill. A record whose label is
-  still asked (a bare-number history, a disagreement) stays held until it is answered or declined.
+  still asked (a bare-number history no other line settles, a disagreement) stays held until it is answered or declined.
 - Answer memory never carries a label to another beamtime.
