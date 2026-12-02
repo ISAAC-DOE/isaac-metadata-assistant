@@ -227,7 +227,10 @@ Write every finding to ONE JSON file (`isaac.reading_findings`) in a working fol
   splits it and fills both the name and the concentration (green when stated, yellow when inferred), as
   long as both parts are in your quote and nothing stops either part (if the name is asked, so is the
   concentration). A run whose file name says `acid` is never filled with a base such as KOH, nor a `base`
-  run with an acid: it is asked, with the file name's word beside your reading. Give only the statement as the value: put a pH in its own finding
+  run with an acid: it is asked, with the file name's word beside your reading. When a sample's own
+  logbook section names its electrolyte and a general line ("In ALL experiments …") names another, give the
+  section's statement as a `runs` finding for that sample's runs, quoting the section line: the code uses
+  the section, yellow, and says both lines in the review. Give only the statement as the value: put a pH in its own finding
   on `context.electrochemistry.pH` ("0.1 M NaOH, pH = 13" as one value is not split). Two solutes, a range
   or a value with no unit stays asked for the scientist to split, with your reading shown.
 - `context.electrochemistry.potential_setpoint_V` is a NUMBER in volts on the run's potential

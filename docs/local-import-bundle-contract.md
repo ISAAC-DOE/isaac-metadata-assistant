@@ -2301,7 +2301,21 @@ invented, and a conflict is never settled by a reading.
   the sentence by `reading_tie.statements_in`, and no other formula of the acid / base lists) or its literals name no
   electrolyte at all (`bundle.split_tolerates`); naming another electrolyte or concentration, it still stops the
   fill. Nothing else about the gate moved: a proposable or valued beamtime candidate, any run's own candidate, and
-  every other field keep it as before. On a
+  every other field keep it as before.
+- **The run's own section weighed over a beamtime-wide line** (`isaac.fill.electrolyte_by_section.v1`, YELLOW, a
+  deduction; the owner's standing rule, resolve by common sense with the disagreement shown, and DEC-106 / DEC-107: a
+  run's own section is cited before a beamtime-wide line). A stated, runs-scoped split reading whose checked quote is
+  in the run's OWN section of a logbook (after a `Sample N` heading, never a line before the first one,
+  `bundle.own_section_reading`), which the stated rule does not fill because of beamtime-wide things naming another
+  electrolyte (a beamtime-scoped reading, a reading of a general line, `bundle.beamtime_wide_reading`; a beamtime
+  candidate the engine reads no value from, `bundle.beamtime_wide_candidate`), fills both members when every gate
+  holds with those set aside (`bundle.weighed_context`, built once per derivation). Both members are weighed (never one
+  green beside one yellow). The fill block's `weighed` {rule_id, section {value, quote, where}, against [{kind, id,
+  said, where}]} quotes both; the draft's derivation says it ("Your logbook's own section for this sample (…) says
+  “0.1 M NaOH”; the general line (…) says “… 0.1 M KOH …”; I used the section."), and the end review and the review
+  page list it among the deductions with that sentence. Anything of the run itself, an answer or a disagreement of the
+  sources against it still stops it, a reading not from the run's own section is not weighed, and the acid / base
+  check of the run's file name still applies. On a
   real beamtime the name slot is often a parser CANDIDATE with no value, its file-name literal only `acid` or `base`
   (`electrolyte_or_medium`, needs_review), beside a concentration MISSING VALUE; both fill, or neither does.
 - **The acid / base safety check** (one small table in `bundle.py`: `FILE_NAME_ACID_WORDS`, `FILE_NAME_BASE_WORDS`,

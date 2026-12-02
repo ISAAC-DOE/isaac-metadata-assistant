@@ -61,6 +61,9 @@ RULE_WORDS: Mapping[str, str] = {
                                    "100mV, m800mV for -0.8 V), read as it is written"),
     B.FILL_CONTROL_MODE_RULE_ID: ("worked out from the run's own set-point: a run held at a potential with no current "
                                   "set is potentiostatic (an OCV in its name: open circuit)"),
+    # 1.30.0: the run's own logbook section weighed over a general line that names another electrolyte
+    B.FILL_ELECTROLYTE_SECTION_RULE_ID: ("the sample's own logbook section states it, and a general line for the whole "
+                                         "beamtime says another electrolyte: I used the section"),
     # 1.23.0 (DEC-101): the grouping and the curve a rule took
     B.GROUP_CLEAN_RULE_ID: ("the grouping rule proposed these measurements as one record and found nothing that "
                             "needs you (no condition read two ways, no open merge or counter question)"),
@@ -293,7 +296,7 @@ def witness(rule: str | None, path: str, value: Any, evidence: Sequence[Mapping]
         if folder is not None and line is not None:
             out["also"] = _quoted(line)
         return out
-    if rule in B.READING_FILL_RULES:
+    if rule in B.READING_FILL_RULES or rule == B.FILL_ELECTROLYTE_SECTION_RULE_ID:
         # 1.30.0: a value a Claude reading filled is witnessed by that reading's own quote, never by a shorter file line
         # of the same target that states another thing (a file name's "acid" beside a logbook's "0.1 M KOH")
         read = _shortest([e for e in quoted if e.get("method") == "ai_interpretation" and e.get("quote")])
@@ -508,6 +511,12 @@ def _listing(bundle_dir: Path, bundle: Mapping, *, fields: Sequence[str] | None)
                         if basis.get("reason"):
                             reasons = row.setdefault("reasons", {})
                             reasons[basis["reason"]] = reasons.get(basis["reason"], 0) + 1
+                    weighed = (obj.get("fill") or {}).get(B.WEIGHED_KEY)
+                    if weighed:
+                        # 1.30.0: the disagreement the section rule weighed, in words, both quotes
+                        reasons = row.setdefault("reasons", {})
+                        said = B.weighed_words(weighed)
+                        reasons[said] = reasons.get(said, 0) + 1
                     split = (obj.get("fill") or {}).get(B.SPLIT_KEY)
                     if split:
                         # 1.30.0: a part of a reading of the electrolyte as a whole, split by rule: said with the whole

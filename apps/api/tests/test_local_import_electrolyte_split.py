@@ -698,8 +698,9 @@ def _with_beamtime_candidate(b: dict, literal: str, *, proposable=False) -> dict
               "readings": [], "extracted_state": B.STATE_NEEDS_REVIEW, "value_state": B.STATE_NEEDS_REVIEW})
     c["state_basis"] = {**c["state_basis"], "agreement": "single_source", "proposable": proposable,
                         "not_proposable_reason": None if proposable else "a broad claim the corpus contradicts"}
+    c.update({"evidence_total": 1, "evidence_truncated": False, "distinct_sources": 1})
     c["evidence"] = [{**c["evidence"][0], "evidence_id": "cand-9990.e001", "source_id": memo["source_id"],
-                      "relative_path": MEMO, "locator": "line 3", "literal_value": literal, "locator_kind": "line"}]
+                      "relative_path": MEMO, "locator": "line 3", "literal_value": literal, "locator_kind": "described"}]
     c.pop("fill", None)
     out["candidates"].append(c)
     return out
@@ -875,6 +876,184 @@ def test_both_fill_when_nothing_stops_either(bdir, src):
     for path in (NAME, CONC):
         o = _value(b, path)
         assert B.split_pair_problem(b, _kind(o), o, path, ctx) is None
+
+
+# --- the run's own logbook section weighed over a beamtime-wide line (isaac.fill.electrolyte_by_section.v1) --------------
+
+NOTES = "2099 SYNTHETIC semantics notes.txt"
+GENERAL_KOH = "In ALL synthetic experiments we used 0.1 M KOH from the same synthetic solution"
+SECTION_NAOH = "SYNTHETIC: sample 2 ran in 0.1 M NaOH, pH = 13"
+SECTION_ACID = "SYNTHETIC: sample 2 was first noted in 0.5 M H2SO4"
+
+
+@pytest.fixture(scope="module")
+def sec_src(tmp_path_factory) -> Path:
+    """The corpus with its notes given a GENERAL line before the first Sample heading (KOH for all experiments) and two
+    lines in Sample 2's OWN section (NaOH, and an acid note), plus the memo."""
+    folder = tmp_path_factory.mktemp("split-sec-src") / (FOLDER + "_Sections")
+    shutil.copytree(SEMANTICS, folder)
+    notes = folder / NOTES
+    lines = notes.read_text(encoding="utf-8-sig").split("\n")
+    at = lines.index("SYNTHETIC: held at room temperature throughout")
+    lines[at + 1:at + 1] = ["", GENERAL_KOH]
+    at = lines.index("Operator: Operator Beta (synthetic)")
+    lines[at + 1:at + 1] = [SECTION_NAOH, SECTION_ACID]
+    notes.write_text("\ufeff" + "\n".join(lines), encoding="utf-8")
+    (folder / MEMO).write_text("\n".join(MEMO_LINES.get(n, f"synthetic memo filler line {n}") for n in range(1, 26))
+                               + "\n", encoding="utf-8")
+    return folder
+
+
+def _notes_line(src: Path, text: str) -> int:
+    return (src / NOTES).read_text(encoding="utf-8-sig").split("\n").index(text) + 1
+
+
+@pytest.fixture(scope="module")
+def sec_grouped(sec_src, tmp_path_factory) -> Path:
+    out = tmp_path_factory.mktemp("split-sec") / "bundle"
+    assert cli.main(["import", str(sec_src), "--out", str(out)]) == 0
+    M.group(out)
+    b = M.load(out)
+    assert B.naming_check(b) in B.NAMING_SETTLED
+    heads = b["experiment"]["logbook_sections"][0]["heading_lines"]
+    assert _notes_line(sec_src, GENERAL_KOH) < min(heads) < _notes_line(sec_src, SECTION_NAOH)  # general / own section
+    return out
+
+
+@pytest.fixture()
+def sdir(sec_grouped, tmp_path) -> Path:
+    target = tmp_path / "bundle"
+    shutil.copytree(sec_grouped, target)
+    return target
+
+
+def _sec_finding(src: Path, value, text: str, *, runs=(RUN_B,), path: str = WHOLE) -> dict:
+    return {"field_path": path, "value": value,
+            "applies_to": {"scope": "runs", "runs": list(runs)} if runs else {"scope": "experiment"},
+            "source": {"path": NOTES, "locator": f"line {_notes_line(src, text)}"}, "quote": text,
+            "strength": "stated", "reasoning": "synthetic"}
+
+
+def _with_general_candidate(b: dict, src: Path) -> dict:
+    """The real beamtime's beamtime candidate, citing the notes' general line (no value, not proposable)."""
+    out = _with_beamtime_candidate(b, GENERAL_KOH)
+    c = out["candidates"][-1]
+    notes = next(x for x in out["sources"] if x["relative_path"] == NOTES)
+    c["evidence"][0].update({"source_id": notes["source_id"], "relative_path": NOTES,
+                             "locator": f"line {_notes_line(src, GENERAL_KOH)}", "literal_value": GENERAL_KOH})
+    return out
+
+
+def _weighed(o: dict, value) -> bool:
+    return (o["value_state"] == B.STATE_FILLED and o["fill"]["rule_id"] == B.FILL_ELECTROLYTE_SECTION_RULE_ID
+            and o["fill"]["value"] == value)
+
+
+def test_the_section_rule_is_registered_yellow_a_deduction():
+    rule = B.FILL_ELECTROLYTE_SECTION_RULE_ID
+    assert rule in B.FILL_RULES and B.FILL_RULE_COLOURS[rule] == B.COLOUR_YELLOW and rule in B.DEDUCTION_RULES
+    assert rule not in B.GUESS_RULES and B.value_colour(B.STATE_FILLED, rule) == B.COLOUR_YELLOW
+    schema = B.bundle_schema()
+    assert rule in schema["$defs"]["fill"]["properties"]["rule_id"]["enum"]
+    assert schema["$defs"]["fill"]["properties"][B.WEIGHED_KEY]["properties"]["rule_id"]["enum"] == [rule]
+    assert RV._kind_of(rule) == "deduction" and rule in RV.RULE_WORDS
+
+
+def test_the_runs_own_section_is_weighed_over_the_beamtime_candidate_yellow_both_members(sdir, sec_src):
+    """The real shape: a beamtime candidate (no value, not proposable) whose literal is the general line naming KOH;
+    a stated runs-scoped reading "0.1 M NaOH" of Sample 2's OWN section. Both members fill, YELLOW, on one derivation."""
+    _apply(sdir, sec_src, _sec_finding(sec_src, "0.1 M NaOH", SECTION_NAOH))
+    once = B.apply_derivations(_with_general_candidate(M.load(sdir), sec_src))
+    name, conc = _value(once, NAME), _value(once, CONC)
+    assert _weighed(name, "NaOH") and _weighed(conc, 0.1)  # both weighed: never one green beside one yellow
+    for o in (name, conc):
+        assert B.value_colour(o["value_state"], o["fill"]["rule_id"]) == B.COLOUR_YELLOW
+        w = o["fill"][B.WEIGHED_KEY]
+        assert w["section"]["quote"] == SECTION_NAOH and w["section"]["value"] == "0.1 M NaOH"
+        assert f"line {_notes_line(sec_src, SECTION_NAOH)}" in w["section"]["where"]
+        assert w["against"] == [{"kind": "candidate", "id": "cand-9990", "said": GENERAL_KOH,
+                                 "where": f"{NOTES}, line {_notes_line(sec_src, GENERAL_KOH)}"}]
+        assert o["fill"][B.SPLIT_KEY]["value"] == "0.1 M NaOH"
+    words = B.weighed_words(name["fill"][B.WEIGHED_KEY])
+    assert "0.1 M NaOH" in words and "0.1 M KOH" in words and words.endswith("I used the section.")
+    assert B.validate_bundle(once) == []
+
+
+def test_a_beamtime_scoped_reading_of_the_general_line_is_weighed_the_same(sdir, sec_src):
+    _apply(sdir, sec_src, _sec_finding(sec_src, "0.1 M KOH", GENERAL_KOH, runs=()),
+           _sec_finding(sec_src, "0.1 M NaOH", SECTION_NAOH))
+    b = M.load(sdir)
+    name, conc = _value(b, NAME), _value(b, CONC)
+    assert _weighed(name, "NaOH") and _weighed(conc, 0.1)
+    against = name["fill"][B.WEIGHED_KEY]["against"]
+    assert against and all(a["kind"] == "reading" and a["said"] == GENERAL_KOH for a in against)
+    assert B.validate_bundle(b) == []
+    # the beamtime line fills no other run either: it is contradicted (D6), so it is asked there
+    assert _unfilled(_value(b, NAME, "run-007")) and _unfilled(_value(b, CONC, "run-007"))
+
+
+def test_a_runs_scoped_reading_of_the_general_line_is_beamtime_wide_too(sdir, sec_src):
+    """DEC-107: a reading of a line before any section is about the whole beamtime, even scoped to these runs."""
+    _apply(sdir, sec_src, _sec_finding(sec_src, "0.1 M KOH", GENERAL_KOH), _sec_finding(sec_src, "0.1 M NaOH", SECTION_NAOH))
+    b = M.load(sdir)
+    assert _weighed(_value(b, NAME), "NaOH") and _weighed(_value(b, CONC), 0.1)
+
+
+def test_a_reading_not_from_the_runs_own_section_keeps_being_blocked(sdir, sec_src):
+    _apply(sdir, sec_src, _finding("0.1 M NaOH", 19))  # the memo: no sample sections
+    once = B.apply_derivations(_with_general_candidate(M.load(sdir), sec_src))
+    assert _unfilled(_value(once, NAME)) and _unfilled(_value(once, CONC))
+
+
+def test_something_of_the_run_itself_against_the_section_keeps_it_asked(sdir, sec_src):
+    """Only beamtime-wide things are weighed: a reading of the run's own name (here from the memo) that differs is no
+    beamtime-wide line, so nothing fills."""
+    _apply(sdir, sec_src, _sec_finding(sec_src, "0.1 M NaOH", SECTION_NAOH),
+           _finding("KOH", 3, path=NAME, runs=(RUN_B,)))
+    once = B.apply_derivations(_with_general_candidate(M.load(sdir), sec_src))
+    assert _unfilled(_value(once, NAME)) and _unfilled(_value(once, CONC))
+
+
+def test_the_acid_base_check_still_applies_to_a_section(sdir, sec_src):
+    _apply(sdir, sec_src, _sec_finding(sec_src, "0.5 M H2SO4", SECTION_ACID))  # a base-named run, an acid in its section
+    once = B.apply_derivations(_with_general_candidate(M.load(sdir), sec_src))
+    assert _unfilled(_value(once, NAME)) and _unfilled(_value(once, CONC))
+
+
+def test_an_agreeing_general_line_leaves_the_section_green(sdir, sec_src):
+    """Nothing is weighed when the general line agrees (the run reads KOH too): the stated rule fills, green."""
+    _apply(sdir, sec_src, _sec_finding(sec_src, "0.1 M KOH", GENERAL_KOH))
+    once = B.apply_derivations(_with_general_candidate(M.load(sdir), sec_src))
+    # a reading of the general line itself is no section: green only by the stated rule, beside a tolerated candidate
+    name = _value(once, NAME)
+    assert name["fill"]["rule_id"] == B.FILL_READING_STATED_RULE_ID and name["fill"]["value"] == "KOH"
+
+
+def test_the_review_lists_the_weighed_values_as_deductions_with_the_disagreement(sdir, sec_src):
+    gid = _confirm_run_group(sdir)
+    _answer_the_required(sdir, "ex_situ", gid)
+    _reject_local_starts(sdir, "run-004")
+    _apply(sdir, sec_src, _sec_finding(sec_src, "0.1 M KOH", GENERAL_KOH, runs=()),
+           _sec_finding(sec_src, "0.1 M NaOH", SECTION_NAOH))
+    R.build_records(sdir)
+    draft = json.loads((sdir / "drafts" / f"{gid}.draft.json").read_text())
+    for path, value in ((NAME, "NaOH"), (CONC, 0.1)):
+        env = draft["fields"][path]
+        assert env["value"] == value and env["status"] == "inferred" and B.evidence_colour(env["evidence"]) == "yellow"
+        [d] = [e for e in env["evidence"] if e.get("source_type") == "derivation"]
+        assert d["rule"] == B.FILL_ELECTROLYTE_SECTION_RULE_ID and "I used the section" in d["note"]
+        assert d[B.WEIGHED_KEY]["section"]["quote"] == SECTION_NAOH and not d.get("guess")
+    out = RV.review(sdir)
+    rows = {f["path"]: f for f in out["fields"]}
+    for path in (NAME, CONC):
+        [v] = [v for v in rows[path]["values"] if v["rule_id"] == B.FILL_ELECTROLYTE_SECTION_RULE_ID]
+        assert v["kind"] == "deduction" and v["colour"] == B.COLOUR_YELLOW and v["witness"]["quote"] == SECTION_NAOH
+        said = " ".join(r["reason"] for r in v.get("reasons") or ())
+        assert "0.1 M NaOH" in said and "0.1 M KOH" in said and "I used the section" in said
+    text = RV.render(out)
+    assert "I used the section" in text
+    page = RP.render_page(RP.page_data(sdir))
+    assert "I used the section" in page
 
 
 # --- an older bundle ----------------------------------------------------------------------------------------------------

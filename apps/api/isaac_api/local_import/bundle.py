@@ -652,6 +652,22 @@ FILL_ELECTROLYTE_SPLIT_RULE = (
 )
 #: 1.30.0: the fill block's key naming the split a reading fill rests on ``{rule_id, field_path, value, member}``.
 SPLIT_KEY = "split"
+#: 1.30.0 (the owner's standing rule, resolve by common sense, yellow, the disagreement shown; DEC-106 / DEC-107: a
+#: run's own section is cited before a beamtime-wide line): a split electrolyte reading of the run's OWN logbook section
+#: weighed over a beamtime-wide line that names another electrolyte (see :data:`FILL_ELECTROLYTE_SECTION_RULE`).
+FILL_ELECTROLYTE_SECTION_RULE_ID = "isaac.fill.electrolyte_by_section.v1"
+FILL_ELECTROLYTE_SECTION_RULE = (
+    f"{FILL_ELECTROLYTE_SECTION_RULE_ID}: a stated, runs-scoped split reading of the electrolyte as a whole "
+    f"({FILL_ELECTROLYTE_SPLIT_RULE_ID}) whose checked quote is in the run's OWN section of a logbook (after a Sample "
+    "heading, never a line before the first one) fills both members, YELLOW, a deduction, when the only things against "
+    "it are beamtime-wide (a beamtime-scoped reading, a reading of a line before any section, or a beamtime candidate "
+    "the engine reads no value from) and every other gate of isaac.fill.reading_stated.v1 holds with them set aside; "
+    "the section is cited before the general line, both are quoted and the disagreement is said; never where anything "
+    "of the run itself, an answer or a disagreement of the sources stands against it, and never past the acid / base "
+    "check of the run's own file name."
+)
+#: 1.30.0: the fill block's key naming what :data:`FILL_ELECTROLYTE_SECTION_RULE_ID` weighed ``{section, against}``.
+WEIGHED_KEY = "weighed"
 #: 1.30.0: why a reading of the electrolyte as a whole that is not one plain statement never fills (unchanged since 1.19.0)
 UNSPLIT_REFUSAL = "offered unsplit on several fields (the scientist splits it)"
 #: 1.30.0: THE ACID / BASE SAFETY CHECK of a split, in ONE place and kept small. The words a run's own FILE NAME uses for
@@ -924,6 +940,7 @@ FILL_RULES: Mapping[str, str] = {
     FILL_SCALE_RULE_ID: FILL_SCALE_RULE,
     FILL_REACTION_KIND_RULE_ID: FILL_REACTION_KIND_RULE,
     FILL_KNOWLEDGE_RULE_ID: FILL_KNOWLEDGE_RULE,
+    FILL_ELECTROLYTE_SECTION_RULE_ID: FILL_ELECTROLYTE_SECTION_RULE,  # 1.30.0
 }
 
 # --- one colour for every value (1.22.0, DEC-100) ----------------------------------------------------------------
@@ -968,6 +985,8 @@ FILL_RULE_COLOURS: Mapping[str, str] = {
     FILL_REACTION_KIND_RULE_ID: COLOUR_YELLOW,
     # 1.28.0 (DEC-107): Claude's general knowledge is yellow, a guess, never green
     FILL_KNOWLEDGE_RULE_ID: COLOUR_YELLOW,
+    # 1.30.0: the run's own section weighed over a beamtime-wide line: a deduction, yellow, never green
+    FILL_ELECTROLYTE_SECTION_RULE_ID: COLOUR_YELLOW,
 }
 #: The rules whose fill is yellow because the rule DEDUCES the value (not a guess, not a read).
 DEDUCTION_RULES = frozenset(r for r, c in FILL_RULE_COLOURS.items() if c == COLOUR_YELLOW) - GUESS_RULES
@@ -3491,22 +3510,9 @@ def fill_context(bundle: Mapping, decision_of: Mapping | None = None) -> dict:
     """What :func:`fill_rule_for` reads from the whole bundle, read once per derivation."""
     if decision_of is None:
         decision_of = _decisions_by_target(bundle.get("scientist_decisions") or ())
-    ai: dict[tuple[str, str], list] = {}
     where = _target_place_index(bundle)
     labels_by_run = _sample_labels_by_run(bundle)
-    for i in bundle.get("ai_interpretations") or ():
-        target = i.get("target") if isinstance(i, Mapping) else None
-        if isinstance(target, Mapping):
-            key = (str(target.get("kind")), str(target.get("id")))
-            rid, path = where.get(key, (None, None))
-            if label_reading_no_dissent(i, path, rid, labels_by_run):
-                continue  # slice 5d (finding 2, review I4): the name token's label, read as such, is no dissent
-            if i.get("strength") == KNOWLEDGE:
-                continue  # 1.28.0 (DEC-107): knowledge never stops what the files give (its own rule weighs it)
-            # slice 5d (finding 3): a reading that says the parser's locator does not support the value dissents
-            # from that value (``None`` states no value: it blocks the fill, ``_ai_disagrees``)
-            # 1.30.0: a split electrolyte reading states its PART for the member it reached (reading_value)
-            ai.setdefault(key, []).append(None if i.get("strength") == CONTRADICTS_LOCATOR else reading_value(i, path))
+    ai = _ai_index(bundle, where, labels_by_run)
     apply = fills_apply(bundle)
     source_of = {src.get("source_id"): src for src in bundle.get("sources") or () if isinstance(src, Mapping)}
     ctx = {
@@ -3526,7 +3532,7 @@ def fill_context(bundle: Mapping, decision_of: Mapping | None = None) -> dict:
         **(_reading_context(bundle, source_of, labels_by_run) if apply else {"checked": {}, "checked_inferred": {}, "ai_field": {},
                                                              "run_sources": {}, "target_of": {}, "knowledge": {},
                                                              "knowledge_by_path": {}, "targets_at": {},
-                                                             "medium_words": {}}),
+                                                             "medium_words": {}, "heading_lines": {}}),
         "source_of": source_of,
         # D3 / D5: each run's own sample labels, and whether the beamtime has exactly one sample
         "sample_labels": labels_by_run if apply else {},
@@ -3544,6 +3550,28 @@ def fill_context(bundle: Mapping, decision_of: Mapping | None = None) -> dict:
     ctx["group"] = group_from_folder(bundle, ctx) if apply else None
     ctx["_bundle"] = bundle  # 1.27.0: the common-sense rules read the beamtime's own words (common_sense.py)
     return ctx
+
+
+def _ai_index(bundle: Mapping, where: Mapping, labels_by_run: Mapping, exclude: frozenset = frozenset()) -> dict:
+    """``(kind, id) -> [value]`` of every AI reading of a target that can disagree with a fill (``fill_context``'s
+    ``ai``); ``exclude``: interpretation ids left out (1.30.0: the beamtime-wide readings the section rule weighs)."""
+    ai: dict[tuple[str, str], list] = {}
+    for i in bundle.get("ai_interpretations") or ():
+        target = i.get("target") if isinstance(i, Mapping) else None
+        if isinstance(target, Mapping):
+            if exclude and str(i.get("interpretation_id")) in exclude:
+                continue
+            key = (str(target.get("kind")), str(target.get("id")))
+            rid, path = where.get(key, (None, None))
+            if label_reading_no_dissent(i, path, rid, labels_by_run):
+                continue  # slice 5d (finding 2, review I4): the name token's label, read as such, is no dissent
+            if i.get("strength") == KNOWLEDGE:
+                continue  # 1.28.0 (DEC-107): knowledge never stops what the files give (its own rule weighs it)
+            # slice 5d (finding 3): a reading that says the parser's locator does not support the value dissents
+            # from that value (``None`` states no value: it blocks the fill, ``_ai_disagrees``)
+            # 1.30.0: a split electrolyte reading states its PART for the member it reached (reading_value)
+            ai.setdefault(key, []).append(None if i.get("strength") == CONTRADICTS_LOCATOR else reading_value(i, path))
+    return ai
 
 
 def reading_quote_problem(i: Mapping, source_of: Mapping) -> str | None:
@@ -3657,7 +3685,8 @@ def quote_check_errors(i: Mapping, source_of: Mapping) -> list[str]:
     return out
 
 
-def _reading_context(bundle: Mapping, source_of: Mapping, labels_by_run: Mapping | None = None) -> dict:
+def _reading_context(bundle: Mapping, source_of: Mapping, labels_by_run: Mapping | None = None,
+                     exclude: frozenset = frozenset()) -> dict:
     """1.19.0: ``checked`` — ``(kind, id) -> [reading]`` for every AI reading of a candidate or missing value whose stored
     quote check holds (:func:`reading_quote_problem`) and whose strength is ``stated``; ``ai_field`` —
     ``(run_id, path) -> [(target, value)]`` for EVERY AI reading of a candidate or missing value (checked or not: an
@@ -3683,6 +3712,8 @@ def _reading_context(bundle: Mapping, source_of: Mapping, labels_by_run: Mapping
         key = (str(t.get("kind")), str(t.get("id")))
         if key not in where:
             continue
+        if exclude and str(i.get("interpretation_id")) in exclude:
+            continue  # 1.30.0: a beamtime-wide reading the section rule weighs (weighed_context)
         rid, path = where[key]
         if i.get("strength") == CONTRADICTS_LOCATOR:
             continue  # slice 5d: a locator contradiction speaks of ITS target only (fill_context), and fills nothing
@@ -3709,9 +3740,11 @@ def _reading_context(bundle: Mapping, source_of: Mapping, labels_by_run: Mapping
     for key, (rid, path) in where.items():
         if path in ELECTROLYTE_MEMBERS:
             targets_at.setdefault((rid, path), []).append(key)
+    heading_lines = {x.get("source_id"): [int(n) for n in x.get("heading_lines") or ()]
+                     for x in (bundle.get("experiment") or {}).get("logbook_sections") or () if isinstance(x, Mapping)}
     return {"checked": checked, "checked_inferred": checked_inferred, "ai_field": ai_field, "run_sources": run_sources,
             "target_of": target_of, "knowledge": knowledge, "knowledge_by_path": knowledge_by_path,
-            "targets_at": targets_at, "medium_words": run_medium_words(bundle)}
+            "targets_at": targets_at, "medium_words": run_medium_words(bundle), "heading_lines": heading_lines}
 
 
 def _readings_of(bundle: Mapping, decision_of: Mapping) -> dict[tuple[str | None, str], list[tuple[str, Any]]]:
@@ -4310,6 +4343,10 @@ def split_pair_problem(bundle: Mapping, kind: str, obj: Mapping, path: str, ctx:
             ctx["_split_nopair"] = True  # its OWN gates: never this pairing, never its derived state
             try:
                 got = fill_rule_for(bundle, skey[0], o, None, ctx)
+                if (got is not None and got[0] == FILL_ELECTROLYTE_SECTION_RULE_ID and not ctx.get("_weighing")
+                        and _same_fill_value(other, got[1], part)):
+                    why = why or "it rests on the run's own section weighed over a beamtime-wide line"
+                    continue  # both parts are then weighed, yellow (never one green beside one weighed)
                 if got is not None and _same_fill_value(other, got[1], part):
                     held = True
                 elif got is not None:
@@ -4348,6 +4385,151 @@ def _pair_usable(bundle: Mapping, kind: str, obj: Mapping, path: str, ctx: Mappi
     if split_pair_problem(bundle, kind, obj, path, ctx) is None:
         return usable
     return [i for i in usable if reading_split(i) is None]
+
+
+def _quote_line(i: Mapping) -> tuple[Any, int | None, str]:
+    """``(source id, first line, file)`` of a checked reading's quote, from its stored quote check."""
+    qc = i.get("quote_check") if isinstance(i.get("quote_check"), Mapping) else {}
+    f = next(iter(qc.get("files") or ()), {}) if isinstance(qc, Mapping) else {}
+    lines = (f or {}).get("lines") or ()
+    first = int(lines[0]) if lines and isinstance(lines[0], int) else None
+    return (f or {}).get("source_id"), first, str((f or {}).get("path") or i.get("source_path") or "")
+
+
+def own_section_reading(i: Mapping, ctx: Mapping) -> bool:
+    """1.30.0 (DEC-107's own-section test, as :func:`_quotes_general_line` draws it): a CHECKED runs-scoped reading
+    whose quote is in a logbook that has sample sections, on a line after its first ``Sample N`` heading — the run's own
+    section, never a general line written before any section."""
+    if i.get("scope") != "runs" or reading_quote_problem(i, ctx.get("source_of") or {}) is not None:
+        return False
+    sid, first, _ = _quote_line(i)
+    heads = (ctx.get("heading_lines") or {}).get(sid) or ()
+    return bool(heads) and first is not None and first > min(heads)
+
+
+def beamtime_wide_reading(i: Mapping, ctx: Mapping) -> bool:
+    """1.30.0: a reading about the whole beamtime: scoped to it, or quoting a logbook line before its first section
+    (:func:`_quotes_general_line`, DEC-107)."""
+    return i.get("scope") == "experiment" or _quotes_general_line(i, ctx.get("heading_lines") or {})
+
+
+def beamtime_wide_candidate(c: Mapping) -> bool:
+    """1.30.0: a beamtime candidate the engine records but reads no value from (no run, no value, not proposable)."""
+    return (isinstance(c, Mapping) and c.get("run_id") is None and c.get("value") is None
+            and (c.get("state_basis") or {}).get("proposable") is False)
+
+
+def weighed_context(bundle: Mapping, ctx: Mapping) -> dict:
+    """1.30.0: ``ctx`` with the BEAMTIME-WIDE things said about the electrolyte set aside (the readings of its members
+    :func:`beamtime_wide_reading` says are about the whole beamtime, and the :func:`beamtime_wide_candidate` file
+    readings of its members), every other input kept: what :data:`FILL_ELECTROLYTE_SECTION_RULE_ID` judges in. Built
+    once per derivation."""
+    if "_weighed_ctx" in ctx:
+        return ctx["_weighed_ctx"]
+    where = ctx.get("target_of") or {}
+    exclude = frozenset(
+        str(i.get("interpretation_id")) for i in bundle.get("ai_interpretations") or ()
+        if isinstance(i, Mapping) and isinstance(i.get("target"), Mapping)
+        and (where.get((str(i["target"].get("kind")), str(i["target"].get("id")))) or {}).get("target_field_path")
+        in ELECTROLYTE_MEMBERS and beamtime_wide_reading(i, ctx))
+    w = dict(ctx)
+    labels = ctx.get("sample_labels") or _sample_labels_by_run(bundle)
+    w.update(_reading_context(bundle, ctx.get("source_of") or {}, labels, exclude=exclude))
+    w["ai"] = _ai_index(bundle, _target_place_index(bundle), labels, exclude=exclude)
+    readings_of = dict(ctx.get("readings_of") or {})
+    for path in ELECTROLYTE_MEMBERS:
+        if (None, path) in readings_of:
+            readings_of[(None, path)] = [(cid, v) for cid, v in readings_of[(None, path)]
+                                         if not beamtime_wide_candidate(where.get(("candidate", str(cid))) or {})]
+    w["readings_of"] = readings_of
+    w["_weighing"] = True
+    w["_split_pair"] = {}
+    w["_split_nopair"] = False
+    w["_excluded_wide"] = exclude
+    ctx["_weighed_ctx"] = w  # type: ignore[index]
+    return w
+
+
+def weighed_split_fill_for(bundle: Mapping, kind: str, obj: Mapping, ctx: Mapping) -> tuple | None:
+    """1.30.0: :data:`FILL_ELECTROLYTE_SECTION_RULE` for ONE undecided electrolyte member the stated rule did not fill:
+    the fill tuple (rule, value, readings, passes, None, split block, weighed block), else ``None``."""
+    path = obj.get("target_field_path")
+    if ctx.get("_weighing") or path not in ELECTROLYTE_MEMBERS or not ctx.get("apply"):
+        return None
+    key = (kind, str(obj.get("candidate_id") if kind == "candidate" else obj.get("value_id")))
+    own = [i for i in (ctx.get("checked") or {}).get(key) or () if reading_split(i) is not None
+           and own_section_reading(i, ctx)]
+    if not own or len({json.dumps(reading_split(i), sort_keys=True) for i in own}) != 1:
+        return None
+    w = weighed_context(bundle, ctx)
+    got = reading_fill_for(bundle, kind, obj, w)
+    if got is None or not _same_fill_value(path, got[1], reading_value(own[0], path)):
+        return None
+    against = weighed_against(bundle, obj, path, own[0], ctx)
+    if not against:
+        return None  # nothing beamtime-wide stood against it: the stated rule decides (it did not fill for another reason)
+    sid, first, file = _quote_line(own[0])
+    block = {"rule_id": FILL_ELECTROLYTE_SECTION_RULE_ID,
+             "section": {"value": str(own[0].get("proposed_value"))[:300], "quote": str(own[0].get("quote"))[:300],
+                         "where": f"{file}, line {first}" if first is not None else file},
+             "against": against[:MAX_WEIGHED_AGAINST]}
+    readings = [i for i in got[2] if i in own] or own
+    return _with_readings(FILL_ELECTROLYTE_SECTION_RULE_ID, got[1], readings, split_block(readings, path), weighed=block)
+
+
+#: 1.30.0: the most beamtime-wide items a weighed fill names
+MAX_WEIGHED_AGAINST = 5
+
+
+def weighed_against(bundle: Mapping, obj: Mapping, path: str, own: Mapping, ctx: Mapping) -> list[dict]:
+    """1.30.0: the beamtime-wide things that say ANOTHER electrolyte than the run's own section, for either member of
+    ``obj``'s run: ``[{kind, id, said, where}]`` (a reading: its value and quote; a candidate: its literal), sorted."""
+    from .reading_tie import split_part
+
+    rid = obj.get("run_id")
+    value = own.get("proposed_value")
+    out: list[dict] = []
+    where_of = ctx.get("target_of") or {}
+    excluded = (ctx.get("_weighed_ctx") or {}).get("_excluded_wide") or frozenset()
+    for i in bundle.get("ai_interpretations") or ():
+        if not isinstance(i, Mapping) or str(i.get("interpretation_id")) not in excluded:
+            continue
+        t = i.get("target") or {}
+        o = where_of.get((str(t.get("kind")), str(t.get("id")))) or {}
+        member = o.get("target_field_path")
+        if member not in ELECTROLYTE_MEMBERS or o.get("run_id") not in (rid, None):
+            continue
+        if _same_fill_value(member, reading_value(i, member), split_part(value, member)):
+            continue
+        sid, first, file = _quote_line(i)
+        out.append({"kind": "reading", "id": str(i.get("interpretation_id")),
+                    "said": str(i.get("quote") or i.get("proposed_value"))[:300],
+                    "where": f"{file}, line {first}" if first is not None else (file or "the files")})
+    for member in ELECTROLYTE_MEMBERS:
+        for cid, _v in (ctx.get("readings_of") or {}).get((None, member), ()):
+            c = where_of.get(("candidate", str(cid))) or {}
+            if beamtime_wide_candidate(c) and not split_tolerates(c, value):
+                e = next(iter(c.get("evidence") or ()), {})
+                out.append({"kind": "candidate", "id": str(cid),
+                            "said": str(next(iter(c.get("observed_literals") or ()), ""))[:300],
+                            "where": ", ".join(str(x) for x in (e.get("relative_path"), e.get("locator")) if x)
+                            or "the files"})
+    seen, unique = set(), []
+    for x in sorted(out, key=lambda x: (x["kind"], x["id"])):
+        if (x["kind"], x["id"]) not in seen:
+            seen.add((x["kind"], x["id"]))
+            unique.append(x)
+    return unique
+
+
+def weighed_words(block: Mapping) -> str:
+    """1.30.0: the disagreement a weighed fill says, in plain words: the run's own section, the general line, the
+    choice."""
+    section = block.get("section") or {}
+    against = block.get("against") or []
+    general = "; ".join(f"the general line ({a.get('where')}) says \u201c{a.get('said')}\u201d" for a in against[:2])
+    return (f"Your logbook's own section for this sample ({section.get('where')}) says "
+            f"\u201c{section.get('value')}\u201d; {general}; I used the section.")
 
 
 def split_block(readings: Sequence[Mapping], path: str | None) -> dict | None:
@@ -4783,11 +4965,15 @@ def _agreeing_readings(kind: str, obj: Mapping, value: Any, ctx: Mapping) -> lis
             if _same_fill_value(path, reading_value(i, path), value) and reading_ties(i, str(path))]
 
 
-def _with_readings(rule_id: str, value: Any, readings: Sequence[Mapping], split: Mapping | None = None) -> tuple:
+def _with_readings(rule_id: str, value: Any, readings: Sequence[Mapping], split: Mapping | None = None,
+                   weighed: Mapping | None = None) -> tuple:
     """``(rule id, value, reading ids, reading-pass ids)``: what :func:`_set_fill` stores (sorted, at most
-    :data:`MAX_FILL_READINGS` of each). 1.30.0: with a reading rule's :data:`SPLIT_KEY` block as the sixth item."""
+    :data:`MAX_FILL_READINGS` of each). 1.30.0: with a reading rule's :data:`SPLIT_KEY` block as the sixth item, and
+    the section rule's :data:`WEIGHED_KEY` block as the seventh."""
     ids = sorted({str(i.get("interpretation_id")) for i in readings})[:MAX_FILL_READINGS]
     passes = sorted({str((i.get("quote_check") or {}).get("reading_pass_id")) for i in readings})[:MAX_FILL_READINGS]
+    if weighed and rule_id == FILL_ELECTROLYTE_SECTION_RULE_ID:
+        return rule_id, value, ids, passes, None, dict(split) if split else None, dict(weighed)
     if split and rule_id in READING_FILL_RULES:
         return rule_id, value, ids, passes, None, dict(split)
     return rule_id, value, ids, passes
@@ -6728,6 +6914,8 @@ def fill_rule_for(bundle: Mapping, kind: str, obj: Mapping, decision: Mapping | 
         if got is None and open_circuit_mode_applies(bundle, obj, ctx):  # 1.22.0 (R1a)
             return _with_readings(FILL_CONTROL_MODE_RULE_ID, obj.get("value"),
                                   _agreeing_readings(kind, obj, obj.get("value"), ctx))
+        if got is None and (weighed := weighed_split_fill_for(bundle, kind, obj, ctx)) is not None:
+            return weighed  # 1.30.0: the run's own section weighed over a beamtime-wide line, yellow
         got = got or reading_inferred_fill_for(bundle, kind, obj, ctx)
         if got:
             return _with_readings(*got)
@@ -6756,6 +6944,8 @@ def fill_rule_for(bundle: Mapping, kind: str, obj: Mapping, decision: Mapping | 
         if got:
             return _with_readings(got[0], got[1], _agreeing_readings(kind, obj, got[1], ctx))
         got = reading_fill_for(bundle, kind, obj, ctx)
+        if got is None and (weighed := weighed_split_fill_for(bundle, kind, obj, ctx)) is not None:
+            return weighed  # 1.30.0: the run's own section weighed over a beamtime-wide line, yellow
         if got is None:
             # 1.27.0 (DEC-106): common sense, yellow, after a stated reading and before a guess
             cs = common_sense_fill_for(bundle, obj, ctx)
@@ -7041,10 +7231,10 @@ def review_changed_since(bundle: Mapping) -> list[dict]:
 REVIEW_RULES_BY_KIND: Mapping[str, frozenset] = {
     "candidate": frozenset({FILL_PARSER_EXACT_RULE_ID, FILL_STORED_CONVENTION_RULE_ID, FILL_READING_STATED_RULE_ID,
                             FILL_READING_INFERRED_RULE_ID, FILL_SETPOINT_NAME_RULE_ID, FILL_CONTROL_MODE_RULE_ID,
-                            FILL_OPERANDO_RULE_ID, FILL_KNOWLEDGE_RULE_ID} | CARRY_RULES),
+                            FILL_OPERANDO_RULE_ID, FILL_KNOWLEDGE_RULE_ID, FILL_ELECTROLYTE_SECTION_RULE_ID} | CARRY_RULES),
     "missing_value": frozenset({FILL_DOMAIN_RULE_ID, FILL_READING_STATED_RULE_ID, FILL_READING_INFERRED_RULE_ID,
-                                FILL_CONTROL_MODE_RULE_ID, FILL_KNOWLEDGE_RULE_ID} | FOLDER_FILL_RULES | CARRY_RULES
-                               | COMMON_SENSE_FILL_RULES),
+                                FILL_CONTROL_MODE_RULE_ID, FILL_KNOWLEDGE_RULE_ID, FILL_ELECTROLYTE_SECTION_RULE_ID}
+                               | FOLDER_FILL_RULES | CARRY_RULES | COMMON_SENSE_FILL_RULES),
 }
 REVIEW_RULE_PATHS: Mapping[str, frozenset] = {
     FILL_DOMAIN_RULE_ID: frozenset({DOMAIN_PATH}),
@@ -7064,6 +7254,7 @@ REVIEW_RULE_PATHS: Mapping[str, frozenset] = {
                                             "sample.material.provenance"}),
     # 1.28.0 (DEC-107): knowledge reaches only its own fields
     FILL_KNOWLEDGE_RULE_ID: frozenset(KNOWLEDGE_FIELDS),
+    FILL_ELECTROLYTE_SECTION_RULE_ID: frozenset(ELECTROLYTE_MEMBERS),  # 1.30.0
 }
 
 
@@ -7086,9 +7277,10 @@ def _review_item_fillable(bundle: Mapping, kind: str, obj: Mapping, rule: str, v
         key = (kind, str(obj.get("candidate_id") if kind == "candidate" else obj.get("value_id")))
         return any(i.get("strength") == KNOWLEDGE and isinstance(i.get("anchor"), Mapping)
                    for i in readings_of_target.get(key, ()))
-    if rule in READING_FILL_RULES:
-        # the reading rule needs a STATED reading of this target with its check; 1.22.0, a guess an INFERRED one
-        strength = "stated" if rule == FILL_READING_STATED_RULE_ID else "inferred"
+    if rule in READING_FILL_RULES or rule == FILL_ELECTROLYTE_SECTION_RULE_ID:
+        # the reading rule needs a STATED reading of this target with its check; 1.22.0, a guess an INFERRED one;
+        # 1.30.0, the section rule a stated one
+        strength = "inferred" if rule == FILL_READING_INFERRED_RULE_ID else "stated"
         key = (kind, str(obj.get("candidate_id") if kind == "candidate" else obj.get("value_id")))
         return any(i.get("strength") == strength and isinstance(i.get("quote_check"), Mapping)
                    for i in readings_of_target.get(key, ()))
@@ -8359,6 +8551,9 @@ def _set_fill(obj: dict, fill: tuple | None) -> None:
     if len(fill) > 5 and fill[5]:
         # 1.30.0: a part of a split electrolyte reading names the split (isaac.fill.electrolyte_split.v1)
         obj["fill"][SPLIT_KEY] = dict(fill[5])
+    if len(fill) > 6 and fill[6]:
+        # 1.30.0: the run's own section weighed over a beamtime-wide line names both (isaac.fill.electrolyte_by_section.v1)
+        obj["fill"][WEIGHED_KEY] = json.loads(json.dumps(fill[6]))
 
 
 def apply_derivations(bundle: dict) -> dict:

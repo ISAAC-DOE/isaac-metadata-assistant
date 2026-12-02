@@ -113,6 +113,10 @@ def field_source(entries: Sequence[Mapping], colour: str) -> tuple[str, dict]:
         from .records import split_words
 
         out = {**out, "text": f"{out.get('text')}. {split_words(split)}"}
+    weighed = next((d.get(B.WEIGHED_KEY) for d in entries or () if isinstance(d, Mapping)
+                    and d.get("source_type") == "derivation" and isinstance(d.get(B.WEIGHED_KEY), Mapping)), None)
+    if weighed is not None:
+        out = {**out, "text": f"{out.get('text')} {B.weighed_words(weighed)}"}  # 1.30.0: the disagreement, in words
     return label, out
 
 
