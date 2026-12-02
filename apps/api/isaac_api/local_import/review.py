@@ -658,7 +658,11 @@ def _taken_items(bundle: Mapping, composed: Sequence[tuple], labels: Mapping[str
             curves.append({"group_id": gid, "record": labels.get(gid, gid), "result_id": proc.get("result"),
                            "colour": B.COLOUR_YELLOW, "rule_id": proc["by_rule"], "rule": RULE_WORDS[proc["by_rule"]],
                            "files": approval_files(results[proc["result"]]),
-                           **({"warnings": list(proc["warnings"])} if proc.get("warnings") else {}),
+                           **({"warnings": list(proc["warnings"]),
+                               # 2 Dec 2026: the same warnings in plain words (which scans, on my reading of which
+                               # logbook line), as the page says them
+                               "warning_words": _warning_words(bundle, results[proc["result"]])}
+                              if proc.get("warnings") else {}),
                            # review I1 / 2 Dec 2026 (remark_review): a curve of a record with a logbook remark that
                            # something went wrong is NOT approved by the one yes: it is decided with its remark (one
                            # decision per remark), unless the processing already carried the remark out ("done")
@@ -667,6 +671,15 @@ def _taken_items(bundle: Mapping, composed: Sequence[tuple], labels: Mapping[str
                            **({"remarks_done": [{k: x[k] for k in ("text", "where", "done")} for x in rm["done"]]}
                               if rm and rm["done"] else {})})
     return groupings, curves
+
+
+def _warning_words(bundle: Mapping, result: Mapping) -> list[str]:
+    from .review_page import curve_warning_words
+
+    try:
+        return curve_warning_words(bundle, result)
+    except Exception:  # noqa: BLE001 - the codes are still listed
+        return []
 
 
 def _live_groups(bundle: Mapping) -> int:
@@ -1130,7 +1143,7 @@ def render(result: Mapping) -> str:
             # 1.27.0 (DEC-106): what common sense resolved, and a curve's warnings, said prominently
             for n in r.get("common_sense") or ():
                 lines.append(f"    ! {n['said']}")
-            for w in r.get("warnings") or ():
+            for w in r.get("warning_words") or r.get("warnings") or ():
                 lines.append(f"    ! WARNING: {w}")
             for x in r.get("remarks") or ():
                 lines.append(f"    ! Logbook remark: \u201c{x}\u201d (not approved by your yes: decided with its remark, "

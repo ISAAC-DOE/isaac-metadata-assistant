@@ -2153,8 +2153,18 @@ value moves; the taken block is held to this build's derivation from a 1.27.0 la
     is not in "1500"); the import keeps the logbook's File Number rows (`experiment.logbook_file_rows`: each row's
     procedure and notes cells), and a first line read against the file name is settled for the file name when that
     file's own row or note writes it (and not the other).
-  - I7: a curve with `override_not_applied`, `outside_foil_timeline`, `most_scans_dropped`, `kept_scan_not_merged` or
-    `logbook_inferred_note_applied` (`common_sense.HARD_CURVE_FLAGS`), or a QC fail, is still asked.
+  - I7: a curve with `override_not_applied`, `outside_foil_timeline`, `most_scans_dropped` or `kept_scan_not_merged`
+    (`common_sense.HARD_CURVE_FLAGS`), or a QC fail, is still asked. 2 Dec 2026: `logbook_inferred_note_applied` (scans
+    left out on an inferred reading of a logbook line) is no longer one: such a curve is taken as a warned curve, the
+    flag kept and said in words ("scans 1 and 2 left out on my reading of the logbook line '…' (file, line N)",
+    `remark_review.inferred_note_words`), and `set_scan_decision` still overrides it. This changes the derived taken
+    block; with no format bump, a 1.27.0-1.29.0 bundle that stored such a curve untaken is STALE, not INVALID
+    (`bundle.older_inferred_taken`), and its next write takes it. The format that ships this should raise
+    `TAKEN_REVISED_AT` and drop that tolerance.
+  - 2 Dec 2026: a went-wrong remark is also recognised in a scientist's own words (`common_sense.TROUBLE_PHRASES`,
+    negation-aware: "went a bit crazy", "did 2.5V (max)", "ran away", "came off", "no signal", "lost the beam", "beam
+    dropped", "the cell broke"; and the words crazy, haywire, overload, unstable, detached, delaminated, shorted), never
+    an ordinary phrase ("dropped the potential to 0.06 V", "broke vacuum", "(max of the series)", "saturated KCl").
   - Minor: the convention question counts every run the rule filled (the series runs included); a checked stated
     reading of the environment stays green (the rule runs after it); the went-wrong words are negation-aware ("no
     problem" is none); the review gives each value's own reason (`reasons`, "Here: …").

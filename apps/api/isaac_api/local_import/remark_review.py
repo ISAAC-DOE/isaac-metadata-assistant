@@ -135,13 +135,16 @@ def linked_scan_notes(bundle: Mapping, remark: Mapping) -> list[Mapping]:
     return out
 
 
+def scan_words(nums: Sequence[int]) -> str:
+    """``"scan 1"``, ``"scans 1 and 2"``, ``"scans 1, 2 and 3"``."""
+    nums = sorted(nums)
+    listed = (", ".join(map(str, nums[:-1])) + f" and {nums[-1]}") if len(nums) > 1 else str(nums[0])
+    return f"scan{'s' if len(nums) > 1 else ''} {listed}"
+
+
 def done_words(scans_by_run: Mapping[str, Sequence[int]]) -> str:
     """``"done: scan 1 left out"``, ``"done: scans 1 and 2 left out"``; per file when its files differ."""
-
-    def scans(nums: Sequence[int]) -> str:
-        nums = sorted(nums)
-        listed = (", ".join(map(str, nums[:-1])) + f" and {nums[-1]}") if len(nums) > 1 else str(nums[0])
-        return f"scan{'s' if len(nums) > 1 else ''} {listed}"
+    scans = scan_words
 
     sets = {tuple(sorted(v)) for v in scans_by_run.values()}
     if len(sets) == 1:
@@ -343,3 +346,33 @@ def curve_rows(bundle: Mapping, composed: Iterable[tuple], labels: Mapping[str, 
                             for r in open_]} if open_ else None)
         out[gid] = {"open": open_, "done": done, "row": row}
     return out
+
+
+def inferred_note_words(bundle: Mapping, result: Mapping) -> list[str]:
+    """What a curve's ``logbook_inferred_note_applied`` says, in words (2 Dec 2026): for each logbook note the
+    processing applied as an INFERRED reading, the scans it actually left out and the line it read, e.g. "scans 1 and 2
+    left out on my reading of the logbook line “probably need to discard first 2 scans” (notes.txt, line 91)". ``[]``
+    when the result lists no such note (the caller then says the flag in its general words)."""
+    block = result.get(LOGBOOK_BLOCK)
+    table = result.get(DECISIONS_KEY)
+    if not isinstance(block, Mapping):
+        return []
+    rows = [r for r in (table.get("rows") if isinstance(table, Mapping) else None) or () if isinstance(r, Mapping)]
+    notes = {n.get("scan_note_id"): n for n in bundle.get("scan_notes") or () if isinstance(n, Mapping)}
+    entries = [e for e in block.get("notes") or () if isinstance(e, Mapping) and e.get("applied")
+               and e.get("strength") == "inferred" and e.get("drops")]
+    runs = {e.get("run") for e in entries}
+    out = []
+    for e in entries:
+        dropped = [num for num in e["drops"] if any(r.get("run") == e.get("run") and r.get("scan") == num
+                                                     and r.get("decision") == "drop" for r in rows)]
+        if not dropped:
+            continue
+        n = notes.get(e.get("scan_note_id")) or {}
+        file = PurePosixPath(str(n["source_path"])).name if n.get("source_path") else None
+        where = ", ".join(str(x) for x in (file, n.get("locator")) if x) or "the logbook"
+        quote = str(e.get("quote") or n.get("quote") or "").strip()
+        of = f" of {e.get('run')}" if len(runs) > 1 else ""
+        out.append(f"{scan_words(dropped)}{of} left out on my reading of the logbook line "
+                   + (f"\u201c{quote}\u201d " if quote else "") + f"({where})")
+    return list(dict.fromkeys(out))

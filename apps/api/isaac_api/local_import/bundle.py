@@ -1246,6 +1246,17 @@ _OPEN_CONFLICT_STATES = frozenset({STATE_CONFLICTING, STATE_NEEDS_REVIEW})
 MAX_COMMON_SENSE_NOTES = 50
 
 
+def older_inferred_taken(stored: Mapping, expected: Mapping) -> bool:
+    """2 Dec 2026: ``stored`` is a processing result a 1.27.0-1.29.0 build left without a taken block ONLY because it
+    carried ``logbook_inferred_note_applied`` (then a hard flag: ``common_sense.HARD_CURVE_FLAGS``), which this build
+    takes as a warned curve (``expected``). STALE, never INVALID: the next write re-derives it. No format bump here:
+    when the format that ships this rule raises :data:`TAKEN_REVISED_AT`, this tolerance can go."""
+    if stored.get(TAKEN_KEY) is not None or (expected.get(TAKEN_KEY) or {}).get("rule_id") != CURVE_WARNED_RULE_ID:
+        return False
+    flags = set(stored.get("review_flags") or ()) | set((stored.get("qc") or {}).get("reasons") or ())
+    return "logbook_inferred_note_applied" in flags
+
+
 def taken_revised_at(version: str | None) -> bool:
     """Whether a bundle labelled ``version`` is derived under the 1.27.0 taking rules (common sense; warned curves):
     an older label keeps the older blocks until its next write raises it."""
@@ -12989,7 +13000,8 @@ def validate_bundle(bundle: Any, *, max_errors: int = 50, encoded: bytes | None 
     for r, e in zip(bundle.get("processing_results") or (), expected.get("processing_results") or ()):
         if r["state"] != e["state"]:
             errors.append(f"state: processing result for {r['group_id']} is {r['state']} but only {e['state']} is supported")
-        if taken_checked and json.dumps(r.get(TAKEN_KEY), sort_keys=True) != json.dumps(e.get(TAKEN_KEY), sort_keys=True):
+        if (taken_checked and json.dumps(r.get(TAKEN_KEY), sort_keys=True) != json.dumps(e.get(TAKEN_KEY), sort_keys=True)
+                and not older_inferred_taken(r, e)):
             errors.append(f"state: processing result {processing_id(r)} {TAKEN_KEY} {r.get(TAKEN_KEY)!r} is not what "
                           f"{CURVE_CLEAN_RULE_ID} gives ({e.get(TAKEN_KEY)!r})")
         for part in ("athena_result_of_record", "athena_result_of_record_basis", "review_flags", "questions"):

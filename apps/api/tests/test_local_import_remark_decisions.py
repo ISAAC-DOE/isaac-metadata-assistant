@@ -343,3 +343,118 @@ def test_the_page_shows_each_remark_as_one_numbered_decision_with_its_quote_plac
     assert "SYNTHETIC: did not work!" in head and f"{NOTES}, line 94" in head and text in head
     assert "To answer, say for example" in head and "3 records" in head
     assert head.count("carr") >= 2  # each remark its own item
+
+
+# --- A: a curve whose scans an INFERRED logbook note left out is taken like a warned curve ----------------------------
+
+INFERRED = "SYNTHETIC: probably need to discard first 2 scans or so"
+
+
+def _inferred_curve(bdir: Path, gid: str, rid: str, run_id: str, *, line: int = 91, remark: bool = False) -> dict:
+    """``run_id``'s curve with scans 1 and 2 left out on an inferred start-from-3 note (as isaac.xas.v1 marks it: QC
+    warn, ``logbook_inferred_note_applied``)."""
+    if remark:
+        _remark(bdir, [run_id], INFERRED, line, "dq-99" + rid[-1])
+    note = _scan_note(bdir, [run_id], scans=[3], action="start_from", quote=INFERRED, line=line, strength="inferred")
+    _curve(bdir, gid, rid, run_id, note=note, dropped=[1, 2])
+    b = M.load(bdir)
+    r = RPT._result(b, rid)
+    r["qc"] = {"metrics": {}, "verdict": "warn", "reasons": ["logbook_inferred_note_applied"]}
+    r["protocol_id"] = "isaac.xas.v1"  # its scan-decision table is the one set_scan_decision overrides
+    M.save_bundle(bdir, b)
+    return RPT._result(M.load(bdir), rid)
+
+
+def test_a_curve_whose_only_flag_is_an_inferred_logbook_note_is_taken_as_a_warned_curve_said_in_words(taken):
+    bdir, groups = taken
+    r = _inferred_curve(bdir, groups["run-002"], "p-2", "run-002")
+    assert r[B.TAKEN_KEY]["rule_id"] == B.CURVE_WARNED_RULE_ID and B.curve_colour(r) == B.COLOUR_YELLOW
+    assert "logbook_inferred_note_applied" in r["qc"]["reasons"]  # the flag stays visible
+    R.build_records(bdir)
+    out = RV.review(bdir)
+    [curve] = [c for c in out["curves"] if c["result_id"] == "p-2"]
+    said = (f"scans 1 and 2 left out on my reading of the logbook line “{INFERRED}” ({NOTES}, line 91)")
+    assert said in curve["warning_words"] and "p-2" in out["warned_curves"]["result_ids"]
+    assert "say which to leave out" in out["warned_curves"]["ask"] and said in RV.render(out)
+    data = RP.page_data(bdir)
+    [w] = [x for x in data["end_yes"]["warned"] if x["label"] == RPT._rec(data, groups["run-002"])["title"]["label"]]
+    assert said in w["why"]
+    page = " ".join(RP.visible_text(RP.render_page(data)).split())
+    assert said in page
+    _accept(bdir)  # the one yes covers it
+    assert _state(bdir, "p-2") == B.STATE_SCIENTIST_CONFIRMED
+
+
+def test_its_remark_the_inferred_note_carried_out_is_done_and_the_scientist_can_still_override(taken):
+    bdir, groups = taken
+    gid = groups["run-002"]
+    _inferred_curve(bdir, gid, "p-2", "run-002", remark=True)
+    R.build_records(bdir)
+    out = RV.review(bdir)
+    [curve] = [c for c in out["curves"] if c["result_id"] == "p-2"]
+    assert curve["remarks_done"][0]["done"] == "done: scans 1 and 2 left out" and "remarks" not in curve
+    assert not out.get("remark_decisions")
+    b = M.load(bdir)
+    stem = _stem(b, "run-002")
+    M.decide(bdir, target_ids=[gid], decision="set_scan_decision", value={"decision": "keep", "scans": [f"{stem}_001"]},
+             by=BY, orcid=None, note="SYNTHETIC: keep it")
+    assert any(d["decision"] == "set_scan_decision" for d in M.load(bdir)["scientist_decisions"])
+
+
+def test_an_inferred_note_with_another_hard_flag_is_still_asked(taken):
+    bdir, groups = taken
+    r = _inferred_curve(bdir, groups["run-002"], "p-2", "run-002")
+    b = M.load(bdir)
+    RPT._result(b, "p-2")["qc"]["reasons"].append("most_scans_dropped")
+    M.save_bundle(bdir, b)
+    assert B.TAKEN_KEY not in RPT._result(M.load(bdir), "p-2") and r
+
+
+def test_an_older_builds_bundle_without_the_taken_block_is_stale_not_invalid(taken):
+    """A 1.27.0-1.29.0 build stored such a curve untaken (the flag was hard): this build's validator does not refuse
+    it, and the next write takes it."""
+    bdir, groups = taken
+    _inferred_curve(bdir, groups["run-002"], "p-2", "run-002")
+    path = B.bundle_path(bdir)
+    raw = json.loads(path.read_text())
+    next(r for r in raw["processing_results"] if r["result_id"] == "p-2").pop(B.TAKEN_KEY)
+    path.write_text(json.dumps(raw))
+    assert not [e for e in B.validate_bundle(json.loads(path.read_text())) if "p-2" in e]
+    M.save_bundle(bdir, M.load(bdir))
+    assert RPT._result(M.load(bdir), "p-2")[B.TAKEN_KEY]["rule_id"] == B.CURVE_WARNED_RULE_ID
+
+
+# --- B: a logbook remark that something went wrong, in a scientist's own words --------------------------------------
+
+from isaac_api.local_import import common_sense as CS  # noqa: E402
+
+CRAZY = ("SYNTHETIC: For some reason the potentiostat went a bit crazy and did 2.5V (max). I changed it manually back "
+         "to 1.5, then to 1.55 and kept it there")
+
+
+@pytest.mark.parametrize("text", [
+    CRAZY, "the potentiostat did 2.5V (max)", "potential ran away", "detector overload", "signal unstable",
+    "the film came off", "catalyst detached from the electrode", "no signal", "lost the beam", "beam dropped",
+    "counts dropped out", "the cell broke", "something went wrong", "bubble on the window",
+    "potentiostat hit the compliance limit", "spike in I0", "sample leaked", "potential went haywire"])
+def test_b_a_scientists_words_for_trouble_are_a_remark(text):
+    assert CS.says_went_wrong(text), text
+
+
+@pytest.mark.parametrize("text", [
+    "dropped the potential to 0.06 V as planned", "broke vacuum to change the sample", "sample fine", "signal stable",
+    "no bubbles this time", "stepped up to 1.5 V (max of the series)", "nothing went wrong", "never ran away",
+    "no signal loss", "went to OCV", "went well", "OCV, no current applied", "sample holder changed",
+    "current dropped to zero after the step as expected", "saturated KCl reference", "moved to a new spot",
+    "again", "FILTER 35 from here", "skip the opening sweep"])
+def test_b_ordinary_logbook_words_are_not_a_remark(text):
+    assert not CS.says_went_wrong(text), text
+
+
+def test_b_the_crazy_potentiostat_remark_is_one_decision(taken):
+    bdir, groups = taken
+    _remark(bdir, ["run-007"], CRAZY, 93, "dq-903")
+    _curve(bdir, groups["run-007"], "p-7", "run-007")
+    R.build_records(bdir)
+    [d] = RV.review(bdir)["remark_decisions"]
+    assert d["result_ids"] == ["p-7"] and d["remark"] == CRAZY

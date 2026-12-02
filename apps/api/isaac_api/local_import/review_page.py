@@ -505,6 +505,12 @@ def curve_warning_words(bundle: Mapping, result: Mapping) -> list[str]:
         out.append(_VERDICT_WORDS.get(str(qc.get("verdict")), "its quality checks were not run"))
     codes = [*(qc.get("reasons") or ()), *(f for f in result.get("review_flags") or () if f not in B.STANDING_REVIEW_FLAGS)]
     for c in dict.fromkeys(map(str, codes)):
+        if c == "logbook_inferred_note_applied":
+            # 2 Dec 2026: which scans my reading of which logbook line left out (the general words when none is listed)
+            from . import remark_review as RR
+
+            out.extend(RR.inferred_note_words(bundle, result) or [_code_words(c)])
+            continue
         out.append(SPOT_AS_A_WHOLE_WORDS if c == "spots_disagree" and spots_judged_as_a_whole(result) else _code_words(c))
     if result.get("questions"):
         out.append("it has an open question")

@@ -843,8 +843,24 @@ DISCARD_WORDS = re.compile(r"(?i)\b(?:discard\w*|do\s*n[o']?t\s+use|don'?t\s+use
 #: issues", "never drifted" say nothing went wrong)
 WRONG_PHRASES = re.compile(r"(?i)\b(?:did\s*n[o']?t\s+work|does\s*n[o']?t\s+work|not\s+work\w*|no\s+good|"
                            r"did\s*n[o']?t\s+(?:hold|converge|stabili[sz]e))\b")
+#: 2 Dec 2026: an instrument or a sample going wrong, in a scientist's words ("the potentiostat went a bit crazy and did
+#: 2.5V (max)"). PHRASES where the bare word is ordinary ("dropped the potential to 0.06 V", "broke vacuum", "(max of the
+#: series)"); negation-aware like :data:`WRONG_WORDS` ("nothing went wrong", "never ran away" say nothing went wrong)
+TROUBLE_PHRASES = re.compile(
+    r"(?i)\b(?:went\s+(?:a\s+(?:bit|little)\s+|completely\s+|totally\s+|kind\s+of\s+)?(?:crazy|wrong|haywire|nuts|wild)"
+    r"|ran\s+away|run\s*away|fell\s+(?:off|out|apart)|came\s+(?:off|loose|apart)"
+    r"|(?:hit|reached|went\s+to|jumped\s+to|did|at)\s+[-+]?\d+(?:\.\d+)?\s*[mµu]?[VA]\s*\(max(?:imum)?\)"
+    r"|hit\s+(?:the\s+|its\s+)?(?:limit|compliance|maximum|max)"
+    r"|no\s+(?:signal|counts|edge|beam)(?!\s+(?:loss|drop|problems?|issues?))"
+    r"|lost\s+(?:the\s+|all\s+)?(?:signal|beam|contact|connection|control|counts|sample|catalyst|film)"
+    r"|(?:signal|beam|counts|intensity|i0|flux)\s+(?:suddenly\s+|then\s+)?(?:dropped|died|disappeared|vanished)"
+    r"|dropped\s+(?:out|off)"
+    r"|(?:cell|electrode|window|membrane|sample|capillary|film|wire|connection|seal)\s+(?:\w+\s+)?broke)(?!\w)")
 WRONG_WORDS = re.compile(r"(?i)\b(?:bad|failed|fail\w*|broken|jump\w*|glitch\w*|crash\w*|lost|bubbles?|leak\w*|noisy|"
-                         r"noise|drift\w*|spike\w*|abort\w*|stopped|wrong|problem\w*|issue\w*|error\w*|weak)\b")
+                         r"noise|drift\w*|spike\w*|abort\w*|stopped|wrong|problem\w*|issue\w*|error\w*|weak"
+                         # 2 Dec 2026: words that say trouble on their own (negation-aware, as the others)
+                         # ("saturated" is not one: "saturated KCl" is a reference electrode)
+                         r"|crazy|haywire|overload\w*|unstable|instabilit\w*|detached|delaminat\w*|shorted)\b")
 _NEGATOR_WORDS = frozenset({"no", "not", "without", "never", "nothing", "none", "neither", "nor"})
 #: a clause boundary a negation never reaches across (review minor: "sample not stable, data noisy" and "Nothing
 #: changed but it drifted" both say something went wrong)
@@ -886,7 +902,7 @@ def says_went_wrong(text: Any) -> bool:
     t = str(text or "")
     if WRONG_PHRASES.search(t):
         return True
-    return any(not _negated(t[:m.start()]) for m in WRONG_WORDS.finditer(t))
+    return any(not _negated(t[:m.start()]) for rx in (TROUBLE_PHRASES, WRONG_WORDS) for m in rx.finditer(t))
 
 
 def logbook_remarks(bundle: Mapping) -> list[dict]:
@@ -946,9 +962,15 @@ _SOFT_WARNING_STARTS = ("its QC verdict is warn", "its QC names ", "it carries a
 
 
 #: review I7: the review flags and QC reasons that keep a curve asked whatever else it carries (the processing did not
-#: do what was asked, or its scan selection is too unusual to take without a look)
+#: do what was asked, or its scan selection is too unusual to take without a look). 2 Dec 2026:
+#: ``logbook_inferred_note_applied`` (scans left out on an INFERRED reading of a logbook line, "probably need to discard
+#: first 2 scans or so") is no longer one: such a curve is taken like a warned curve, the flag kept and said in words
+#: (which scans, on my reading of which line), so the scientist's one yes covers it unless they leave it out, and
+#: ``set_scan_decision`` still overrides it. See :data:`INFERRED_NOTE_FLAG` and ``bundle.older_inferred_taken``.
 HARD_CURVE_FLAGS = frozenset({"override_not_applied", "outside_foil_timeline", "most_scans_dropped",
-                              "kept_scan_not_merged", "logbook_inferred_note_applied"})
+                              "kept_scan_not_merged"})
+#: the QC reason an inferred logbook note applied puts on a curve (processing.engine_xas)
+INFERRED_NOTE_FLAG = "logbook_inferred_note_applied"
 
 
 def curve_warning_split(warnings: Sequence[str], result: Mapping) -> tuple[list[str], list[str]]:
