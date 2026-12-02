@@ -121,7 +121,7 @@ def _derived(b: dict) -> dict:
 
 
 def test_the_three_rules_are_registered_yellow_at_1_24_0_rule_set_5():
-    assert B.FORMAT_VERSION == "1.29.0" == B._VERSION_ORDER[-1] and B.FILL_RULE_SET == 9
+    assert B.FORMAT_VERSION == "1.30.0" == B._VERSION_ORDER[-1] and B.FILL_RULE_SET == 10
     assert "DEC-102" in B.CHANGES_ADDED_IN["1.24.0"]
     assert B.CARRY_RULES == {B.FILL_SAME_SAMPLE_RULE_ID, B.FILL_SIBLING_ANSWER_RULE_ID, B.FILL_EARLIER_ANSWER_RULE_ID}
     assert B.CARRY_RULES <= set(B.FILL_RULES) and all(B.FILL_RULE_COLOURS[r] == B.COLOUR_YELLOW for r in B.CARRY_RULES)
@@ -571,10 +571,10 @@ def test_a_rule_set_4_bundle_is_stale_and_its_next_write_carries_the_answers(bdi
     assert cli.main(["bundle", "check", str(bdir)]) == 1 and capsys.readouterr().out.startswith("STALE:")
     M.record_consent(bdir, by=WHO)
     saved = json.loads((bdir / "bundle.json").read_text())
-    assert saved["fill_rule_set"] == 9 and saved["format_version"] == "1.29.0" and B.validate_bundle(saved) == []
+    assert saved["fill_rule_set"] == 10 and saved["format_version"] == "1.30.0" and B.validate_bundle(saved) == []
     assert _rule(_obj(saved, FORM, "run-002")) == B.FILL_SAME_SAMPLE_RULE_ID
     assert _obj(saved, FORM, "run-002")["value_id"] in {r["id"] for r in saved["eligibility_rederived"]}
-    assert any(u.get("to_format_version") == "1.29.0" for u in saved.get("format_upgrades") or ())
+    assert any(u.get("to_format_version") == "1.30.0" for u in saved.get("format_upgrades") or ())
 
 
 # --- the independent review's fix round ---------------------------------------------------------------------------------

@@ -142,7 +142,7 @@ def _sample_runs(b: dict, label: str) -> list[str]:
 
 
 def test_the_format_is_1_28_0_rule_set_9_and_knowledge_is_a_yellow_guess_of_its_own():
-    assert B.FORMAT_VERSION == "1.29.0" == B._VERSION_ORDER[-1] and B.FILL_RULE_SET == 9
+    assert B.FORMAT_VERSION == "1.30.0" == B._VERSION_ORDER[-1] and B.FILL_RULE_SET == 10
     assert "DEC-107" in B.CHANGES_ADDED_IN["1.28.0"]
     rule = B.FILL_KNOWLEDGE_RULE_ID
     assert rule == "isaac.fill.anchored_knowledge.v1" and B.FILL_RULES[rule].startswith(rule + ": ")

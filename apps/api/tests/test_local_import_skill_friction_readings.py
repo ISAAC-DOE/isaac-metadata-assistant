@@ -162,7 +162,7 @@ def test_a_locator_contradiction_stops_the_fill_and_is_shown_with_the_question(c
     done = M.annotate_from_readings(cell_bundle, _file(_contradiction()), model_id=MODEL, apply=True, root=cell_src)
     assert done["applied"] and done["interpretations"] == 3 and "locator_contradictions_statement" in done
     b = M.load(cell_bundle)
-    assert B.validate_bundle(b) == [] and b["format_version"] == B.FORMAT_VERSION == "1.29.0"
+    assert B.validate_bundle(b) == [] and b["format_version"] == B.FORMAT_VERSION == "1.30.0"
     for c in (x for x in b["candidates"] if x["candidate_id"] in {c["candidate_id"] for c in cells}):
         assert c["value_state"] != B.STATE_FILLED and "fill" not in c
         [i] = _readings_of(b, c)
@@ -189,8 +189,8 @@ def test_a_locator_contradiction_names_the_parsers_own_place(cell_bundle, cell_s
 
 def test_the_schema_takes_the_new_strength_and_the_format_says_so():
     schema = json.loads((Path(B.__file__).with_name("bundle-v1.schema.json")).read_text())
-    assert "1.25.0" in schema["properties"]["format_version"]["enum"] and B._VERSION_ORDER[-5] == "1.25.0"  # 1.26.0, 1.27.0, 1.28.0, 1.29.0 (DEC-105, DEC-106, DEC-107, DEC-109)
-    assert "DEC-103" in B.CHANGES_ADDED_IN["1.25.0"] and B.FILL_RULE_SET == 9  # 7: slice 5f (DEC-105)
+    assert "1.25.0" in schema["properties"]["format_version"]["enum"] and B._VERSION_ORDER[-6] == "1.25.0"  # 1.26.0, 1.27.0, 1.28.0, 1.29.0, 1.30.0 (DEC-105, DEC-106, DEC-107, DEC-109, the electrolyte split)
+    assert "DEC-103" in B.CHANGES_ADDED_IN["1.25.0"] and B.FILL_RULE_SET == 10  # 7: slice 5f (DEC-105); 10: the electrolyte split (1.30.0)
 
 
 # --- finding 4: the file's word for a vocabulary term ---------------------------------------------------------------------
@@ -354,7 +354,7 @@ def test_an_older_labels_taken_block_is_stale_not_invalid(bdir):
     """FILL_RULE_SET 6 and the narrower counter gate (finding 13): a 1.24.0 bundle whose stored taken block the older
     gate derived is not INVALID under this build; the next write re-derives it and raises the label."""
     b = M.load(bdir)
-    assert B.FILL_RULE_SET == 9 and B.TAKEN_REVISED_AT == "1.27.0"  # 9: slice 5i (DEC-107, no taking rule moved); 8 and 1.27.0: slice 5h (DEC-106; 7 and 1.26.0: slice 5f)
+    assert B.FILL_RULE_SET == 10 and B.TAKEN_REVISED_AT == "1.27.0"  # 10: the electrolyte split (1.30.0, no taking rule moved); 9: slice 5i (DEC-107, no taking rule moved); 8 and 1.27.0: slice 5h (DEC-106; 7 and 1.26.0: slice 5f)
     old = json.loads(json.dumps(b))
     old["format_version"] = "1.24.0"
     for g in old.get("record_groups") or ():
