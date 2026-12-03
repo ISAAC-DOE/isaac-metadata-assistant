@@ -381,8 +381,8 @@ def _statement(result: Mapping, scans: Mapping) -> str:
 
 def _quick_merge_line(result: Mapping) -> str | None:
     """slice 5d (finding 15): how the curve compares with the scientists' own quick beamtime merge(s), in one line (a
-    ROUGH reference, never the answer key), or ``None`` when no quick merge is linked to it."""
-    from .processing.quick_merge import RESULT_KEY
+    independent answer key ISAAC's curve is checked against, never the record's truth), or ``None`` when no quick merge is linked to it."""
+    from .processing.quick_merge import MERGE_KEY_NOTE, RESULT_KEY
 
     qms = [q for q in result.get(RESULT_KEY) or () if isinstance(q, Mapping)]
     if not qms:
@@ -396,7 +396,7 @@ def _quick_merge_line(result: Mapping) -> str | None:
                                                                         f" ({verdict or 'no verdict'})"))
     more = f", and {len(qms) - 5} more" if len(qms) > 5 else ""
     return ("Your quick merge: this curve " + "; ".join(parts) + more
-            + ". A rough reference only, never the answer key.")
+            + ". " + MERGE_KEY_NOTE)
 
 
 #: slice 5e (DEC-104): the curve's measured values in plain words (the review page shows every one a record carries)
@@ -447,7 +447,7 @@ def measured_rows(draft: Mapping) -> list[dict]:
     return rows
 
 
-def _waiting_curve(bundle: Mapping, gid: str) -> tuple[Mapping | None, list[str]]:
+def waiting_curve(bundle: Mapping, gid: str) -> tuple[Mapping | None, list[str]]:
     """The group's latest undecided curve put to the scientist, and why (``(None, [])`` when none waits)."""
     mine = [r for r in bundle.get("processing_results") or () if r.get("group_id") == gid
             and r.get("state") in B.PROCESSING_UNDECIDED_STATES and not B.processing_not_applicable(r)]
@@ -550,7 +550,7 @@ def _left_out_ask(proc: Mapping, path: str) -> str:
 
 def _curve_warnings(bundle: Mapping, gid: str) -> list[str]:
     """Why the group's latest undecided curve is put to the scientist (``[]`` when none waits)."""
-    return _waiting_curve(bundle, gid)[1]
+    return waiting_curve(bundle, gid)[1]
 
 
 def _record_title(bundle: Mapping, gid: str, draft: Mapping, label: str) -> dict:
@@ -646,6 +646,11 @@ def page_data(bundle_dir: Path) -> dict:
     from . import remark_review as RR
 
     remarked = RR.curve_rows(bundle, composed, labels, results)
+    # loop 3 of the 2 Dec 2026 audit: the curves the yes approves, keeps with a warning, or leaves waiting are THE
+    # selection ``review --json`` and ``--accept`` read (``review.curve_selection``), never worked out here again
+    sel = RV.curve_selection(bundle, composed, labels)
+    taken_of = {c["group_id"]: c for c in sel["curves"]}
+    waiting_of = {c["group_id"]: c for c in sel["waiting"]}
     for gid, draft, comp in composed:
         colours = R.field_colours(comp)
         rows: list[dict] = []
@@ -662,7 +667,8 @@ def page_data(bundle_dir: Path) -> dict:
         proc = comp.get("processing") or {}
         r = results.get(proc.get("result")) if proc.get("result") else None
         curve_taken = r is not None and bool(draft.get("series")) and bool(proc.get("by_rule"))
-        waiting, warned = (None, []) if (r is not None and draft.get("series")) else _waiting_curve(bundle, gid)
+        w = waiting_of.get(gid)
+        waiting, warned = (results[w["result_id"]], list(w["why"])) if w else (None, [])
         # review I3: a group with NO processing result at all (joined after processing ran) waits for processing:
         # one line, never three "is the curve right?" asks about a curve that does not exist
         unprocessed = r is None and not warned and not any(
@@ -727,7 +733,9 @@ def page_data(bundle_dir: Path) -> dict:
                      # words (what happened, which scans; never a code), shown beside it
                      "source": RV.RULE_WORDS.get(proc["by_rule"], RV.RULE_WORDS[B.CURVE_CLEAN_RULE_ID]) if by_rule
                      else "you approved this curve",
-                     "warnings": curve_warning_words(bundle, r) if by_rule and proc.get("warnings") else [],
+                     # loop 3: the selection's words (none when the warning is only a done remark's own note)
+                     "warnings": list((taken_of.get(gid) or {}).get("warning_words") or ())
+                     if by_rule and (taken_of.get(gid) or {}).get("warnings") else [],
                      **_picture(bundle_dir, r, budget), "scans": scans,
                      "statement": _statement(r, scans), **({"quick_merge": qm} if (qm := _quick_merge_line(r)) else {}),
                      **({"remarks_done": remarks_done} if remarks_done else {}),
@@ -735,7 +743,7 @@ def page_data(bundle_dir: Path) -> dict:
         counts = B.count_colours([colours])
         records.append({"title": _record_title(bundle, gid, draft, labels.get(gid, "a record")), "measurements": runs,
                         "rows": rows, "needs": needs, "optional": optional, "grouping": group_row, "curve": curve,
-                        "curve_waits": curve_warning_words(bundle, waiting) if waiting is not None else [],
+                        "curve_waits": warned,
                         **({"waiting_picture": _picture(bundle_dir, waiting, budget)} if waiting is not None else {}),
                         "counts": counts, "files": member_stems, "group_id": gid,
                         "grouping_by_rule": bool(grouping.get("by_rule")), "curve_by_rule": curve_taken,
@@ -828,11 +836,17 @@ def page_data(bundle_dir: Path) -> dict:
     except Exception:  # noqa: BLE001 - the page still shows the records
         checks = {"items": [], "skipped": [], "unread": True}
     # slice 5g (item 1): what the end review's ONE yes approves and confirms (DEC-101), said once at the end
-    end_yes = {"curves": [rec["title"]["label"] for rec in records if rec.get("curve_by_rule") and not rec["curve_remarks"]],
+    label_of = {rec["group_id"]: rec["title"]["label"] for rec in records}
+    order = {rec["group_id"]: i for i, rec in enumerate(records)}
+
+    def in_page_order(cs: Sequence[Mapping]) -> list[Mapping]:
+        return sorted(cs, key=lambda c: order.get(c["group_id"], len(order)))
+
+    end_yes = {"curves": [label_of[c["group_id"]] for c in in_page_order(sel["yes"])],
                "groupings": [rec["title"]["label"] for rec in records if rec.get("grouping_by_rule")],
                # 1.27.0 (DEC-106): the curves taken WITH a warning: the one yes keeps them unless one is left out
-               "warned": [{"label": rec["title"]["label"], "why": rec["curve"]["warnings"]} for rec in records
-                          if rec.get("curve_by_rule") and not rec["curve_remarks"] and rec["curve"]["warnings"]],
+               "warned": [{"label": label_of[c["group_id"]], "why": list(c.get("warning_words") or ())}
+                          for c in in_page_order(sel["yes_warned"])],
                # 2 Dec 2026 (remark_review): the curves whose logbook remark the processing already carried out
                "remarks_done": [{"label": rec["title"]["label"], "remarks": rec["curve_remarks_done"]} for rec in records
                                 if rec.get("curve_by_rule") and not rec["curve_remarks"] and rec.get("curve_remarks_done")]}
@@ -850,6 +864,13 @@ def page_data(bundle_dir: Path) -> dict:
     from . import review_decisions as RD
 
     from . import review_summary as RS
+
+    # loop 3 of the 2 Dec 2026 audit: the optional fields no record needs, ONE "add if you know" block (the same items
+    # ``review --json`` gives as ``optional_additions``), never a question to answer
+    try:
+        optional = RV.optional_additions(bundle, composed, payload or None)
+    except Exception:  # noqa: BLE001 - the page still shows the records
+        optional = None
 
     # 1 Dec 2026 (the concise page): each field once across the records, a record's own values, the methods once
     filled = RS.filled_fields(records)
@@ -872,6 +893,7 @@ def page_data(bundle_dir: Path) -> dict:
             "completeness_held": completeness["held"], "completeness": completeness,
             "groups_asked": asked_groups, "not_records": not_records, "curves_waiting": waiting_curves,
             "end_yes": end_yes, "curves_one_by_one": one_by_one, "remark_decisions": remark_decisions,
+            "optional_additions": optional,
             "guesses": sorted(guesses.values(), key=lambda r: (r["label"] not in ("guess", "knowledge"),
                                                                r["label"] != "guess", -r["records"], r["field"])),
             "older_format": B.needs_format_upgrade(bundle), "format": bundle.get("format_version"),
@@ -1609,6 +1631,24 @@ def _one_yes_section(data: Mapping) -> list[str]:
     return out
 
 
+def _optional_section(data: Mapping) -> list[str]:
+    """Loop 3 of the 2 Dec 2026 audit: the optional fields no record needs and no file states (``review.optional_additions``),
+    in ONE box: add if you know. Not numbered with "Left for you", never a question, nothing waits on it."""
+    oa = data.get("optional_additions") or {}
+    items = list(oa.get("items") or ())
+    if not items:
+        return []
+    lis = "".join(
+        f'<li>{_marker(B.COLOUR_GREY, "optional")} <span><b>{_e(it["field"])}</b> '
+        f'<span class="muted">({_plural(int(it.get("records") or 0), "record")})</span>'
+        + ("" if it.get("question_ids") else f' <span class="muted">— {_e(it.get("how") or "")}</span>')
+        + "</span></li>" for it in items)
+    return ['<h2 id="optional">Add if you know (optional)</h2><div class="box">',
+            "<p>No file states these and no record needs them: the records are written without them, and nothing "
+            "waits on them. If you know any of them, say it once in the chat and Claude records it for the "
+            "records it fits.</p>", f'<ul class="plain glance">{lis}</ul></div>']
+
+
 def _value_cell(values: Sequence[Mapping], total: int) -> tuple[str, str]:
     """``(values, sources)`` HTML for one grouped field: the values under their label (colour and words), each with
     its record count; the source of each label's values, and every value's own source behind "where each came from"."""
@@ -1878,6 +1918,7 @@ def render_page(data: Mapping) -> str:
                      "again; this page already shows them as they would be.</p>")
     parts += _decisions_section(data, ds)
     parts += _one_yes_section(data)
+    parts += _optional_section(data)
     if records:
         parts += _filled_section(filled, n_rec)
         parts.append(f"<h2>The {_plural(n_rec, 'record')}</h2>")

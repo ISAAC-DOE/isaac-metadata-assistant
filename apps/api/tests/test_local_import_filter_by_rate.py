@@ -136,7 +136,7 @@ def test_the_rule_is_registered_yellow_with_its_words_and_in_the_schema():
     # the thresholds the rule text states are the ones the code applies
     assert (B.FILTER_RATE_MATCH, B.FILTER_RATE_SEPARATION, B.FILTER_RATE_MIN_RUNS) == (0.15, 2.0, 2)
     # review of loop 2, fix 6: the rule changes what a 1.30.0 build derives, so it is format 1.31.0, fill rule set 11
-    assert B.FORMAT_VERSION == "1.31.0" and B.FILL_RULE_SET == 11 and B.TAKEN_REVISED_AT == "1.31.0"
+    assert B.FORMAT_VERSION == "1.32.0" and B.FILL_RULE_SET == 12 and B.TAKEN_REVISED_AT == "1.31.0"
     assert RULE in B.CHANGES_ADDED_IN["1.31.0"] and RULE not in B.CHANGES_ADDED_IN["1.30.0"]
     assert "1.31.0" in schema["properties"]["format_version"]["enum"]
     assert "15%" in B.FILL_FILTER_RATE_RULE and "2 times" in B.FILL_FILTER_RATE_RULE
@@ -334,5 +334,5 @@ def test_fix6_a_1_30_0_bundle_without_the_rule_is_stale_not_invalid(bdir):
     B.bundle_path(bdir).write_text(json.dumps(raw))
     M.save_bundle(bdir, M.load(bdir))
     after = M.load(bdir)
-    assert after["format_version"] == "1.31.0" and after["fill_rule_set"] == 11 and B.validate_bundle(after) == []
+    assert after["format_version"] == "1.32.0" and after["fill_rule_set"] == 12 and B.validate_bundle(after) == []
     assert _label_fill(after, "24_") == (RULE, "filter20") and b is not None

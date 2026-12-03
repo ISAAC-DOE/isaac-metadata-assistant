@@ -172,7 +172,7 @@ ZZ1 = [s for s in UNITS if s.startswith(("01_", "02_", "03_", "04_", "05_"))]
 
 
 def test_the_format_is_1_27_0_rule_set_8_and_every_new_rule_is_yellow_with_its_words():
-    assert B.FORMAT_VERSION == "1.31.0" == B._VERSION_ORDER[-1] and B.FILL_RULE_SET == 11
+    assert B.FORMAT_VERSION == "1.32.0" == B._VERSION_ORDER[-1] and B.FILL_RULE_SET == 12
     assert "DEC-106" in B.CHANGES_ADDED_IN["1.27.0"] and B.TAKEN_REVISED_AT == "1.31.0"  # 1.31.0: the filter by the I0 count rate; 1.30.0: the remark decisions
     assert B.COMMON_SENSE_FILL_RULES == {B.FILL_OPERANDO_RULE_ID, B.FILL_SCALE_RULE_ID, B.FILL_REACTION_KIND_RULE_ID}
     assert B.FILL_OPERANDO_RULE_ID == "isaac.fill.operando_from_held_potential.v1"

@@ -258,7 +258,13 @@ FORMAT_ID = "isaac.local-import-bundle"
 #: and taken blocks from the same bundle, hence the version; :data:`FILL_RULE_SET` 11, and the taken block is held to
 #: this build's derivation from a 1.31.0 label (:data:`TAKEN_REVISED_AT`): a 1.30.0 bundle is STALE, never INVALID,
 #: until its next write re-derives it.
-FORMAT_VERSION = "1.31.0"
+#: 1.32.0 (loop 3 of the 2 Dec 2026 audit): THE HISTORY BY THE RUN'S OWN STEP ROW
+#: (:data:`FILL_CONDITION_LABEL_STEP_ROW_RULE_ID`, yellow): the import keeps every Step row of the logbook's tables, a
+#: File Number or not (``experiment.logbook_step_rows``), and a run whose file name carries a step token that one row of
+#: its own sample section names, which states the cycling with a unit, has its history worded from that row. The schema
+#: gains the section and the fill rule enum the id, hence the version; :data:`FILL_RULE_SET` 12: a rule set 11 bundle is
+#: STALE where a value moves, and only a bundle imported again holds the rows the rule reads.
+FORMAT_VERSION = "1.32.0"
 #: The electrochemical control mode. Its allowed values are the official schema's enum (read at
 #: runtime by :func:`value_problem`); the schema's conditional rules key the set-point a record
 #: requires on it (:func:`required_record_paths`). Never defaulted, never derived.
@@ -284,7 +290,7 @@ VALUE_IDS_APPEND_FROM = "1.5.0"
 IMPORT_RULES_ADDED_IN: Mapping[str, tuple] = {
     "1.4.0": (("generic:ssrl_xdc_v1", "ssrl_xdc_scan_start_v1"),),
 }
-_VERSION_ORDER = ("1.0.0", "1.1.0", "1.2.0", "1.3.0", "1.4.0", "1.5.0", "1.6.0", "1.7.0", "1.8.0", "1.9.0", "1.10.0", "1.11.0", "1.12.0", "1.13.0", "1.14.0", "1.15.0", "1.16.0", "1.17.0", "1.18.0", "1.19.0", "1.20.0", "1.21.0", "1.22.0", "1.23.0", "1.24.0", "1.25.0", "1.26.0", "1.27.0", "1.28.0", "1.29.0", "1.30.0", "1.31.0")
+_VERSION_ORDER = ("1.0.0", "1.1.0", "1.2.0", "1.3.0", "1.4.0", "1.5.0", "1.6.0", "1.7.0", "1.8.0", "1.9.0", "1.10.0", "1.11.0", "1.12.0", "1.13.0", "1.14.0", "1.15.0", "1.16.0", "1.17.0", "1.18.0", "1.19.0", "1.20.0", "1.21.0", "1.22.0", "1.23.0", "1.24.0", "1.25.0", "1.26.0", "1.27.0", "1.28.0", "1.29.0", "1.30.0", "1.31.0", "1.32.0")
 #: A change a format version made that moves no eligibility and adds no import rule, but that the
 #: first save by a newer build still DISCLOSES in its ``format_upgrades`` entry (never silently).
 CHANGES_ADDED_IN: Mapping[str, str] = {
@@ -363,6 +369,10 @@ CHANGES_ADDED_IN: Mapping[str, str] = {
                "the beamtime's other lines all read one way, isaac.fill.condition_label_by_evidence.v1)"),
     "1.31.0": ("1.31.0: a filter disagreement the I0 count rate settles takes the filter the curve's own scans record, "
                "yellow, not asked (isaac.fill.filter_by_i0_rate.v1)"),
+    "1.32.0": ("1.32.0: the import keeps every Step row of the logbook's tables (experiment.logbook_step_rows), and a "
+               "run whose file name carries a step its own sample section's row names, with the cycling written with a "
+               "unit, has its history worded from that row, yellow, not asked (isaac.fill.condition_label_by_step_row.v1; "
+               "only a bundle imported again holds the rows)"),
 }
 #: A field composed into a draft only beside another of the SAME run (interim decision for the
 #: set-point, pending domain-owner review; ``records.compose_group`` applies it). The CURRENT
@@ -1017,9 +1027,26 @@ FILL_CONDITION_LABEL_EVIDENCE_RULE = (
     "the other way or bare (no unit), when no other place writes it at all (asked: mV or cycles is the scientist's "
     "call), over a wording taken from an answer, or over any decision on the slot."
 )
+#: 1.32.0 (loop 3 of the 2 Dec 2026 audit): a cycling history worded from the run's OWN logbook step row
+#: (``labels.history_by_step_row``): the row says what the file name's stage word or bare number does not, so it fills,
+#: yellow, a deduction, the row quoted as its witness.
+FILL_CONDITION_LABEL_STEP_ROW_RULE_ID = "isaac.fill.condition_label_by_step_row.v1"
+FILL_CONDITION_LABEL_STEP_ROW_RULE = (
+    f"{FILL_CONDITION_LABEL_STEP_ROW_RULE_ID}: a cycling history whose file-name token is a stage word (after1stCycling) "
+    "or a bare number (after1200Cycling) fills context.electrochemistry.notes, yellow, as '<before|after> cycling up to "
+    "<n> mV', when every run of the record carries one step token (step05) and that step is named by exactly one Step row "
+    "of the logbook section of the run's own sample (the one heading whose number is the run's sample number and whose "
+    "codes its file name carries; every File Number row there names runs of that sample), that row names no other run's "
+    "file number and no other row names the run's, and the row states the cycling once with a unit (after 1200mV "
+    "cycling) on the token's own side (a bare number the same number); every record of that token reads one wording and "
+    "two stage words of one sample never read the same; it cites the token and the row, under every other condition of "
+    "isaac.fill.condition_label_proposed.v1; never over a wording taken from an answer or any decision on the slot, which "
+    "replaces it; otherwise the history is proposed and filled as before."
+)
 #: 1.30.0: the rules a condition label's slot fills by (``labels.label_fill_for``)
 LABEL_FILL_RULES = frozenset({FILL_CONDITION_LABEL_RULE_ID, FILL_CONDITION_LABEL_EVIDENCE_RULE_ID,
-                              FILL_FILTER_RATE_RULE_ID})  # 1.31.0 (loop 2): the filter by the I0 count rate
+                              FILL_FILTER_RATE_RULE_ID,  # 1.31.0 (loop 2): the filter by the I0 count rate
+                              FILL_CONDITION_LABEL_STEP_ROW_RULE_ID})  # 1.32.0 (loop 3): the history by the step row
 
 #: THE REGISTERED FILL RULES, ``rule id -> rule text``. A stored ``fill.rule_id`` outside it is refused by the schema.
 FILL_RULES: Mapping[str, str] = {
@@ -1045,6 +1072,7 @@ FILL_RULES: Mapping[str, str] = {
     FILL_ELECTROLYTE_FILE_WORD_RULE_ID: FILL_ELECTROLYTE_FILE_WORD_RULE,  # 1.30.0
     FILL_CONDITION_LABEL_RULE_ID: FILL_CONDITION_LABEL_RULE,
     FILL_CONDITION_LABEL_EVIDENCE_RULE_ID: FILL_CONDITION_LABEL_EVIDENCE_RULE,
+    FILL_CONDITION_LABEL_STEP_ROW_RULE_ID: FILL_CONDITION_LABEL_STEP_ROW_RULE,  # 1.32.0 (loop 3)
     FILL_FILTER_RATE_RULE_ID: FILL_FILTER_RATE_RULE,  # 1.31.0 (loop 2)
 }
 
@@ -1099,6 +1127,8 @@ FILL_RULE_COLOURS: Mapping[str, str] = {
     FILL_CONDITION_LABEL_RULE_ID: COLOUR_YELLOW,
     # 1.30.0: one-sided evidence read for a bare cycling number: a deduction, yellow
     FILL_CONDITION_LABEL_EVIDENCE_RULE_ID: COLOUR_YELLOW,
+    # 1.32.0 (loop 3): a cycling history the run's own logbook step row words: a deduction, yellow
+    FILL_CONDITION_LABEL_STEP_ROW_RULE_ID: COLOUR_YELLOW,
     # 1.31.0 (loop 2): the filter the I0 count rate settles between readings: a deduction, yellow
     FILL_FILTER_RATE_RULE_ID: COLOUR_YELLOW,
 }
@@ -1665,7 +1695,9 @@ def _derive_taken(bundle: dict, status_of: Mapping, state_of: Mapping) -> None:
 #: (:data:`FILL_ELECTROLYTE_SPLIT_RULE_ID`) and fills both members, and its parts are what it states in every dissent.
 #: 11: format 1.31.0: the filter a disagreement's I0 count rate settles (:data:`FILL_FILTER_RATE_RULE_ID`) fills the filter
 #: label, so a rule set 10 bundle is STALE where a value moves, and its next write re-derives it.
-FILL_RULE_SET = 11
+#: 12: format 1.32.0: a cycling history the run's own logbook step row words (:data:`FILL_CONDITION_LABEL_STEP_ROW_RULE_ID`)
+#: fills the history label, so a rule set 11 bundle is STALE where a value moves, and its next write re-derives it.
+FILL_RULE_SET = 12
 #: The format a bundle STORES fills at. A 1.2.0-1.17.0 bundle (one the next save raises to this build's version) is
 #: derived with fills too, so its stored states disagree with this build's: STALE, not INVALID (:func:`stale_eligibility`).
 FILLS_FROM_FORMAT = "1.18.0"
@@ -2283,6 +2315,8 @@ REFERENCE_NAMES: tuple[tuple[re.Pattern, str], ...] = (
 VS_REFERENCE = re.compile(r"(?i)\bvs\.?\s+(?:the\s+)?reference\b")
 MAX_REFERENCE_LINES = 500
 MAX_LOGBOOK_FILE_ROWS = 5000
+#: 1.32.0: the most procedure and notes cells one ``logbook_step_rows`` row keeps
+MAX_STEP_ROW_CELLS = 20
 #: 1.28.0: the most logbooks, and sample headings per logbook, ``experiment.logbook_sections`` keeps
 MAX_LOGBOOK_SECTION_FILES, MAX_LOGBOOK_SECTIONS = 50, 2000
 #: 1.30.0: the longest heading text ``logbook_sections[].headings`` keeps
@@ -2294,8 +2328,7 @@ def reference_scales(text: Any) -> set[str]:
     return {scale for rx, scale in REFERENCE_NAMES if rx.search(str(text or ""))}
 
 
-def _logbook_lines(root: Path | None, manifest: Sequence[Mapping], sid_of: Mapping) -> tuple[list[dict] | None,
-                                                                                               list[dict] | None]:
+def _logbook_lines(root: Path | None, manifest: Sequence[Mapping], sid_of: Mapping) -> tuple[list[dict] | None, ...]:
     """1.27.0 (:data:`FILL_SCALE_RULE_ID`, :data:`CONDITION_WEIGHT_RULE_ID`): two experiment sections read from the
     beamtime's own logbook (``beamtime_notes``) and shared readme, so the common-sense rules need no reading pass:
 
@@ -2309,16 +2342,21 @@ def _logbook_lines(root: Path | None, manifest: Sequence[Mapping], sid_of: Mappi
       sits before the first heading (a protocol or general part) is known to be about the whole beamtime even when it
       was scoped to runs (:func:`run_corroboration`); 1.30.0 each heading's text too (``headings``), so a section is
       known by the sample it names (:func:`own_section_reading`).
+    * 1.32.0 ``logbook_step_rows``: every row of such a table with a ``Step`` number, a File Number or not, with the
+      line of its Step cell, its file number (``None`` for an empty cell) and its procedure and notes cells as written,
+      so a run whose file name carries the step (``step05``) is known by its own section's row
+      (``labels.history_by_step_row``, :data:`FILL_CONDITION_LABEL_STEP_ROW_RULE_ID`).
 
-    ``(None, None, None)`` without ``root`` (nothing was read)."""
+    ``(None, None, None, None)`` without ``root`` (nothing was read)."""
     if root is None:
-        return None, None, None
+        return None, None, None, None
     from ..bl15 import archive
     from ..bl15 import notes as N
     from ..bl15.inventory import ArchiveInventory, SourceRecord
 
     out: list[dict] = []
     file_rows: list[dict] = []
+    step_rows: list[dict] = []  # 1.32.0: every Step row, a File Number or not (logbook_step_rows)
     sections: list[dict] = []  # 1.28.0: where each logbook's sample sections start (logbook_sections)
     for row in manifest:
         kind = row.get("source_type")
@@ -2343,11 +2381,17 @@ def _logbook_lines(root: Path | None, manifest: Sequence[Mapping], sid_of: Mappi
                         rows.append((int(m.group(1)), int(e.normalized_value)))
                     if tr:
                         cell = cells.setdefault((int(tr.group(1)), int(tr.group(2))), {"parts": []})
-                        if e.concept == "note_file_number_row" and isinstance(e.normalized_value, int):
+                        if (e.concept == "step_number" and isinstance(e.normalized_value, int)
+                                and not isinstance(e.normalized_value, bool) and "column `Step`" in loc and m):
+                            cell["step"], cell["step_line"] = int(e.normalized_value), int(m.group(1))
+                        elif e.concept == "note_file_number_row" and isinstance(e.normalized_value, int):
                             cell["file_number"] = int(e.normalized_value)
                             cell["line"] = int(m.group(1)) if m else None
                         elif e.concept in ("echem_procedure", "quality_note") and isinstance(e.raw_literal, str):
                             cell["parts"].append(e.raw_literal.strip())
+                            # 1.32.0: each cell with the line it is on, so a step row's quote is the cell as written
+                            cell.setdefault("cells", []).append({"line": int(m.group(1)) if m else None,
+                                                                 "text": e.raw_literal.strip()[:1000]})
         except Exception:  # never let one unreadable file stop the import
             continue
         for (t, r), cell in sorted(cells.items()):
@@ -2356,6 +2400,14 @@ def _logbook_lines(root: Path | None, manifest: Sequence[Mapping], sid_of: Mappi
                                   "relative_path": _safe_relative(row["archive_path"]),
                                   "locator": f"table {t} row {r}", "file_number": cell["file_number"],
                                   "text": " ".join(dict.fromkeys(cell["parts"]))[:1000]})
+            if "step" in cell and kind == "beamtime_notes" and len(step_rows) < MAX_LOGBOOK_FILE_ROWS:
+                step_rows.append({"source_id": sid_of.get(row["archive_path"]),
+                                  "relative_path": _safe_relative(row["archive_path"]),
+                                  "locator": f"table {t} row {r}", "step": cell["step"], "line": cell["step_line"],
+                                  "file_number": cell.get("file_number"),
+                                  "text": " ".join(dict.fromkeys(cell["parts"]))[:1000],
+                                  "cells": list({json.dumps(c, sort_keys=True): c
+                                                 for c in cell.get("cells") or ()}.values())[:MAX_STEP_ROW_CELLS]})
         headings = [n for n, line in enumerate(lines, start=1) if N._SAMPLE_HEADING.match(line.strip())]
         if kind == "beamtime_notes" and len(sections) < MAX_LOGBOOK_SECTION_FILES:
             sections.append({"source_id": sid_of.get(row["archive_path"]),
@@ -2375,7 +2427,7 @@ def _logbook_lines(root: Path | None, manifest: Sequence[Mapping], sid_of: Mappi
             out.append({"source_id": sid_of.get(row["archive_path"]), "relative_path": _safe_relative(row["archive_path"]),
                         "locator": f"line {number}", "literal": line.strip()[:500],
                         "scale": scales[0] if len(scales) == 1 else None, "file_numbers": numbers})
-    return out, file_rows, sections
+    return out, file_rows, sections, step_rows
 
 
 def _titled_processed_output(row: Mapping, sid_of: Mapping, title: tuple[int, str]) -> tuple[dict, dict]:
@@ -7618,6 +7670,7 @@ REVIEW_RULE_PATHS: Mapping[str, frozenset] = {
     FILL_CONDITION_LABEL_RULE_ID: frozenset({"sample.sample_id", "system.configuration.beam_attenuator",
                                              "context.electrochemistry.notes"}),
     FILL_CONDITION_LABEL_EVIDENCE_RULE_ID: frozenset({"context.electrochemistry.notes"}),
+    FILL_CONDITION_LABEL_STEP_ROW_RULE_ID: frozenset({"context.electrochemistry.notes"}),  # 1.32.0 (loop 3)
     FILL_FILTER_RATE_RULE_ID: frozenset({"system.configuration.beam_attenuator"}),  # 1.31.0 (loop 2)
 }
 
@@ -11554,7 +11607,7 @@ def build_bundle(
     )
     acquisition_system = _acquisition_system_section(reading.acquisition_system, acq_runs, acq_columns)
     header_lines = _readme_header_lines(spec_root, manifest, sid_of)  # 1.20.0
-    reference_lines, logbook_rows, logbook_sections = _logbook_lines(spec_root, manifest, sid_of)  # 1.27.0 (DEC-106)
+    reference_lines, logbook_rows, logbook_sections, logbook_steps = _logbook_lines(spec_root, manifest, sid_of)  # 1.27.0 (DEC-106)
     fingerprint = acquisition_fingerprint(evidence_by_source)
     if fingerprint is not None:  # r5d H2: the SPEC headers' own beamline hint, beside the folder's name
         acquisition_system["fingerprint"] = _fingerprint_section(fingerprint, acquisition_system, reading.root_label)
@@ -11687,6 +11740,8 @@ def build_bundle(
             **({"logbook_file_rows": logbook_rows} if logbook_rows is not None else {}),
             # 1.28.0: where each logbook's sample sections start (a general line is before the first)
             **({"logbook_sections": logbook_sections} if logbook_sections is not None else {}),
+            # 1.32.0: every Step row of the logbook's tables, a File Number or not (the step-row history rule)
+            **({"logbook_step_rows": logbook_steps} if logbook_steps is not None else {}),
             "statement": (
                 "Experiment-level context the sources state for the whole beamtime. "
                 "Context, not run values: nothing here is copied onto a run."

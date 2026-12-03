@@ -245,7 +245,7 @@ def test_confirming_by_id_keeps_the_value_and_moves_the_doubt_to_confirmed(bdir)
     saved = M.load(bdir); entry = saved["scientist_decisions"][-1]
     assert entry["decision"] == "confirm_doubts" and entry["target"] == {"kind": "experiment", "id": "experiment"}
     assert {x["kind"] for x in entry["value"]} == {"contradicts_files", "outside_beamtime_times"}
-    assert saved["format_version"] == "1.31.0" and B.validate_bundle(saved) == []
+    assert saved["format_version"] == "1.32.0" and B.validate_bundle(saved) == []
     # the answer itself is untouched: the value the scientist gave is still the governing one
     assert next(d for d in saved["scientist_decisions"] if d["target"]["id"] == d4)["value"] == "2100-03-05T00:00:00Z"
     now = AD.current_doubts(saved)
@@ -365,7 +365,7 @@ def test_an_older_bundle_reads_with_no_confirmations_and_upgrades_on_its_next_wr
     assert len(AD.current_doubts(old)["open"]) == 2
     assert AD.confirm(bdir, [d["doubt_id"] for d in doubts], by=BY["by"])["recorded"]
     saved = M.load(bdir)
-    assert saved["format_version"] == "1.31.0" and B.validate_bundle(saved) == []
+    assert saved["format_version"] == "1.32.0" and B.validate_bundle(saved) == []
     assert any("1.29.0: confirm_doubts" in (u.get("note") or json.dumps(u)) for u in saved.get("format_upgrades") or ())
 
 

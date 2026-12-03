@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import hashlib
 from pathlib import PurePosixPath
+import re
 from typing import Any, Iterable, Mapping, Sequence
 
 #: the scan-note actions that leave scans out (``scan_notes.ACTIONS`` without ``flag``)
@@ -104,11 +105,23 @@ def record_remarks(bundle: Mapping, comp: Mapping, remarks: Sequence[Mapping] | 
     return out
 
 
+def remark_span(note: Mapping | None, text: Any) -> tuple[int, int] | None:
+    """The lines a remark's logbook row covers: its locator's line(s), and, for a cell whose text runs over several
+    lines (loop 3 of the 2 Dec 2026 audit: "After 1500mV CV" on line 1236, "Take 3 scans per spot ..., probably need to
+    discard first 2 scans or so." on line 1237, located at the row's first line), one more line per line break in the
+    remark's own text. Never wider: a scan note on any other line is another line's reading."""
+    span = _line((note or {}).get("locator"))
+    if span is None:
+        return None
+    extra = str(text or "").strip().count("\n")
+    return span[0], max(span[1], span[0] + extra)
+
+
 def linked_scan_notes(bundle: Mapping, remark: Mapping) -> list[Mapping]:
     """The scan notes that are the reading pass's reading of THIS remark: same file and line, one of its runs, the same
     words (:mod:`module docstring <.remark_review>` 2)."""
     note = _dq_note(bundle, remark.get("note_id"))
-    span = _line((note or {}).get("locator"))
+    span = remark_span(note, remark.get("text"))
     text = _norm(remark.get("text"))
     if note is None or span is None or not text:
         return []
@@ -207,7 +220,33 @@ def remark_done(bundle: Mapping, remark: Mapping, result: Mapping) -> dict | Non
     if not out:
         return None
     scans = {k: sorted(v) for k, v in out.items()}
-    return {"scans": scans, "done": done_words(scans)}
+    return {"scans": scans, "done": done_words(scans),
+            "scan_note_ids": sorted({str(n.get("scan_note_id")) for n in notes if n.get("scan_note_id")})}
+
+
+#: review of loop 3: the scans a remark's own words name. "the first scan" -> {1}, "first 2 scans" / "first two scans"
+#: -> {1, 2}, "scans 1 and 2" / "scans 1-3" -> those; ``None`` when the words name no scans, or several sets
+_NUMBER_WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6}
+_FIRST_N = re.compile(r"(?i)\bfirst\s+(?:(?P<n>\d+|one|two|three|four|five|six)\s+)?scans?\b")
+_SCAN_LIST = re.compile(r"(?i)\bscans?\s+(?P<a>\d+)(?:\s*(?:-|–|to)\s*(?P<b>\d+)|(?P<more>(?:\s*(?:,|and|&)\s*\d+)+))?")
+
+
+def stated_scans(text: Any) -> frozenset[int] | None:
+    """The scan numbers a remark's words name (:data:`_FIRST_N`, :data:`_SCAN_LIST`), else ``None``."""
+    sets: set[frozenset[int]] = set()
+    t = str(text or "")
+    for m in _FIRST_N.finditer(t):
+        raw = (m.group("n") or "1").casefold()
+        n = _NUMBER_WORDS.get(raw) or (int(raw) if raw.isdigit() else None)
+        if n:
+            sets.add(frozenset(range(1, n + 1)))
+    for m in _SCAN_LIST.finditer(t):
+        a = int(m.group("a"))
+        if m.group("b"):
+            sets.add(frozenset(range(a, int(m.group("b")) + 1)))
+        else:
+            sets.add(frozenset({a, *map(int, re.findall(r"\d+", m.group("more") or ""))}))
+    return next(iter(sets)) if len(sets) == 1 else None
 
 
 def split_remarks(bundle: Mapping, comp: Mapping, result: Mapping | None,
@@ -220,8 +259,41 @@ def split_remarks(bundle: Mapping, comp: Mapping, result: Mapping | None,
         if d is None:
             open_.append(r)
         else:
-            done.append({"text": r["text"], "where": short_where(bundle, r), "done": d["done"], "scans": d["scans"]})
+            done.append({"text": r["text"], "where": short_where(bundle, r), "done": d["done"], "scans": d["scans"],
+                         "scan_note_ids": d["scan_note_ids"]})
     return open_, done
+
+
+def warning_is_done_remark(result: Mapping, done: Sequence[Mapping]) -> bool:
+    """Loop 3 of the 2 Dec 2026 audit: whether a taken curve's ONLY warning is the inferred logbook note its own done
+    remark is the reading of ("probably need to discard first 2 scans or so", carried out: scans 1 and 2 dropped). Then
+    the warning and the remark are ONE fact, already stated in the one yes beside the curve ("done: scans 1 and 2 left
+    out"): not a warning to ask about as well. Holds only when the QC verdict is pass or warn, every QC reason is
+    :data:`common_sense.INFERRED_NOTE_FLAG`, no review flag but the standing one, and EVERY applied inferred note that dropped scans
+    is the scan note of a done remark (:func:`remark_done` ``scan_note_ids``); anything else stays a warning."""
+    from . import bundle as B
+    from . import common_sense as CS
+
+    if not done:
+        return False
+    qc = result.get("qc") or {}
+    reasons = set(qc.get("reasons") or ())
+    flags = set(result.get("review_flags") or ()) - B.STANDING_REVIEW_FLAGS
+    if qc.get("verdict") not in ("pass", "warn") or reasons != {CS.INFERRED_NOTE_FLAG} or flags:
+        return False
+    block = result.get(LOGBOOK_BLOCK)
+    if not isinstance(block, Mapping):
+        return False
+    inferred = [e for e in block.get("notes") or () if isinstance(e, Mapping) and e.get("applied")
+                and e.get("strength") == "inferred" and e.get("drops")]
+    carried = {i for d in done for i in d.get("scan_note_ids") or ()}
+    # review of loop 3: the inferred reading is the remark's only when the remark's own words name exactly the scans
+    # that were dropped ("first 2 scans": scans 1 and 2); a remark naming other scans, or none, leaves the warning
+    for d in done:
+        said = stated_scans(d.get("text"))
+        if said is None or any(set(v) != said for v in (d.get("scans") or {}).values()):
+            return False
+    return bool(inferred) and all(str(e.get("scan_note_id")) in carried for e in inferred)
 
 
 def record_sample(bundle: Mapping, gid: str, draft: Mapping) -> str | None:

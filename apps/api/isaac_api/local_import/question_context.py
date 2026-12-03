@@ -992,7 +992,7 @@ def _clock_item(idx: Index, runs: Sequence[str], q: Mapping) -> dict | None:
 
 
 def _curve_items(idx: Index, groups: Sequence[str], runs: Sequence[str], q: Mapping) -> list[dict]:
-    from .processing.quick_merge import RESULT_KEY
+    from .processing.quick_merge import MERGE_KEY_NOTE, RESULT_KEY
 
     out: list[dict] = []
     out += _plot_items(idx, groups)
@@ -1033,7 +1033,7 @@ def _curve_items(idx: Index, groups: Sequence[str], runs: Sequence[str], q: Mapp
             rows.append({"file": "their Athena curve", "verdict": cmp_.get("verdict"), "said": _clip(cmp_.get("reason") or "", 120)})
         item = _values_item("Their own quick merge (MERGE) compared with ISAAC's curve", PROCESSING_SOURCE, rows,
                             (("file", "File"), ("verdict", "Comparison"), ("said", "What it says")),
-                            note="A rough reference only, never the answer key.")
+                            note=MERGE_KEY_NOTE)
         if item:
             out.append(item)
     setup = _run_values(idx, runs, ("filter", "emission", "scans"), "Each run's setup, from the scan headers")

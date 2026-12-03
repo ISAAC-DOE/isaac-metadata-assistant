@@ -420,7 +420,7 @@ def test_a_1_29_0_bundle_whose_taken_blocks_differ_only_by_the_remark_rules_is_s
     a group taken WITHOUT the common-sense note of a remark only the new trouble phrases recognise. This build's
     validator does not hold that label to its derivation (STALE, never INVALID), it does hold a 1.30.0 label, and the
     next write raises the label and re-derives both blocks."""
-    assert B.TAKEN_REVISED_AT == "1.31.0" == B.FORMAT_VERSION and B.taken_revised_at("1.31.0")  # 1.31.0: the filter by the I0 rate
+    assert B.TAKEN_REVISED_AT == "1.31.0" and B.FORMAT_VERSION == "1.32.0" and B.taken_revised_at("1.31.0")  # 1.31.0: the filter by the I0 rate
     assert not B.taken_revised_at("1.29.0") and not B.taken_revised_at("1.27.0")
     bdir, groups = taken
     _inferred_curve(bdir, groups["run-002"], "p-2", "run-002")
@@ -511,7 +511,10 @@ def test_c2_a_procedure_clause_does_not_block_and_the_cv_remark_on_its_inferred_
     out = RV.review(bdir)
     [curve] = [c for c in out["curves"] if c["result_id"] == "p-2"]
     assert curve["remarks_done"][0]["done"] == "done: scans 1 and 2 left out" and "remarks" not in curve
-    assert "p-2" in out["warned_curves"]["result_ids"] and not out.get("remark_decisions")
+    # loop 3 of the 2 Dec 2026 audit: its only warning is the inferred note its done remark is the reading of: ONE
+    # fact, said in the yes beside the curve, never also a warned curve
+    assert "warned_curves" not in out and not out.get("remark_decisions")
+    assert curve.get("warnings_stated") and "warnings" not in curve
 
 
 @pytest.mark.parametrize("text, ok", [

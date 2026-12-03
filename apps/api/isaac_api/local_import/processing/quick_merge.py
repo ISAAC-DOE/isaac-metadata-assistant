@@ -280,3 +280,8 @@ def compare_group(group: Mapping, ctx: Any, *, grid_ok, mean, nm: Mapping, M, gr
                         "preferred_for_record": False, "treated_as_truth": False, "verdict": "not_comparable",
                         "reason": "Not compared: " + C.plain_error(exc, "the comparison") + ".", "statement": _LABEL})
     return out
+
+
+#: loop 3 (2 Dec 2026): the owner's direction: the scientists' own merges are the independent answer key ISAAC's curve
+#: is compared with, never the record's truth (the skill's grouping-and-processing.md says the same)
+MERGE_KEY_NOTE = ("Your merge is the answer key ISAAC's curve is checked against; it never goes into the record, and a difference alone makes neither curve wrong.")

@@ -66,7 +66,7 @@ Open `validation/<group id>.json` only for a group those leave unexplained.
 verdicts and never changes one. A condition grouping used to keep two records of one sample apart (the potential,
 the cycling history, the filter, which electrode) must be in the record or declined (`reject`) before `export` writes
 it; two records that would say the same thing are held too. A condition label filled from the files (yellow, rules
-`isaac.fill.condition_label_proposed.v1`, `isaac.fill.condition_label_by_evidence.v1` and `isaac.fill.filter_by_i0_rate.v1`) counts as in the record, like any fill: such records are not held for it,
+`isaac.fill.condition_label_proposed.v1`, `isaac.fill.condition_label_by_evidence.v1`, `isaac.fill.condition_label_by_step_row.v1` and `isaac.fill.filter_by_i0_rate.v1`) counts as in the record, like any fill: such records are not held for it,
 and the end review lists the label. A label still asked (a bare-number history no other line settles, a disagreement) keeps its record held.
 - `validate` gives `ready_to_export`, what is open and `answer_first`. `bundle questions` lists those questions right
   after the blocking ones (each has `completeness`).
@@ -89,22 +89,28 @@ After a fix, run `build-records` then `validate` again. Never hand-edit a draft 
 ### Warnings: a record can be exportable and still lack what defines it
 
 A warning is not a refusal. It names something the record will be written without. Say each kind in words, with its
-count, and ask the question it names. Its command is a template: run it only with their answer.
+count. Ask only the kinds below marked **asked**, and only when Step 7 did not already ask them; their command is a
+template: run it only with their answer. A warning about an optional fact nobody stated (a cell type, a pH, a data owner)
+is never asked, even when its text says "Ask the scientist" (Rule 4): that fact waits in the review page's "add if you
+know" block (`optional_additions` in `review --json`), which you point to once at the end review.
 
 - Only the first 5 are printed, exportable groups' first (`group_exportable`), the serious ones first. `warnings_total`
   counts them; `warnings_full_list` says how: `validate --full` lists every one.
-- **A potential the file names state** (`400mV`, `m800mV`) that the record will not carry until its scale is confirmed.
-  When no set-point was read either, the warning names both (`also_needs`, `also_command`): ask the set-point in volts
-  and the scale together.
-- **`potential_sources_disagree`**: the run's name and its scan header write different numbers on the same scale. The
+- **A potential the file names state** (`400mV`, `m800mV`) that the record will not carry until its scale is confirmed
+  (**asked**). When no set-point was read either, the warning names both (`also_needs`, `also_command`): ask the
+  set-point in volts and the scale together.
+- **`potential_sources_disagree`** (**asked**): the run's name and its scan header write different numbers on the same scale. The
   scientist settles it. A scale missing on one side may be one potential on two scales: ask which applies.
-- **`macro_setpoint_unanswered`**: a macro and a file name state different set-points. Ask the question it names.
+- **`macro_setpoint_unanswered`** (**asked**): a macro and a file name state different set-points. Ask the question it names.
 - **`in_situ_conditions_not_in_record`**: an in-situ or operando electrochemical record carries no electrolyte, cell
-  type or control mode. It quotes what the file names state (`10MNaOH`). Ask each field it names: a name that gives
-  no value fills nothing.
+  type, pH or control mode. It quotes what the file names state (`10MNaOH`). The cell type and pH are optional: do not
+  ask them, they wait in `optional_additions`. The electrolyte and the control mode are not: ask the question the
+  warning names for them (one the record needs is already a blocking question). A name that gives no value fills
+  nothing.
 - **A name stating open circuit** (`OCV`) warns until the control mode is confirmed.
 - **Start time left out**: see `start-times-and-clock.md`.
-- **Portal warnings** (`portal_warnings`: a deprecated cell type, no data owner) never change a verdict, but are said.
+- **Portal warnings** (`portal_warnings`: a deprecated cell type, no data owner) never change a verdict: say each once,
+  with its count; never ask them (a data owner waits in `optional_additions`).
 - **`pending_vocabulary`**: a field still missing because the scientist's word waits on a vocabulary proposal. When
   the group is exportable, its statement adds "this does not block export; the record is
   written without it". Say that, never as a block.
@@ -135,8 +141,9 @@ Read this at Step 10. The owner's direction: the scientist reviews the final rec
 - `groupings[]` and `curves[]`: the groups taken as proposed and the curves taken into their records by rule ("Grouping
   I chose", "Curves I processed", both yellow). **The same yes covers them:** `--accept --apply` also confirms each
   grouping and approves each curve listed with QC status valid (their word: say so when you ask), bound by the same
-  digest. A curve with only a QC warning or a plain flag IS listed (1.27.0), with its `warnings`; say
-  `warned_curves.ask` ("these N curves have a warning: say which to leave out, or 'looks right' keeps them"): a curve
+  digest. A curve with only a QC warning or a plain flag IS listed (1.27.0), with its `warnings`; `warned_curves` names
+  the curves the yes keeps with their warning, as the page shows them (if they differ, run `bundle review` again
+  before asking); say `warned_curves.ask` ("these N curves have a warning: say which to leave out, or 'looks right' keeps them"): a curve
   they leave out is rejected (`decide --target <result_id> --decision reject`) before the yes; the yes keeps the rest,
   its QC note naming the warnings. Any other warning is asked on its own (Step 6.7). `logbook_remarks[]`: each remark a
   record keeps, quoted; say them. A grouping's `common_sense` notes: say each as it is.
@@ -165,7 +172,14 @@ Read this at Step 10. The owner's direction: the scientist reviews the final rec
   digest: the yes to the review does not confirm them, and none holds anything back. The page lists the open ones
   under "Left for you" and shows each beside its value.
 - `records_built_since_last_change: false`: the records changed since `build-records`. Build again first.
-- `listing`: the digest of exactly what is listed. The accept command in `next` carries it.
+- `curves_waiting` (`total`, `result_ids`, `records`, `curves`, `ask`): the curves a warning keeps OUT of their record,
+  which the page asks about under "Left for you". Ask its `ask` once, with the plots; the yes does not approve them.
+- `listing`: the digest of exactly what is listed. The accept command in `next` carries it and counts only what the
+  yes approves; it is the listing the page shows: if the page and `next` differ, write the page again before asking.
+- `optional_additions` (`ask`, `blocks_nothing: true`, `items[]` with each `field`, `records` and an `example`): the
+  page's "add if you know" block, the optional facts no file states (a cell type, a pH, a data owner). Never asked one
+  by one: after the question below, say its `ask` once. Record one the scientist volunteers like any answer; it is not
+  part of the listing or the yes.
 - No record built (before `build-records`, or a `build-records` that built none because no group is confirmed or taken
   as proposed): refused, exit 1, and the message says why ("Nothing to review: `build-records` ran and built no record",
   the groups waiting, any curves waiting) and the step that builds one. Say it in words; go back to Step 5.
