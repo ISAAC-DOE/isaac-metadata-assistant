@@ -757,6 +757,11 @@ OPTIONAL_ADDITIONS_ASK = ("Optional: add if you know. Nothing waits on these: ev
                           "(`example` is one command).")
 
 
+#: review of loop 3: the in-situ facts the review offers as "add if you know" (SKILL.md Rule 4: cell type and pH; the
+#: data owner below); the electrolyte and the control mode (which makes the set-point required) are still asked
+OPTIONAL_ADDITION_PATHS = frozenset({"context.electrochemistry.cell_type", "context.electrochemistry.pH"})
+
+
 def optional_additions(bundle: Mapping, composed: Sequence[tuple], payload: Mapping | None = None) -> dict | None:
     """Loop 3 of the 2 Dec 2026 audit: the fields a built record could carry, that no file states and no record needs,
     which the export would otherwise name as warnings with a question per record (what it was measured in: the cell
@@ -778,6 +783,8 @@ def optional_additions(bundle: Mapping, composed: Sequence[tuple], payload: Mapp
     items: dict[str, dict] = {}
     for w in warned:
         for f in w.get("fields") or ():
+            if f.get("path") not in OPTIONAL_ADDITION_PATHS:
+                continue  # review of loop 3: the electrolyte and control mode are no optional facts; asked as before
             if f.get("path") in required.get(w["group_id"], ()):
                 continue  # a field the record needs is asked as such, never here
             it = items.setdefault(f["path"], {"field": f.get("word") or field_words(f["path"]), "path": f["path"],

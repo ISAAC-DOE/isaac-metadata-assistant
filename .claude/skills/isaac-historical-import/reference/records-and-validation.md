@@ -103,9 +103,10 @@ know" block (`optional_additions` in `review --json`), which you point to once a
   scientist settles it. A scale missing on one side may be one potential on two scales: ask which applies.
 - **`macro_setpoint_unanswered`** (**asked**): a macro and a file name state different set-points. Ask the question it names.
 - **`in_situ_conditions_not_in_record`**: an in-situ or operando electrochemical record carries no electrolyte, cell
-  type, pH or control mode. It quotes what the file names state (`10MNaOH`). Say it with its count; do not ask it: the
-  fields are optional and wait in `optional_additions` (one the record needs is already a blocking question). A name
-  that gives no value fills nothing.
+  type, pH or control mode. It quotes what the file names state (`10MNaOH`). The cell type and pH are optional: do not
+  ask them, they wait in `optional_additions`. The electrolyte and the control mode are not: ask the question the
+  warning names for them (one the record needs is already a blocking question). A name that gives no value fills
+  nothing.
 - **A name stating open circuit** (`OCV`) warns until the control mode is confirmed.
 - **Start time left out**: see `start-times-and-clock.md`.
 - **Portal warnings** (`portal_warnings`: a deprecated cell type, no data owner) never change a verdict: say each once,

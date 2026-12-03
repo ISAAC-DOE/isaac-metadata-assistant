@@ -844,7 +844,7 @@ def _row(kind: str, obj: Mapping, group_status: Mapping | None = None) -> dict:
             "output_files": len(files),
             "plot": next((f.get("relative_path") for f in files if f.get("role") == "plot"), None),
             "athena_agreement": comparison.get("verdict"),
-            # the scientists' quick beamtime merges, a ROUGH reference (never the answer key), and the scan-selection
+            # the scientists' quick beamtime merges, the answer key ISAAC's curve is checked against (never the record's truth), and the scan-selection
             # proposal in a few words (never applied); the full blocks are in `bundle show <dir> processing-result <id>`
             **({"quick_merge_agreement": qm} if (qm := quick_merge_agreement(obj)) else {}),
             **({"scan_selection": sb} if (sb := scan_selection_brief(obj)) else {}),

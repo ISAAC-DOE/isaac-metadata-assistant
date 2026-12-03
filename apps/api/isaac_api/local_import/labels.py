@@ -526,7 +526,15 @@ _ROW_CYCLING = re.compile(
     r"(?i)\b(?P<side>before|after)\s+(?:(?P<n>\d+(?:\.\d+)?)\s*(?P<u>mV|V)\b[\s-]*(?:CVs?|cycl\w*)\b"
     r"|(?:cycl\w*|CVs?)\s+(?:up\s+)?to\s+(?P<n2>\d+(?:\.\d+)?)\s*(?P<u2>mV|V)\b)")
 #: every side a row writes beside cycling or a CV, a unit or not ("before cycling", "after 1200mV cycling")
-_ROW_SIDES = re.compile(r"(?i)\b(before|after)\b[^()\n.;]{0,24}?(?:cycl\w*|\bCVs?\b)")
+_ROW_SIDES = re.compile(r"(?i)\b(before|after)\b(?:[^()\n.;]|(?<=\d)\.(?=\d)){0,24}?(?:cycl\w*|\bCVs?\b)")
+#: review of loop 3: every mention of cycling or a CV, side word or not ("after 1200mV cycling and 1500mV cycling",
+#: "then cycled to 1500mV"), and every potential written right beside one ("1200mV cycling", "cycling to 1500 mV"): a
+#: row naming two of either states no ONE cycling. A set-point elsewhere in the row ("Sets the working potential to
+#: 0.85 V vs reference (after 1200mV cycling)") is no cycling's potential.
+_ROW_CYCLING_WORDS = re.compile(r"(?i)cycl\w*|\bCVs?\b")
+_ROW_CYCLING_POTENTIALS = (
+    re.compile(r"(?i)(?<![\w.])(?P<n>\d+(?:\.\d+)?)\s*(?P<u>mV|V)\b[\s-]*(?:CVs?\b|cycl\w*)"),
+    re.compile(r"(?i)(?:cycl\w*|\bCVs?\b)\s+(?:(?:up|again)\s+)*to\s+(?P<n>\d+(?:\.\d+)?)\s*(?P<u>mV|V)\b"))
 
 
 def _row_cycling(text: str) -> tuple[str, int] | None:
@@ -541,6 +549,10 @@ def _row_cycling(text: str) -> tuple[str, int] | None:
     sides = {m.group(1).casefold() for m in _ROW_SIDES.finditer(text)}
     if len(got) != 1 or sides != {next(iter(got))[0]}:
         return None
+    potentials = {_millivolts(m.group("n"), m.group("u")) for pattern in _ROW_CYCLING_POTENTIALS
+                  for m in pattern.finditer(text)}
+    if len(potentials) != 1 or len(_ROW_CYCLING_WORDS.findall(text)) != 1:
+        return None  # review of loop 3: a second cycling or potential with no side word of its own
     return next(iter(got))
 
 

@@ -180,3 +180,22 @@ def test_a_bare_number_is_worded_only_when_the_row_writes_that_number():
     assert L.history_by_step_row("after1200mVCycling", ["r1"], hit) is None  # the token settles itself
     assert L.history_by_step_row("before1stCycling", ["r1"], hit) is None  # the other side
     assert L.history_by_step_row("after1stCycling", ["r1", "r2"], hit) is None  # a run with no row
+
+
+@pytest.mark.parametrize("row, want", [
+    ("Sets the working potential to 0.85 V vs reference (after 1200mV cycling)", ("after", 1200)),  # a set-point is no cycling's
+    ("after cycling up to 1500 mV", ("after", 1500)),
+    ("after 1.2V cycling", ("after", 1200)),
+    ("after 1.5 V CV", ("after", 1500)),
+    ("after 1200mV cycling and 1500mV cycling", None),  # review of loop 3: a second cycling with no side word of its own
+    ("after 1200 mV CV, then 1500 mV CV", None),
+    ("after 1200mV cycling (second: 1500mV cycling)", None),
+    ("after 1200mV cycling then cycled to 1500mV", None),
+    ("after 1200mV cycling. Cycle again up to 1500 mV", None),
+    ("after 1200mV cycling to 1500 mV", None),
+    ("before cycling", None),
+])
+def test_a_row_states_one_cycling_or_none(row, want):
+    from isaac_api.local_import import labels as L
+
+    assert L._row_cycling(row) == want

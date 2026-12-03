@@ -251,3 +251,48 @@ def test_the_review_and_the_page_show_the_block_and_it_asks_and_holds_nothing(ta
     box = page[page.index("Add if you know (optional)"):]
     assert "cell type" in box and "nothing waits on them" in box
     assert "Q-00000000a1" not in page  # the page names no ids
+
+
+def test_a_done_remark_whose_words_name_other_scans_keeps_its_warning(taken):
+    """Review of loop 3: "discard the first scan" carried out as an inferred start_from 3 (scans 1 and 2 dropped) is
+    NOT the remark done: its words name scan 1 only, so the inferred reading's warning stays and the yes keeps it
+    with the warning rather than stating it as done."""
+    bdir, groups = taken
+    gid = groups["run-002"]
+    text = "SYNTHETIC: probably need to discard the first scan."
+    _remark(bdir, ["run-002"], text, 90, "dq-990")
+    note = _scan_note(bdir, ["run-002"], scans=[3], action="start_from", quote=text, line=90, strength="inferred")
+    _curve(bdir, gid, "p-2", "run-002", note=note, dropped=[1, 2])
+    b = M.load(bdir)
+    r = RPT._result(b, "p-2")
+    r["qc"] = {"metrics": {}, "verdict": "warn", "reasons": ["logbook_inferred_note_applied"]}
+    r["protocol_id"] = "isaac.xas.v1"
+    M.save_bundle(bdir, b)
+    R.build_records(bdir)
+    out = RV.review(bdir)
+    [curve] = [c for c in out["curves"] if c["result_id"] == "p-2"]
+    assert "warnings_stated" not in curve and curve.get("warnings")
+    assert out.get("warned_curves", {}).get("total") or out.get("curves_waiting", {}).get("total") \
+        or out.get("remark_decisions")
+
+
+def test_the_scans_a_remark_names():
+    from isaac_api.local_import.remark_review import stated_scans
+
+    assert stated_scans("Take 3 scans per spot, probably need to discard first 2 scans or so.") == {1, 2}
+    assert stated_scans("Discard the first scan - potential was not applied") == {1}
+    assert stated_scans("discard scans 1 and 2") == {1, 2} and stated_scans("drop scans 1-3") == {1, 2, 3}
+    assert stated_scans("Take 3 scans per spot") is None and stated_scans("odd") is None
+    assert stated_scans("discard the first scan, or scans 1 and 2") is None  # two sets: no one statement
+
+
+def test_only_the_cell_type_and_ph_wait_as_optional_in_situ_facts():
+    """Review of loop 3: the electrolyte and the control mode (which makes the set-point required) are no optional
+    facts; the in-situ warning's other fields are still asked as before."""
+    from isaac_api.local_import import bundle as B
+    from isaac_api.local_import import records as R
+
+    assert RV.OPTIONAL_ADDITION_PATHS == {"context.electrochemistry.cell_type", "context.electrochemistry.pH"}
+    in_situ = {p for p, _ in R.IN_SITU_FIELDS}
+    assert "context.electrochemistry.electrolyte.name" in in_situ - RV.OPTIONAL_ADDITION_PATHS
+    assert B.CONTROL_MODE_PATH in in_situ - RV.OPTIONAL_ADDITION_PATHS

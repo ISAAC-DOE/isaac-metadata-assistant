@@ -817,7 +817,7 @@ group and questions.
   without scans: `run_has_no_scans`. No leading number, or no fitting run: `no_run_named_like_it`. The validator
   re-runs the rule.
 - **Processing** (`isaac.processed_output.quick_merge_compare.v0`, `processing/quick_merge.py`): each LINKED quick
-  merge is compared with ISAAC's own result under `processing_results[].scientist_quick_merges` — a rough reference,
+  merge is compared with ISAAC's own result under `processing_results[].scientist_quick_merges` — the independent answer key ISAAC's curve is checked against,
   never `preferred_for_record`, never truth, moving no id or verdict. Column 1 is read as energy only when strictly
   monotonic and inside the group's energy range (an assumption, recorded). Already normalised: compared as stored,
   edge step 1. Otherwise: raw signal against ISAAC's merged mu, the curve normalised with ISAAC's own parameters

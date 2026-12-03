@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import hashlib
 from pathlib import PurePosixPath
+import re
 from typing import Any, Iterable, Mapping, Sequence
 
 #: the scan-note actions that leave scans out (``scan_notes.ACTIONS`` without ``flag``)
@@ -223,6 +224,31 @@ def remark_done(bundle: Mapping, remark: Mapping, result: Mapping) -> dict | Non
             "scan_note_ids": sorted({str(n.get("scan_note_id")) for n in notes if n.get("scan_note_id")})}
 
 
+#: review of loop 3: the scans a remark's own words name. "the first scan" -> {1}, "first 2 scans" / "first two scans"
+#: -> {1, 2}, "scans 1 and 2" / "scans 1-3" -> those; ``None`` when the words name no scans, or several sets
+_NUMBER_WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6}
+_FIRST_N = re.compile(r"(?i)\bfirst\s+(?:(?P<n>\d+|one|two|three|four|five|six)\s+)?scans?\b")
+_SCAN_LIST = re.compile(r"(?i)\bscans?\s+(?P<a>\d+)(?:\s*(?:-|–|to)\s*(?P<b>\d+)|(?P<more>(?:\s*(?:,|and|&)\s*\d+)+))?")
+
+
+def stated_scans(text: Any) -> frozenset[int] | None:
+    """The scan numbers a remark's words name (:data:`_FIRST_N`, :data:`_SCAN_LIST`), else ``None``."""
+    sets: set[frozenset[int]] = set()
+    t = str(text or "")
+    for m in _FIRST_N.finditer(t):
+        raw = (m.group("n") or "1").casefold()
+        n = _NUMBER_WORDS.get(raw) or (int(raw) if raw.isdigit() else None)
+        if n:
+            sets.add(frozenset(range(1, n + 1)))
+    for m in _SCAN_LIST.finditer(t):
+        a = int(m.group("a"))
+        if m.group("b"):
+            sets.add(frozenset(range(a, int(m.group("b")) + 1)))
+        else:
+            sets.add(frozenset({a, *map(int, re.findall(r"\d+", m.group("more") or ""))}))
+    return next(iter(sets)) if len(sets) == 1 else None
+
+
 def split_remarks(bundle: Mapping, comp: Mapping, result: Mapping | None,
                   remarks: Sequence[Mapping] | None = None) -> tuple[list[dict], list[dict]]:
     """``(open, done)`` of a taken curve's record remarks: ``done`` ``[{"text", "where", "done", "scans"}]`` the ones
@@ -261,6 +287,12 @@ def warning_is_done_remark(result: Mapping, done: Sequence[Mapping]) -> bool:
     inferred = [e for e in block.get("notes") or () if isinstance(e, Mapping) and e.get("applied")
                 and e.get("strength") == "inferred" and e.get("drops")]
     carried = {i for d in done for i in d.get("scan_note_ids") or ()}
+    # review of loop 3: the inferred reading is the remark's only when the remark's own words name exactly the scans
+    # that were dropped ("first 2 scans": scans 1 and 2); a remark naming other scans, or none, leaves the warning
+    for d in done:
+        said = stated_scans(d.get("text"))
+        if said is None or any(set(v) != said for v in (d.get("scans") or {}).values()):
+            return False
     return bool(inferred) and all(str(e.get("scan_note_id")) in carried for e in inferred)
 
 
