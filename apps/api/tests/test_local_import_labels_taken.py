@@ -112,7 +112,7 @@ HISTORY_1500 = "history=after1500cycling"
 
 
 def test_the_rule_is_registered_yellow_as_a_deduction_under_1_30_0():
-    assert B.FORMAT_VERSION == "1.31.0" and B.FILL_RULE_SET == 11
+    assert B.FORMAT_VERSION == "1.32.0" and B.FILL_RULE_SET == 12
     assert RULE == L.FILL_RULE_ID and RULE in B.FILL_RULES and B.FILL_RULE_COLOURS[RULE] == B.COLOUR_YELLOW
     assert RULE in B.DEDUCTION_RULES and RULE not in B.GUESS_RULES
     assert B.FILL_RULES[RULE].startswith(RULE + ": ")

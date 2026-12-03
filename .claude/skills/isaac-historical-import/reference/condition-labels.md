@@ -17,6 +17,12 @@ message. The question keeps its id: an answer to it (confirm, correct, reject, d
 `after1500mVCycling`, a logbook note "After 1500mV CV") writes it with mV, and none as cycles; "after 1500 cycles" in
 the reverse case. The review says which lines it rests on.
 
+**A history its own logbook step row words** (yellow, rule `isaac.fill.condition_label_by_step_row.v1`):
+`after1stCycling_..._step05` fills "after cycling up to 1200 mV" when the one Step 5 row of that sample's logbook
+section says "(after 1200mV cycling)", names no other run, and states one cycling with its unit. The review quotes the
+row. Two rows of that step, a row naming another run, no unit, or two stages of one sample reading the same cycling:
+the token's own words, as before.
+
 **A filter the I0 count rate settles** (yellow, rule `isaac.fill.filter_by_i0_rate.v1`): when a run's file name and
 its scan headers disagree about the filter (or its scans moved the filter part-way), the record takes the filter the
 scans of its curve record, if their I0 count rate matches this beamtime's runs whose name and headers both state that

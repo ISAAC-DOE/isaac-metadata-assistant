@@ -98,6 +98,8 @@ RULE_WORDS: Mapping[str, str] = {
     B.FILL_CONDITION_LABEL_RULE_ID: ("a label that tells this beamtime's records apart, worked out from the file names "
                                      "and scan headers (one sample id per electrode, the filter every file states, "
                                      "the cycling token in words)"),
+    B.FILL_CONDITION_LABEL_STEP_ROW_RULE_ID: ("a cycling history worded from this run's own logbook step row, which states "
+                                              "the cycling with its unit"),
     B.FILL_CONDITION_LABEL_EVIDENCE_RULE_ID: ("a cycling history whose file name writes a bare number, read the one way "
                                               "every other name and logbook line of this beamtime writes that number"),
     # 1.31.0 (loop 2): the filter the I0 count rate settles between a file name and the scan headers

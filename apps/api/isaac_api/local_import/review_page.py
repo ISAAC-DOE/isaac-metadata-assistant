@@ -381,8 +381,8 @@ def _statement(result: Mapping, scans: Mapping) -> str:
 
 def _quick_merge_line(result: Mapping) -> str | None:
     """slice 5d (finding 15): how the curve compares with the scientists' own quick beamtime merge(s), in one line (a
-    ROUGH reference, never the answer key), or ``None`` when no quick merge is linked to it."""
-    from .processing.quick_merge import RESULT_KEY
+    independent answer key ISAAC's curve is checked against, never the record's truth), or ``None`` when no quick merge is linked to it."""
+    from .processing.quick_merge import MERGE_KEY_NOTE, RESULT_KEY
 
     qms = [q for q in result.get(RESULT_KEY) or () if isinstance(q, Mapping)]
     if not qms:
@@ -396,7 +396,7 @@ def _quick_merge_line(result: Mapping) -> str | None:
                                                                         f" ({verdict or 'no verdict'})"))
     more = f", and {len(qms) - 5} more" if len(qms) > 5 else ""
     return ("Your quick merge: this curve " + "; ".join(parts) + more
-            + ". A rough reference only, never the answer key.")
+            + ". " + MERGE_KEY_NOTE)
 
 
 #: slice 5e (DEC-104): the curve's measured values in plain words (the review page shows every one a record carries)

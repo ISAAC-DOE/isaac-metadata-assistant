@@ -231,7 +231,7 @@ def test_context_attaches_per_the_rules_and_every_item_is_bounded_and_says_its_s
     scans = labels["Scans proposed for leaving out or a look, and scan decisions"]
     assert [r[0] for r in scans["rows"]] == ["SYN_scan_001.dat"]  # a scan kept as it is is no proposal
     merge = labels["Their own quick merge (MERGE) compared with ISAAC's curve"]
-    assert merge["rows"][0][:2] == ["MERGE/SYN_merge.nor", "agrees"] and "never the answer key" in merge["note"]
+    assert merge["rows"][0][:2] == ["MERGE/SYN_merge.nor", "agrees"] and "the answer key ISAAC's curve is checked against" in merge["note"] and "never goes into the record" in merge["note"]
 
     technique = _q(payload, lambda q: q.get("target_field_path") == "system.technique" and q["scope"] == "experiment")
     assert {i["kind"] for i in technique["context"]} <= {"quote", "example_files"} and technique["context"]

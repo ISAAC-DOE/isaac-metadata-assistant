@@ -143,7 +143,7 @@ def test_the_review_page_curve_says_how_it_compares_with_the_quick_merge(pristin
     assert cli.main(["bundle", "review", str(bdir), "--html"]) == 0
     text = RP.visible_text((bdir / RP.PAGE_DIR / RP.PAGE_FILE).read_text(encoding="utf-8"))
     assert "Your quick merge: this curve differs from SYN_ZZ1_quick.txt" in text
-    assert "A rough reference only, never the answer key." in text
+    assert "never goes into the record, and a difference alone makes neither curve wrong." in text
 
 
 # --- 16: review with no record built says why, exit 1 ----------------------------------------------------------------
