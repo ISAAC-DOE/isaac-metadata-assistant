@@ -409,6 +409,8 @@ def history_reading(literal: str, index: Mapping[str, Mapping[int, Sequence[str]
 # unchanged.
 
 EVIDENCE_RULE_ID = "isaac.fill.condition_label_by_evidence.v1"
+#: 1.31.0 (loop 2): the filter a disagreement's I0 count rate settles (``common_sense.filter_rate_rule``), yellow
+FILTER_RATE_RULE_ID = "isaac.fill.filter_by_i0_rate.v1"
 #: a number written as a COUNT of cycles: "1500 cycles", "1500 CV cycles", "1500 x cycles", "x1500", "1500x", "1500 times"
 _COUNT_FORMS = re.compile(r"\b(?P<n>\d+)\s*(?:x\s*)?(?:CVs?\s*)?(?:cycles?|times)\b|\bx\s*(?P<n2>\d+)\b|\b(?P<n3>\d+)\s*x\b",
                           re.IGNORECASE)
@@ -665,6 +667,30 @@ class _Ctx:
             v = rs[d["chosen_reading_index"]].get("value") if 0 <= d["chosen_reading_index"] < len(rs) else None
         return (v, d) if v not in (None, "") else None
 
+    def rate(self, cf: Mapping) -> dict | None:
+        """1.31.0 (loop 2): :func:`common_sense.filter_rate_rule` for filter disagreement ``cf``, read once per context;
+        ``None`` when the scientist decided anything on it (any decision, a reject or defer included, is theirs), when
+        no processed curve reads an I0 count rate, or when the rule refuses."""
+        if self.decisions.get(("conflict", cf.get("conflict_id"))) is not None:
+            return None
+        if not hasattr(self, "_rates"):
+            self._rates: dict = {}
+            self._rate_view = None
+            if any(isinstance(r, Mapping) and (r.get("acquisition") or {}).get("scans")
+                   for r in self.bundle.get("processing_results") or ()):
+                from . import common_sense as CS
+
+                self._rate_view = CS.measured_view(self.bundle)
+                self._rate_clusters = CS.filter_rate_clusters(self.bundle, self._rate_view)
+        if self._rate_view is None:
+            return None
+        key = cf.get("conflict_id")
+        if key not in self._rates:
+            from . import common_sense as CS
+
+            self._rates[key] = CS.filter_rate_rule(self.bundle, cf, view=self._rate_view, clusters=self._rate_clusters)
+        return self._rates[key]
+
     def readings(self, runs: Sequence[str], key: str) -> list[dict]:
         """Each competing reading of ``key`` the disagreements on ``runs`` hold, with its first file."""
         out, seen = [], set()
@@ -687,7 +713,7 @@ class _Facts:
                  "filter_from", "history", "history_canon", "why_not", "readings", "decided", "run_interval",
                  "time_interval", "loose_key", "full_key", "stems", "sid", "ident", "stage", "stage_from",
                  "position_unsettled", "set_aside_at", "role", "time_why", "time_questions", "time_answers",
-                 "filter_overruled")
+                 "filter_overruled", "filter_by_rate")
 
     def __init__(self, gid: str):
         self.gid = gid
@@ -706,6 +732,8 @@ class _Facts:
         self.filter_from: set[str] = set()
         #: review of #352, finding 4: the file-name filter(s) a standing rule outranked for this group, and the rule
         self.filter_overruled: dict | None = None
+        #: 1.31.0 (loop 2): the filter disagreements of the group the I0 count rate settled (common_sense.filter_rate_rule)
+        self.filter_by_rate: list[dict] = []
         self.position_unsettled = False
         self.set_aside_at: tuple[int, str] | None = None  # the position and token the grouping set aside
         self.role: str | None = None
@@ -1072,6 +1100,13 @@ def _filter(ctx: _Ctx, f: _Facts, g: Mapping, own: Mapping, written) -> None:
             f.filter_from = {"your answer to the disagreement"}
             f.decided["filter"] = [d.get("decision_id") for _, _, d, _ in got]
             return
+        hit = _filter_by_rate(ctx, f, own)
+        if hit is not None:
+            # 1.31.0 (loop 2): the filter the curve's own scans record, which the I0 count rate settles
+            f.filter, f.filter_by_rate = hit
+            f.filter_said = [str(f.filter)]
+            f.filter_from = {"scan header"}
+            return
         f.why_not["filter"] = "the files' filter readings disagree" + (
             f": {readings_text(f.readings['filter'])}" if f.readings["filter"] else "")
         return
@@ -1100,6 +1135,39 @@ def _filter(ctx: _Ctx, f: _Facts, g: Mapping, own: Mapping, written) -> None:
                 loc = str(e.get("locator") or "")
                 f.filter_from.add("file name" if loc.startswith("filename") else
                                   "scan header" if "header" in loc else "other")
+    if any(ctx.conflicts.get((rid, "filter")) for rid in f.runs):
+        # 1.31.0 (loop 2): a disagreement the I0 count rate settles to the filter the group reads (a file name a
+        # standing rule outranked, most often) lets the label fill; one it does not settle leaves it asked
+        hit = _filter_by_rate(ctx, f, own)
+        if hit is not None and hit[0] == f.filter:
+            f.filter_by_rate = hit[1]
+
+
+def _filter_by_rate(ctx: "_Ctx", f: "_Facts", own: Mapping) -> tuple[int, list[dict]] | None:
+    """``(filter, [rule results])`` when every open filter disagreement of the group's runs is settled by the I0 count
+    rate (:meth:`_Ctx.rate`) or by the scientist's choice, and every run's filter (the settled one, or its own file
+    reading where it has no disagreement) is one number; else ``None``."""
+    nums: set = set()
+    hits: list[dict] = []
+    for rid in f.runs:
+        cfs = ctx.conflicts.get((rid, "filter"), ())
+        if not cfs:
+            nums |= {filter_number(str(c["observed_literals"][0])) for c in own.get(rid, {}).get("filter", ())
+                     if c.get("observed_literals") and c.get("extracted_state") != B.STATE_CONFLICTING}
+            continue
+        for cf in cfs:
+            ch = ctx.choice(cf)
+            if ch is not None:
+                nums.add(filter_number(ch[0]))
+                continue
+            rr = ctx.rate(cf)
+            if rr is None:
+                return None
+            nums.add(rr["filter"])
+            hits.append(rr)
+    if not hits or len(nums) != 1 or None in nums:
+        return None
+    return next(iter(nums)), hits
 
 
 def _as_written(value: Any, names: Sequence[str]) -> str:
@@ -1455,6 +1523,9 @@ def proposals(bundle: Mapping, groups: Sequence[Mapping] | None = None) -> list[
             said["from_decisions"] = list(f.decided["filter"])
         if f.filter_overruled:
             said["overruled"] = dict(f.filter_overruled)
+        if f.filter_by_rate:
+            said["by_rate"] = {"conflict_ids": sorted(str(h["conflict_id"]) for h in f.filter_by_rate),
+                               "why": " ".join(dict.fromkeys(h["why"] for h in f.filter_by_rate))}
         items.append({"group_id": f.gid, "run_ids": list(f.runs), "value": f"filter{f.filter}", "fill": {"filter": f.filter},
                       "said": said, "first_file": f.stems[0]})
     if items or held:
@@ -1554,15 +1625,16 @@ def _fills(ctx: _Ctx, p: Mapping, item: Mapping, naming_settled: bool) -> bool:
         return False
     if label == "sample_id" and (not naming_settled or said.get("as_given_for_this_electrode")):
         return False
-    if label == "filter" and said.get("overruled"):
-        return False
+    if label == "filter" and said.get("overruled") and not said.get("by_rate"):
+        return False  # 1.31.0 (loop 2): unless the I0 count rate settles it (FILTER_RATE_RULE_ID)
     if label == "history" and (said.get("wording_from_answer") or not (
             history_settled(str(said.get("token") or "")) or said.get("by_evidence"))):
         return False
     if label_value_problem(p["path"], item.get("value")) is not None:
         return False
-    return not any(ctx.choice(cf) is None for rid in item["run_ids"] for key in _FILL_KEYS[label]
-                   for cf in ctx.conflicts.get((rid, key), ()))
+    settled = set((said.get("by_rate") or {}).get("conflict_ids") or ()) if label == "filter" else set()
+    return not any(ctx.choice(cf) is None and str(cf.get("conflict_id")) not in settled for rid in item["run_ids"]
+                   for key in _FILL_KEYS[label] for cf in ctx.conflicts.get((rid, key), ()))
 
 
 def _stale_follows(ctx: _Ctx, facts: Sequence[_Facts], items: Sequence[Mapping], held: Sequence[Mapping]) -> list[dict]:
@@ -2851,7 +2923,10 @@ def label_fill_for(bundle: Mapping, m: Mapping, decision: Mapping | None, ctx: M
 def fill_rule_of(hit: Mapping) -> str:
     """The rule a filled label fills by: :data:`EVIDENCE_RULE_ID` for a bare-number history the beamtime's other
     written forms settle, else :data:`FILL_RULE_ID`."""
-    return EVIDENCE_RULE_ID if (hit.get("said") or {}).get("by_evidence") else FILL_RULE_ID
+    said = hit.get("said") or {}
+    if said.get("by_rate"):
+        return FILTER_RATE_RULE_ID  # 1.31.0 (loop 2): the filter the I0 count rate settles
+    return EVIDENCE_RULE_ID if said.get("by_evidence") else FILL_RULE_ID
 
 
 def _run_candidates(bundle: Mapping, ctx: Mapping) -> dict[str, dict[str, list[Mapping]]]:
@@ -2922,6 +2997,8 @@ def _fill_reason(hit: Mapping) -> str:
                  "the number the grouping takes as the electrode, read beside one sample name")
         return (f"one id per electrode: electrode {said.get('electrode')} of sample {said.get('sample')}, file-name "
                 f"position {said.get('position')} ({where}), scoped to this beamtime folder ({SAMPLE_ID_CONVENTION})")
+    if label == "filter" and said.get("by_rate"):
+        return str(said["by_rate"].get("why") or "").rstrip(".")
     if label == "filter":
         got = ", ".join(said.get("from") or ()) or "the files"
         return f"{hit['value']}: every reading of the group states that filter ({got}; bl15.filenames.filter_count.v1)"

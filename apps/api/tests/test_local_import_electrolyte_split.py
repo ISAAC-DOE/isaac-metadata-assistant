@@ -238,7 +238,7 @@ def test_the_parts_must_be_word_for_word_in_the_quote():
 
 
 def test_the_split_is_registered_at_1_30_0_rule_set_10():
-    assert B.FORMAT_VERSION == "1.30.0" == B._VERSION_ORDER[-1] and B.FILL_RULE_SET == 10
+    assert B.FORMAT_VERSION == "1.31.0" == B._VERSION_ORDER[-1] and B.FILL_RULE_SET == 11
     assert B.FILL_ELECTROLYTE_SPLIT_RULE_ID == "isaac.fill.electrolyte_split.v1"
     assert B.FILL_ELECTROLYTE_SPLIT_RULE.startswith(B.FILL_ELECTROLYTE_SPLIT_RULE_ID + ": ")
     assert ". " not in B.FILL_ELECTROLYTE_SPLIT_RULE
@@ -1268,7 +1268,7 @@ def test_a_rule_set_9_bundle_holding_an_unsplit_reading_is_stale_and_its_next_wr
     M.save_bundle(bdir, b)
     M.decide(bdir, target_ids=[_id(_value(M.load(bdir), "context.temperature_K"))], decision="correct", value=298.0, **BY)
     saved = M.load(bdir)
-    assert saved["fill_rule_set"] == 10 and saved["format_version"] == "1.30.0" and B.validate_bundle(saved) == []
+    assert saved["fill_rule_set"] == 11 and saved["format_version"] == "1.31.0" and B.validate_bundle(saved) == []
     assert _green(_value(saved, NAME), "KOH") and _green(_value(saved, CONC), 0.1)
 
 
